@@ -1,5 +1,6 @@
 # The macOS driver's download, for Macs without Xcode; no release of the plugin. A pushed tag driver-v<n> is built, checked
-# and published with its SHA-256. The plugin takes it only once driver.json names the tag and that hash (README.md, "A new
+# and published with its SHA-256. No package's code runs before the driver is hashed and uploaded, and none in the job that
+# may write to the repository. The plugin takes it only once driver.json names the tag and that hash (README.md, "A new
 # driver").
 name: Driver
 
@@ -11,27 +12,62 @@ permissions:
   contents: read
 
 jobs:
-  download:
+  build:
+    name: Build and check
     runs-on: macos-15
     timeout-minutes: 20
-    permissions:
-      contents: write
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: scripts/build-driver.sh
+      - id: hash
+        run: echo "sha256=$(cut -d ' ' -f 1 driver/bin/computer-use-driver-macos.sha256)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: driver
+          path: |
+            driver/bin/computer-use-driver-macos
+            driver/bin/computer-use-driver-macos.sha256
+          if-no-files-found: error
+          retention-days: 7
+      # Only the check needs packages: they come after the upload.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.15.1'
       - run: npm ci --ignore-scripts
-      - run: scripts/build-driver.sh
       - run: node scripts/check-driver.mjs "$GITHUB_REF_NAME"
+
+  # Nothing of the repository and no package runs here: this job may write.
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: driver
+          path: driver
+      - name: Check the hash
+        working-directory: driver
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(cat computer-use-driver-macos.sha256)" = "$SHA256  computer-use-driver-macos"
+          sha256sum --check --strict computer-use-driver-macos.sha256
       - name: Publish
+        working-directory: driver
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          cd driver/bin
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "The macOS driver, $GITHUB_REF_NAME" \
-            --notes "What the plugin downloads by itself; not a release of the plugin. SHA-256: $(cut -d ' ' -f 1 computer-use-driver-macos.sha256)" \
+            --notes "What the plugin downloads by itself; not a release of the plugin. SHA-256: $SHA256" \
             computer-use-driver-macos computer-use-driver-macos.sha256
