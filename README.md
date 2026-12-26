@@ -258,8 +258,8 @@ On Windows with Rust and Visual Studio's build tools `scripts/build-driver-windo
 The drivers are built on GitHub and downloaded from there, as most computers can't build them. The plugin runs exactly the ones
 `driver.json` names, by version and SHA-256.
 
-1. Raise `driverVersion` in `driver/wire.swift` (`driver-v2`) and commit.
-2. `git tag driver-v2 && git push origin driver-v2`: the Driver workflow builds, checks and publishes it.
+1. Raise `driverVersion` in `driver/wire.swift` (`driver-v5`) and commit.
+2. `git tag driver-v5 && git push origin driver-v5`: the Driver workflow builds, checks and publishes it.
 3. Put the tag and the SHA-256 it shows into `driver.json`, and commit.
 
 For Windows the version is `DRIVER` in `driver-windows/src/wire.rs`, its tags are `driver-windows-v2` and so on.

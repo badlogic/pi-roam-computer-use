@@ -21,6 +21,8 @@ export type ScreenState = {
 	readonly controls: boolean;
 	/** They did something in the picture, and the control for it is on its way (`use`). */
 	readonly taking: boolean;
+	/** Where the text cursor is there, while the person controls it and the app there says so. */
+	readonly caret?: Spot;
 	/** The picture's size, once there is one. */
 	readonly size?: Size;
 	readonly displays: readonly Display[];
@@ -43,7 +45,10 @@ export type ScreenState = {
 export type Measured = {
 	readonly pictures: number;
 	readonly bytes: number;
+	/** How long the computer takes to answer, all the way there and back. */
 	readonly answerMs: number;
+	/** From when a picture was on the computer's screen until it was drawn here: half of them sooner, and the latest. */
+	readonly delay: { readonly half: number; readonly worst: number } | undefined;
 	readonly size: Size | undefined;
 };
 
@@ -124,7 +129,8 @@ export class ScreenSession {
 	/** The buttons and keys the person holds, and the timer that says so again and again. */
 	readonly #held = { buttons: new Set<number>(), keys: new Set<number>() };
 	#holding: ReturnType<typeof setInterval> | undefined;
-	#counted = { pictures: 0, bytes: 0 };
+	/** Of the time since `measured`: the pictures drawn, when each was captured and drawn, and all that came. */
+	#counted: { drawn: { readonly captured: number; readonly at: number }[]; bytes: number } = { drawn: [], bytes: 0 };
 	/** Rises with each asking for control and each loss of it, likewise. */
 	#controlTurn = 0;
 
@@ -149,25 +155,32 @@ export class ScreenSession {
 			onVideo: (view, body) => this.#take({ view, kind: "video", body }),
 			onStill: (view, body) => this.#take({ view, kind: "still", body }),
 			onPoint: (person, at) => this.#pointed(person, at),
-			onEvent: (view, { stopped, byPerson, locked, controls, people, dropped }) => {
+			onEvent: (view, { stopped, byPerson, locked, controls, people, dropped, caret }) => {
 				if (people !== undefined) this.#change({ people });
 				if (dropped !== undefined) this.#droppedFor(dropped);
 				if (this.#view.kind === "shown" && view !== 0 && view !== this.#view.number) return;
 				// Taken away, or given for another view by the server.
 				if (controls !== undefined || locked === true) this.#change({ controls: controls === true });
 				if (locked !== undefined) this.#lock(locked);
+				if (caret !== undefined) this.#change({ caret: { x: caret[0] / 65_535, y: caret[1] / 65_535 } });
 				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
 			},
 		});
 	}
 
-	/** What came and was drawn since the last time this was asked, and how long the server takes to answer. */
+	/** What came and was drawn since the last time this was asked, and how long that took. */
 	async measured(): Promise<Measured> {
-		const { pictures, bytes } = this.#counted;
-		this.#counted = { pictures: 0, bytes: 0 };
+		const { drawn, bytes } = this.#counted;
+		this.#counted = { drawn: [], bytes: 0 };
 		const asked = performance.now();
-		await this.#link.ask({ do: "ping" });
-		return { pictures, bytes, answerMs: performance.now() - asked, size: this.#state.size };
+		const { at } = await this.#link.ask({ do: "ping", clock: true });
+		const answerMs = performance.now() - asked;
+		// Its clock said that halfway.
+		const ahead = typeof at === "number" ? at / 1000 - (asked + answerMs / 2) : undefined;
+		const delays = drawn.map(({ captured, at }) => at + (ahead ?? 0) - captured / 1000).sort((a, b) => a - b);
+		const half = delays[Math.floor(delays.length / 2)];
+		const delay = ahead === undefined || half === undefined ? undefined : { half, worst: delays.at(-1)! };
+		return { pictures: drawn.length, bytes, answerMs, delay, size: this.#state.size };
 	}
 
 	start(): void {
@@ -407,6 +420,10 @@ export class ScreenSession {
 			config,
 			(feedback) => this.#link.send(KIND.feedback, feedback, number),
 			(size) => this.#change({ size }),
+			(captured) => {
+				// Nobody asks: as many as fit a second.
+				if (this.#counted.drawn.length < 120) this.#counted.drawn.push({ captured, at: performance.now() });
+			},
 		);
 		this.#view = { kind: "shown", number, player };
 		this.#link.shows(number);
@@ -416,7 +433,6 @@ export class ScreenSession {
 
 	#take(picture: Coming): void {
 		this.#counted.bytes += picture.body.length;
-		if (picture.kind === "video") this.#counted.pictures++;
 		if (this.#view.kind === "asked") this.#view.early.push(picture);
 		else if (this.#view.kind === "shown" && picture.view === this.#view.number) {
 			void this.#view.player[picture.kind](picture.body);
@@ -428,7 +444,7 @@ export class ScreenSession {
 		this.#end();
 		this.#points = new Map();
 		this.#canvas.width = 0;
-		const { size: _gone, ...state } = this.#state;
+		const { size: _gone, caret: _went, ...state } = this.#state;
 		this.#state = state;
 		this.#change({});
 	}

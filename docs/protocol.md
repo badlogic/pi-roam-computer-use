@@ -24,7 +24,7 @@ all for ten minutes: a plugin with a use for it sends `ping` every two.
 
 | Kind | From | Body |
 | --- | --- | --- |
-| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v3", system: "macos", pid }` |
+| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v4", system: "macos", pid }` |
 | 2 request | plugin | JSON `{ do, … }`; the plugin chooses the id |
 | 3 answer | driver | JSON, the answer to the request with that id |
 | 4 failure | driver | JSON `{ code, message, … }`, instead of an answer |
@@ -50,7 +50,7 @@ id) and optionally `window` (its number, or a part of its title; left out: the a
 
 | `do` | Takes | Answers |
 | --- | --- | --- |
-| `ping` | | `{}` |
+| `ping` | | `{ at? }`: the computer's clock in microseconds, the one pictures are captured by |
 | `cancel` | `request` | `{}`; takes the request with that id back: one that waits is not begun, one under way stops where it is. It fails with `stopped` |
 | `status` | | `{ system, osVersion, locked, permissions: [{ id, name, granted }], holder?: { name, path } }` and more a system has to say: `private` on macOS; on Windows `signedIn`, `session`, `limits` (what can never be seen or operated) and, where there is no desktop to work on, `problem` (why, for a person). Windows asks for no permissions |
 | `permissions` | `settings?` | brings up the system's own prompts for what is missing, with `settings` also its settings page; answers as `status` |
@@ -174,8 +174,9 @@ Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases eve
 
 **Feedback**, 18 bytes: u32 the last video picture drawn, u32 the last still drawn, u8 flags (1 send a key frame, 2 send
 everything sharp), u8 zero, u16 width, u16 height the viewer shows now, u32 the kbit/s it may use (0: not known). A viewer
-sends it after each picture and when something in it changes. A driver sends no more than a few pictures ahead of it and
-then the newest, follows the link with its bit rate, and takes a new size with a key frame.
+sends it after each picture and when something in it changes. A driver sends no more pictures ahead of it than the line
+holds and then the newest, follows the line with its bit rate, sends stills in small pieces, and takes a new size with a key
+frame. The macOS driver takes what the line carries from these answers alone.
 
 ## Windows
 

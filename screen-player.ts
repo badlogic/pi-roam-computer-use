@@ -44,6 +44,7 @@ export class ScreenPlayer {
 	readonly #canvas: HTMLCanvasElement;
 	readonly #config: VideoDecoderConfig;
 	readonly #send: (feedback: Uint8Array<ArrayBuffer>) => void;
+	readonly #onDrawn: (captured: number) => void;
 	readonly #onSize: (size: { readonly width: number; readonly height: number }) => void;
 	#decoder: VideoDecoder | undefined;
 	/** Pictures given to the decoder, by number, until it gives them back. */
@@ -65,11 +66,14 @@ export class ScreenPlayer {
 		config: VideoDecoderConfig,
 		send: (feedback: Uint8Array<ArrayBuffer>) => void,
 		onSize: (size: { readonly width: number; readonly height: number }) => void,
+		/** A picture captured then (`Picture`) is drawn. */
+		onDrawn: (captured: number) => void = () => {},
 	) {
 		this.#canvas = canvas;
 		this.#config = config;
 		this.#send = send;
 		this.#onSize = onSize;
+		this.#onDrawn = onDrawn;
 	}
 
 	/** Takes video message `body`. */
@@ -165,6 +169,7 @@ export class ScreenPlayer {
 		this.#drawn = [...this.#drawn.slice(1 - REMEMBERED), { captured, places }];
 		this.#video = Math.max(this.#video, picture.number);
 		this.#tell();
+		this.#onDrawn(captured);
 	}
 
 	#context(): CanvasRenderingContext2D | null {

@@ -53,8 +53,9 @@ export function Meter({ session }: { readonly session: ScreenSession }) {
 }
 
 /** `measured` in numbers alone: they read the same in every language. */
-function lineOf({ pictures, bytes, answerMs, size }: Measured): string {
+function lineOf({ pictures, bytes, answerMs, delay, size }: Measured): string {
 	const megabits = (bytes * 8) / 1e6 / (EVERY_MS / 1000);
 	const pixels = size === undefined ? "–" : `${size.width}×${size.height}`;
-	return `${pictures}/s · ${megabits.toFixed(1)} Mbit/s · ${Math.round(answerMs)} ms · ${pixels}`;
+	const late = delay === undefined ? "–" : `${Math.round(delay.half)} (${Math.round(delay.worst)}) ms`;
+	return `${late} · ${pictures}/s · ${megabits.toFixed(1)} Mbit/s · ↔ ${Math.round(answerMs)} ms · ${pixels}`;
 }

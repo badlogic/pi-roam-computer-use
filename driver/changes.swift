@@ -116,12 +116,18 @@ struct SoftPlaces {
 		places = joined(places.map(\.place)).map { ($0, latest) }
 	}
 
-	/// Takes the places that have been quiet for `time`.
-	mutating func quiet(for time: TimeInterval) -> [CGRect] {
+	/// Takes a place that has been quiet for `time`, no more than `most` pixels of it; the rest stays, as quiet as it was.
+	mutating func quiet(for time: TimeInterval, most: Int) -> CGRect? {
 		let now = Date()
-		let taken = places.filter { now.timeIntervalSince($0.at) >= time }.map(\.place)
-		if !taken.isEmpty { places.removeAll { now.timeIntervalSince($0.at) >= time } }
-		return joined(taken)
+		guard let at = places.firstIndex(where: { now.timeIntervalSince($0.at) >= time }) else { return nil }
+		let (whole, since) = places.remove(at: at)
+		// Rows as wide as it is, or a piece of one where it is wide.
+		let rows = max(square, most / Int(whole.width) / square * square)
+		let columns = max(square, most / rows / square * square)
+		let piece = CGRect(
+			x: whole.minX, y: whole.minY, width: min(whole.width, CGFloat(columns)), height: min(whole.height, CGFloat(rows)))
+		places.insert(contentsOf: whole.without(piece).map { ($0, since) }, at: at)
+		return piece
 	}
 
 	mutating func clear() { places = [] }

@@ -74,6 +74,7 @@ export function ScreenStage({
 	over,
 	isTrackpad,
 	windows,
+	caret,
 }: {
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -96,6 +97,8 @@ export function ScreenStage({
 	readonly isTrackpad: boolean;
 	/** The computer runs Windows. */
 	readonly windows: boolean;
+	/** Where the text cursor is, where it is known. */
+	readonly caret: Spot | undefined;
 }) {
 	const stage = useRef<HTMLDivElement>(null);
 	const picture = useRef<HTMLDivElement>(null);
@@ -112,17 +115,23 @@ export function ScreenStage({
 				() => rested(),
 			),
 	);
+	const fits = useEffectEvent(() => {
+		const isTyping = document.activeElement === field.current;
+		zoomed.resized(isTyping ? (caret ?? clicked.current ?? pointer.current) : undefined);
+	});
+	// It went out of sight under the keyboard: so does the picture's place change.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: looked at each time the cursor is somewhere else.
 	useEffect(() => {
-		const observer = new ResizeObserver(() => {
-			const isTyping = document.activeElement === field.current;
-			zoomed.resized(isTyping ? (clicked.current ?? pointer.current) : undefined);
-		});
+		if (zoomed.isLifted) fits();
+	}, [caret?.x, caret?.y]);
+	useEffect(() => {
+		const observer = new ResizeObserver(() => fits());
 		observer.observe(stage.current!);
 		return () => {
 			observer.disconnect();
 			zoomed.close();
 		};
-	}, [zoomed, field]);
+	}, [zoomed]);
 
 	const spot = ({ x, y }: Point): Spot => {
 		const box = canvas.current!.getBoundingClientRect();

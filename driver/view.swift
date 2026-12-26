@@ -159,18 +159,16 @@ private func source(_ request: Request) throws -> (SCContentFilter, CGRect) {
 	return (SCContentFilter(display: display, excludingWindows: []), CGDisplayBounds(wanted))
 }
 
-/// Pictures sent and not drawn yet, before a viewer counts as behind.
-private let ahead: UInt32 = 3
 /// How long a rectangle is quiet before it is sent sharp.
 private let quiet: TimeInterval = 0.25
-/// The bit rate: where it starts, and between what it moves with the link.
-private let startRate = 12_000_000
-private let rates = 600_000...40_000_000
+/// The largest still, in pixels: a picture of the computer's shows whole in many of them, and nothing waits long for one.
+private let stillPixels = 96_000
 
 final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	/// Where the picture is on the screen, in points.
 	let area: CGRect
 	let hands: Hands
+	private let caret: CaretWatch
 	private(set) var width = 0
 	private(set) var height = 0
 	private let id: UInt32
@@ -190,13 +188,8 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var soft = SoftPlaces()
 	private var wantsKey = true
 	private var sent: UInt32 = 0
-	private var drawn: UInt32 = 0
 	private var stillsSent: UInt32 = 0
-	private var stillsDrawn: UInt32 = 0
-	private var sentAt: [UInt32: Date] = [:]
-	private var rate = startRate
-	private var fastest: TimeInterval = 1
-	private var rateChanged = Date()
+	private var line = Line()
 	/// The screen was locked: the view shows nothing any more, and only says when it is unlocked.
 	private var locked = false
 	/// Since when it is not locked any more: said once that has held for a moment.
@@ -215,6 +208,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		self.filter = filter
 		self.area = area
 		hands = Hands(over: area)
+		caret = CaretWatch(over: area)
 		self.format = format
 		self.type = type
 		queue = DispatchQueue(label: "view \(id)", qos: .userInteractive)
@@ -236,6 +230,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			timer.setEventHandler { [weak self] in
 				self?.lookAtLock()
 				self?.sharpen()
+				self?.lookAtCaret()
 			}
 			timer.resume()
 			self.timer = timer
@@ -271,8 +266,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		round += 1
 		output.forget(id)
 		// Nobody waits for the viewer to draw what it will never see.
-		drawn = sent
-		stillsDrawn = stillsSent
+		line.forget()
 	}
 
 	/// Ends it. What is held down is let go, and nothing is sent any more once this returns.
@@ -300,6 +294,18 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			locked = true
 			dropCapture()
 			output.send(.event, id, ["locked": true])
+		}
+	}
+
+	/// Tells who controls the screen where the text cursor is, as places in input are told.
+	private func lookAtCaret() {
+		guard !stopped, !locked, hands.areOpen else { return }
+		caret.look(on: queue) { [weak self] place in
+			guard let self, !self.stopped, !self.locked, self.hands.areOpen else { return }
+			let along = { (at: CGFloat, from: CGFloat, length: CGFloat) in Int((at - from) / length * 65535) }
+			output.send(.event, self.id, ["caret": [
+				along(place.x, self.area.minX, self.area.width), along(place.y, self.area.minY, self.area.height),
+			]])
 		}
 	}
 
@@ -354,15 +360,16 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			kVTCompressionPropertyKey_ExpectedFrameRate: 60,
 			// Key frames come when they are asked for.
 			kVTCompressionPropertyKey_MaxKeyFrameInterval: 1_000_000,
-			kVTCompressionPropertyKey_AverageBitRate: rate,
+			kVTCompressionPropertyKey_AverageBitRate: line.rate,
 			// Stills are sRGB: the video has to say the same, or the two differ in colour where they meet.
 			kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
 			kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_sRGB,
 			kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
 		]
 		for (key, value) in properties { VTSessionSetProperty(made, key: key, value: value as CFTypeRef) }
-		VTCompressionSessionPrepareToEncodeFrames(made)
 		encoder = made
+		followLine()
+		VTCompressionSessionPrepareToEncodeFrames(made)
 		wantsKey = true
 	}
 
@@ -422,7 +429,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 
 	/// Sends the newest picture as video, unless the viewer is behind or has it already.
 	private func encode() {
-		guard let encoder, let (picture, captured) = latest, wantsKey || !changed.isEmpty, sent - drawn < ahead else {
+		guard let encoder, let (picture, captured) = latest, wantsKey || !changed.isEmpty, line.takesPicture else {
 			return
 		}
 		let key = wantsKey
@@ -432,7 +439,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		soft.add(rectangles)
 		sent += 1
 		let number = sent
-		sentAt[number] = Date()
+		line.encodes(number)
 		let options = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
 		let time = CMTime(value: CMTimeValue(captured), timescale: 1_000_000)
 		let now = round
@@ -446,7 +453,11 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 				return
 			}
 			let message = pictureHeader(number, captured, width, height, format.rawValue, key: key, rectangles) + data
-			self?.queue.async { if self?.round == now { output.send(.video, id, message) } }
+			self?.queue.async {
+				guard let self, self.round == now else { return }
+				self.line.sendsVideo(number, message.count)
+				output.send(.video, id, message)
+			}
 		}
 		if status != noErr { lost(number, nil) }
 	}
@@ -454,7 +465,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	/// A picture the encoder did not give. One it left out to keep its bit rate is made up for by the next, which has
 	/// `left` to show too; after a failure the next stands on its own.
 	private func lost(_ number: UInt32, _ left: [CGRect]?) {
-		drawn = max(drawn, number)
+		line.lost(number)
 		if let left {
 			changed = joined(changed + left)
 		} else {
@@ -462,13 +473,16 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 	}
 
-	/// Sends the places sharp that have been quiet for a moment, once the stills before are drawn.
+	/// Sends the next place sharp that has been quiet for a moment, as long as the line holds more.
 	private func sharpen() {
 		encode()
-		guard changed.isEmpty, stillsSent == stillsDrawn, let (picture, captured) = latest else { return }
-		for rectangle in soft.quiet(for: quiet) {
-			guard let data = png(picture, rectangle) else { continue }
+		guard !stopped, changed.isEmpty, line.takesStill, let (picture, captured) = latest else { return }
+		guard let rectangle = soft.quiet(for: quiet, most: stillPixels) else { return }
+		// What was captured meanwhile comes before the next.
+		queue.async { [weak self] in self?.sharpen() }
+		if let data = png(picture, rectangle) {
 			stillsSent += 1
+			line.sendsStill(stillsSent, data.count)
 			let header = pictureHeader(
 				stillsSent, captured, width, height, Format.png.rawValue, key: true, [rectangle])
 			output.send(.still, id, header + data)
@@ -483,23 +497,19 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		let video = body.number(0, as: UInt32.self)
 		let still = body.number(4, as: UInt32.self)
 		let flags = body[body.startIndex + 8]
+		let now = Date()
 		let viewer = (Int(body.number(10, as: UInt16.self)), Int(body.number(12, as: UInt16.self)))
-		let most = Int(body.number(14, as: UInt32.self)) * 1000
 		queue.async { [self] in
 			guard !stopped else { return }
-			if let at = sentAt[video] { pace(Date().timeIntervalSince(at), most) }
-			sentAt = sentAt.filter { $0.key > video }
-			drawn = min(sent, max(drawn, video))
-			stillsDrawn = min(stillsSent, max(stillsDrawn, still))
+			if line.drew(video: video, still: still, at: now) { followLine() }
 			if flags & 1 != 0 {
 				wantsKey = true
 				// Whatever was on its way is lost to this viewer.
-				drawn = sent
-				stillsDrawn = stillsSent
+				line.forget()
 			}
 			if flags & 2 != 0 { soft.add([CGRect(x: 0, y: 0, width: width, height: height)]) }
 			resize(viewer)
-			encode()
+			sharpen()
 		}
 	}
 
@@ -516,22 +526,11 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		DispatchQueue.global().async { [id] in endView(id) }
 	}
 
-	/// Follows the link: a picture that took much longer than the fastest means a queue somewhere, so fewer bits.
-	private func pace(_ took: TimeInterval, _ most: Int) {
-		fastest = min(fastest * 1.01, took)
-		let since = Date().timeIntervalSince(rateChanged)
-		var next = rate
-		if took > fastest * 1.5 + 0.08, since > 0.4 {
-			next = rate * 7 / 10
-		} else if took < fastest * 1.3 + 0.03, since > 1 {
-			next = rate * 12 / 10
-		}
-		if most > 0 { next = min(next, most) }
-		next = min(max(next, rates.lowerBound), rates.upperBound)
-		guard next != rate, let encoder else { return }
-		rate = next
-		rateChanged = Date()
-		VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate, value: rate as CFTypeRef)
+	/// Gives the encoder the line's bit rate, on the average and for one picture: a page that changes whole comes soft at
+	/// once, not sharp later. The stills make up for it.
+	private func followLine() {
+		guard let encoder else { return }
+		VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate, value: line.rate as CFTypeRef)
 	}
 }
 
@@ -554,7 +553,7 @@ private func pictureHeader(
 }
 
 /// The microseconds of `ticks` of the Mac's clock; now without them.
-private func machMicroseconds(_ ticks: UInt64?) -> UInt64 {
+func machMicroseconds(_ ticks: UInt64? = nil) -> UInt64 {
 	var base = mach_timebase_info_data_t()
 	mach_timebase_info(&base)
 	return (ticks ?? mach_absolute_time()) * UInt64(base.numer) / UInt64(base.denom) / 1000

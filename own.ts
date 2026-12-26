@@ -114,8 +114,11 @@ export const ScreenRequest = union([
 		display: opt(int({ min: 0, max: 0xffff_ffff })),
 	}),
 	obj({ do: lit("unview") }),
-	/** Answered at once: how a page notices a connection that died without a word. */
-	obj({ do: lit("ping") }),
+	/**
+	 * Answered at once: how a page notices a connection that died without a word. With `clock` the computer is asked what its
+	 * clock says (`at`, in microseconds, as pictures say when they were captured), where its driver tells.
+	 */
+	obj({ do: lit("ping"), clock: opt(bool()) }),
 	obj({ do: lit("control"), on: bool() }),
 ]);
 

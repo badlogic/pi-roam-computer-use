@@ -38,6 +38,7 @@ export type LinkEvents = {
 			readonly byPerson?: boolean;
 			readonly locked?: boolean;
 			readonly controls?: boolean;
+			readonly caret?: readonly [number, number];
 			readonly people?: readonly Person[];
 			readonly dropped?: { readonly why: Why; readonly by: string };
 		},

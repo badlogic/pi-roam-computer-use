@@ -49,7 +49,8 @@ func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 		throw Failure("locked", "The screen is locked: nothing is read or done until someone at this Mac unlocks it.")
 	}
 	switch request.do {
-	case "ping": return Answer([:])
+	// What the viewers' pictures say when they were captured, by the same clock.
+	case "ping": return Answer(["at": machMicroseconds()])
 	case "status": return Answer(status())
 	case "permissions": return Answer(requestPermissions(settings: request.settings ?? false))
 	case "apps": return Answer(try apps(request))

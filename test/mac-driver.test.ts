@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { encodeFeedback, type Picture, parsePicture } from "../picture.ts";
 import { Decoder, encode, KIND } from "../protocol.ts";
 import { moveTo, press, pressKey, typeText } from "../screen-input.ts";
 
@@ -37,13 +38,16 @@ class Real {
 	/** What it would have posted. */
 	readonly posted: Record<string, unknown>[] = [];
 	pictures = 0;
+	onPicture: (kind: number, stream: number, picture: Picture) => void = () => {};
 	#last = 0;
 
 	constructor(env: Record<string, string>, path = file) {
 		this.process = spawn(path, { env: { ...process.env, COMPUTER_USE_DRY_INPUT: "1", ...env }, stdio: "pipe" });
 		const decoder = new Decoder(({ kind, id, body }) => {
-			if (kind === KIND.video || kind === KIND.still) this.pictures++;
-			else if (kind !== KIND.bytes) {
+			if (kind === KIND.video || kind === KIND.still) {
+				this.pictures++;
+				this.onPicture(kind, id, parsePicture(body));
+			} else if (kind !== KIND.bytes) {
 				const fields = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
 				if (kind === KIND.event) this.events.push(fields);
 				else this.said.set(id, { kind, fields });
@@ -102,6 +106,9 @@ async function until(done: () => boolean, what: string, ms = 10_000): Promise<vo
 		await new Promise((resolve) => setTimeout(resolve, 5));
 	}
 }
+
+/** A viewer's answer, as large as a phone's. */
+const DRAWN = { video: 0, still: 0, needsKey: false, needsSharp: false, width: 1170, height: 760 };
 
 const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -177,6 +184,36 @@ describe("the macOS driver", { skip }, () => {
 			}
 			assert.equal(driver.pictures, pictures);
 		}
+		return undefined;
+	});
+
+	it("sends the quiet screen sharp in small pieces, no more ahead of a viewer than the line holds", async (t) => {
+		if (!may.screenRecording) return t.skip("no Screen Recording here");
+		start();
+		const stills: Picture[] = [];
+		driver.onPicture = (kind, stream, picture) => {
+			if (kind === KIND.still) stills.push(picture);
+			// It draws the video, and no still for now.
+			else driver.send(KIND.feedback, stream, encodeFeedback({ ...DRAWN, video: picture.number }));
+		};
+		const id = driver.tell({ do: "view", codecs: ["h264"], width: DRAWN.width, height: DRAWN.height });
+		const { fields } = await driver.answer(id);
+		await until(() => stills.length > 0, "a still");
+		await rest(600);
+		const [width, height] = [Number(fields.width), Number(fields.height)];
+		const pixels = (all: readonly Picture[]) =>
+			all.reduce((sum, { places: [place] }) => sum + place!.width * place!.height, 0);
+		assert.ok(stills.every((one) => pixels([one]) <= 96_000));
+		const unanswered = stills.reduce((sum, { data }) => sum + data.length, 0);
+		assert.ok(unanswered < 400_000, `${unanswered} bytes nobody has drawn`);
+		// Answered, the rest comes.
+		driver.onPicture = (kind, stream, { number }) => {
+			const all = { ...DRAWN, [kind === KIND.still ? "still" : "video"]: number };
+			driver.send(KIND.feedback, stream, encodeFeedback(all));
+		};
+		const before = driver.pictures;
+		driver.send(KIND.feedback, id, encodeFeedback({ ...DRAWN, still: stills.at(-1)!.number, needsSharp: true }));
+		await until(() => driver.pictures - before >= Math.floor((width * height) / 96_000), "all of it sharp");
 		return undefined;
 	});
 

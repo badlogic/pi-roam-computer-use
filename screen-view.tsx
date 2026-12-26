@@ -198,6 +198,7 @@ export function OpenScreen({
 					resized={() => session.current?.resized()}
 					size={state.size}
 					windows={state.system === "windows"}
+					caret={state.caret}
 				/>
 				{state.dropped === undefined ? null : (
 					<output className={styles.dropped} data-screen-dropped={state.dropped.why}>

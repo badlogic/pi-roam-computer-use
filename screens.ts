@@ -479,7 +479,7 @@ class Viewer implements Member, Seat, Shower {
 				if (!request.on) this.#giveBack();
 				return this.#answer(KIND.answer, id, { controls: request.on && (await this.#control()) });
 			case "ping":
-				return this.#answer(KIND.answer, id, {});
+				return this.#answer(KIND.answer, id, request.clock === true ? await this.#clock() : {});
 			case "unview":
 				this.#giveBack();
 				this.#endStream();
@@ -487,6 +487,12 @@ class Viewer implements Member, Seat, Shower {
 			case "view":
 				return this.#view(id, request);
 		}
+	}
+
+	/** What the computer's clock says; nothing where it can't be asked. */
+	async #clock(): Promise<object> {
+		const answer = await this.#stream?.driver.ask({ do: "ping" }, this.#ctx).catch(() => undefined);
+		return answer?.fields.at === undefined ? {} : { at: answer.fields.at };
 	}
 
 	async #view(id: number, request: ScreenRequest): Promise<void> {

@@ -37,6 +37,11 @@ export class ZoomedPicture {
 		return this.#zoom;
 	}
 
+	/** A keyboard is up, and the person did not move the picture since. */
+	get isLifted(): boolean {
+		return this.#typing !== undefined && !this.#typing.isMoved;
+	}
+
 	/** Fingers have it: what was at `from` when they got it (`begins`) is at `to`, both on the page. */
 	pinch(begins: boolean, from: Point, to: Point, scale: number): void {
 		if (begins || this.#start === undefined) this.#start = this.#zoom;
@@ -90,6 +95,7 @@ export class ZoomedPicture {
 			this.#typing ??= { before: this.#zoom, room: calm, isMoved: false };
 			const { before, room } = this.#typing;
 			const scale = before.scale * (room.picture.width / Math.max(1, now.picture.width));
+			if (this.#typing.isMoved) return;
 			this.#set(lifted({ ...before, scale }, typed, this.#room()), true);
 			return;
 		}
