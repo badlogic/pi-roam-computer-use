@@ -14,6 +14,9 @@ const NAMES: Readonly<Record<Codec, readonly string[]>> = {
 	h264: ["avc1.640034", "avc1.640033", "avc1.64002a"],
 };
 
+/** The video's colours, said here too: not every encoder writes them into its stream, and a guess shows against the stills. */
+const COLOURS = { primaries: "bt709", transfer: "iec61966-2-1", matrix: "bt709", fullRange: false } as const;
+
 /** The codecs this browser decodes, each with the configuration to use. */
 export type Decodable = ReadonlyMap<Codec, VideoDecoderConfig>;
 
@@ -23,7 +26,7 @@ export async function decodableCodecs(): Promise<Decodable> {
 	if (typeof VideoDecoder === "undefined") return found;
 	for (const codec of ["hevc", "h264"] as const) {
 		for (const name of NAMES[codec]) {
-			const config: VideoDecoderConfig = { codec: name, optimizeForLatency: true };
+			const config: VideoDecoderConfig = { codec: name, colorSpace: COLOURS, optimizeForLatency: true };
 			const { supported } = await VideoDecoder.isConfigSupported(config).catch(() => ({ supported: false }));
 			if (supported !== true) continue;
 			found.set(codec, config);
