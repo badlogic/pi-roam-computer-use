@@ -126,6 +126,14 @@ describe("more fingers", () => {
 		pad.move(2, at(200, 180), 1040);
 		pad.frame();
 		pad.up(2, 1060);
-		assert.deepEqual(kinds(), ["zoom", "zoom", "leave"]);
+		// The one that stays has the picture until it leaves too; the next touch is the pointer's again.
+		pad.move(1, at(90, 90), 1080);
+		pad.up(1, 1100);
+		assert.deepEqual(kinds(), ["zoom", "zoom", "zoom", "leave"]);
+		assert.deepEqual(acts[2], { do: "zoom", begins: true, from: at(100, 100), to: at(90, 90), scale: 1 });
+		pad.down(1, at(100, 100), 2000);
+		pad.move(1, at(120, 100), 2020);
+		pad.move(1, at(130, 100), 2040);
+		assert.equal(kinds().at(-1), "by");
 	});
 });

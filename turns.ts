@@ -1,10 +1,8 @@
 // Whose turn it is at a computer several people control. It has one pointer and one keyboard, so one person's input goes to
-// the driver at a time, whatever screen or place they see it through. Five rules:
+// the driver at a time, whatever screen or place they see it through. Four rules:
 //
 // - A turn ends when the driver has done all of it, nothing is held any more and the typing rested: not when it was sent.
 // - What another does meanwhile waits for a second. Then it is left out, and they are told who and why.
-// - Typing goes where the last click on the computer went. So it counts only for whoever's click that was, and once anything
-//   of theirs was left out not for them either, until they click again (`#lose`).
 // - Whoever holds a button or a key says again and again what they hold. What is not said comes up, and all of it when
 //   nothing was heard for three seconds.
 // - Whoever is at the computer comes first: from when the driver says that they use it until it says that they rest.
@@ -14,10 +12,9 @@ import { type Held, letGo } from "./screen-input.ts";
 
 /**
  * Why input was left out: another holds a button or a key, or is typing; someone uses the computer itself; the computer
- * still typed what the person gave it before, or did not take it; typing needs a click first; what they held came up, as
- * nothing of it was heard.
+ * still typed what the person gave it before, or did not take it; what they held came up, as nothing of it was heard.
  */
-export type Why = "holds" | "types" | "computer" | "late" | "refused" | "click" | "expired";
+export type Why = "holds" | "types" | "computer" | "late" | "refused" | "expired";
 
 /** One person's page that controls the computer. */
 export type Seat = {
@@ -72,8 +69,6 @@ export class Turns {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	/** Who has the pointer. */
 	#pointer: { readonly hand: Hand; readonly at: number } | undefined;
-	/** Whose typing goes where they mean it: whoever clicked last, while nothing of theirs was left out since. */
-	#focus: Hand | undefined;
 	/** Someone uses the computer itself. */
 	#isUsed = false;
 
@@ -91,7 +86,6 @@ export class Turns {
 		this.#waiting = this.#waiting.filter((one) => one.hand !== hand);
 		this.#hands.delete(seat);
 		if (this.#pointer?.hand === hand) this.#pointer = undefined;
-		if (this.#focus === hand) this.#focus = undefined;
 		// The driver tells whoever takes control next how it stands then.
 		if (this.#hands.size === 0) this.#isUsed = false;
 		this.#next();
@@ -145,8 +139,7 @@ export class Turns {
 		if (this.#isUsed === isUsed) return;
 		this.#isUsed = isUsed;
 		if (isUsed) {
-			// The driver drops what it has of theirs. And the last click may be one there by now.
-			this.#focus = undefined;
+			// The driver drops what it has of theirs.
 			for (const hand of this.#hands.values()) {
 				const isCut = this.#letGo(hand);
 				if (isCut || this.#waits(hand)) this.#lose(hand, { why: "computer", by: "" });
@@ -158,9 +151,8 @@ export class Turns {
 	#take(hand: Hand, input: InputRecord): void {
 		const waiting = this.#waiting.find((one) => one.hand === hand);
 		if (input.type === "release") {
-			const isCut = this.#letGo(hand);
+			this.#letGo(hand);
 			if (waiting !== undefined) this.#lose(hand, waiting.other);
-			else if (isCut && this.#focus === hand) this.#focus = undefined;
 		} else {
 			const other = waiting?.other ?? this.#blocker(hand, input);
 			if (other === undefined) this.#do(hand, input);
@@ -190,7 +182,6 @@ export class Turns {
 			if (input.down) held.add(input.code);
 			else if (!held.delete(input.code)) return;
 		}
-		if (input.type === "button" && input.down) this.#focus = hand;
 		if (isTyping(input)) {
 			hand.typed = now;
 			hand.isTyping = true;
@@ -214,7 +205,6 @@ export class Turns {
 	/** What keeps `hand` from doing `input` now. */
 	#blocker(hand: Hand, input: InputRecord): Other | undefined {
 		if (this.#isUsed) return { why: "computer", by: "" };
-		if (isTyping(input) && this.#focus !== hand) return { why: "click", by: "" };
 		const others = [...this.#hands.values()].filter((other) => other !== hand);
 		const holder = others.find((other) => this.#holds(other));
 		if (holder !== undefined) return { why: "holds", by: holder.seat.name };
@@ -240,10 +230,9 @@ export class Turns {
 		this.#lose(hand, { why: "expired", by: "" });
 	}
 
-	/** The one way in which something is left out: with it goes all that waits, and typing until the next click. */
+	/** The one way in which something is left out: with it goes all that waits. */
 	#lose(hand: Hand, { why, by }: Other): void {
 		this.#waiting = this.#waiting.filter((one) => one.hand !== hand);
-		if (this.#focus === hand) this.#focus = undefined;
 		hand.seat.dropped(why, by);
 	}
 
@@ -258,7 +247,6 @@ export class Turns {
 			const { hand, input, since, other } = waiting;
 			if (stuck.has(hand) || !this.#waiting.includes(waiting)) continue;
 			if (Date.now() - since >= WAIT_MS || !hand.seat.may()) this.#lose(hand, other);
-			else if (this.#blocker(hand, input)?.why === "click") this.#lose(hand, { why: "click", by: "" });
 			else if (this.#blocker(hand, input) !== undefined) stuck.add(hand);
 			else {
 				this.#waiting.splice(this.#waiting.indexOf(waiting), 1);

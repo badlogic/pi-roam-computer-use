@@ -48,18 +48,20 @@ for (const mode of ["trackpad", "direct", "watching"] as const)
 			assert.ok(Math.abs(last.x - first.x) * last.width < 2, `${first.x}, ${last.x}`);
 			assert.ok(Math.abs(last.y - first.y) * last.width < 4, `${first.y}, ${last.y}`);
 			assert.equal((await sizes()).length, before, "the size while fingers are down");
-			// One finger leaves first; what the other still does moves nothing.
-			const [one] = moves.at(-1)!;
-			await b.call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ ...one, id: 0 }] });
+			// One finger leaves first; the other goes on moving the picture, from where it is.
+			const [one, two] = moves.at(-1)!;
+			await b.call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ ...two, id: 1 }] });
 			await new Promise((resolve) => setTimeout(resolve, 250));
-			const rests = await b.box("[data-screen] canvas");
+			const stays = await b.box("[data-screen] canvas");
 			await b.call("Input.dispatchTouchEvent", {
 				type: "touchMove",
 				touchPoints: [{ x: one.x - 30, y: one.y - 40, id: 0 }],
 			});
 			await touch("touchEnd");
 			await until(async () => (await sizes()).length === before + 1, "the size once");
-			assert.deepEqual(await b.box("[data-screen] canvas"), rests);
+			await b.settled("[data-screen] canvas");
+			const rests = await b.box("[data-screen] canvas");
+			assert.ok(Math.abs(rests.x - stays.x + 30) < 3, `${stays.x}, ${rests.x}`);
 			assert.deepEqual(await buttons(), []);
 			// The pointer came along: its next small move leaves the picture where it is.
 			if (mode === "trackpad") {

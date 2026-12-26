@@ -72,8 +72,8 @@ const AGAIN_MS = 30_000;
 /** How long what a person did waits for the control it asked for: later the picture may be another. */
 const TAKING_MS = 1000;
 
-/** How long it stands that something was left out: the one that says what to do longer. */
-const DROPPED_MS = { short: 2500, long: 5000 };
+/** How long it stands that something was left out. */
+const DROPPED_MS = 2500;
 
 /** How often a page says where its person points, at most; and what they hold, while they do. */
 const POINT_MS = 50;
@@ -337,14 +337,11 @@ export class ScreenSession {
 		if (dropped.why === "expired" || dropped.why === "computer") this.#hold(letGo());
 		clearTimeout(this.#dropped);
 		this.#change({ dropped });
-		this.#dropped = setTimeout(
-			() => {
-				const { dropped: _over, ...state } = this.#state;
-				this.#state = state;
-				this.#change({});
-			},
-			DROPPED_MS[dropped.why === "click" ? "long" : "short"],
-		);
+		this.#dropped = setTimeout(() => {
+			const { dropped: _over, ...state } = this.#state;
+			this.#state = state;
+			this.#change({});
+		}, DROPPED_MS);
 	}
 
 	/** The picture shows larger or smaller now. */

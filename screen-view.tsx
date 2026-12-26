@@ -51,7 +51,6 @@ const DROPPED = {
 	computer: "droppedComputer",
 	late: "droppedLate",
 	refused: "droppedRefused",
-	click: "droppedClick",
 	expired: "droppedExpired",
 	long: "droppedLong",
 	slow: "droppedSlow",

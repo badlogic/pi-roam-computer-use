@@ -38,7 +38,9 @@ type State =
 	/** The left button is down, for as long as finger `by` is. */
 	| { readonly kind: "dragging"; readonly by: number }
 	| { readonly kind: "two"; readonly fingers: TwoFingers }
-	/** One of two left: the other does nothing, but may get company again. */
+	/** One of two that had the picture stays: it goes on moving it, since it was at `start`. */
+	| { readonly kind: "panning"; readonly start: Point; readonly begins: boolean }
+	/** One of two left that scrolled: the other does nothing, but may get company again. */
 	| { readonly kind: "left" }
 	/** Fingers are leaving, or there are more than mean anything: nothing until all are up. */
 	| { readonly kind: "done" };
@@ -66,6 +68,7 @@ export class Trackpad {
 		} else if (state.kind === "resting") {
 			this.#state = count > TAPS.length ? { kind: "done" } : { ...state, most: Math.max(state.most, count) };
 		} else if ((state.kind === "moving" || state.kind === "left") && count === 2) this.#two("at");
+		else if (state.kind === "panning" && count === 2) this.#two("at", true);
 		// A drag stays its finger's, whatever else touches the picture.
 		else if (state.kind !== "dragging") {
 			this.#leave();
@@ -90,6 +93,10 @@ export class Trackpad {
 				return;
 			case "moving":
 				this.#by(finger, at, time);
+				return;
+			case "panning":
+				this.#act({ do: "zoom", begins: state.begins, from: state.start, to: at, scale: 1 });
+				this.#state = { ...state, begins: false };
 				return;
 			case "dragging":
 				if (id === state.by) this.#by(finger, at, time);
@@ -118,8 +125,10 @@ export class Trackpad {
 			this.#tap(state, time);
 		}
 		if (state.kind !== "resting") this.#lastTap = undefined;
-		this.#leave();
+		const goesOn = this.#fingers.size === 1 && this.#hasPicture();
+		if (!goesOn) this.#leave();
 		if (isLast) this.#state = { kind: "none" };
+		else if (goesOn) this.#state = { kind: "panning", start: [...this.#fingers.values()][0]!.at, begins: true };
 		else if (this.#fingers.size === 1 && (state.kind === "two" || state.kind === "left"))
 			this.#state = { kind: "left" };
 		else this.#state = { kind: "done" };
@@ -166,12 +175,17 @@ export class Trackpad {
 	}
 
 	/** Two fingers begin, from where they are or came down. */
-	#two(which: "at" | "from"): void {
-		this.#state = { kind: "two", fingers: new TwoFingers(this.#places(which), false) };
+	#two(which: "at" | "from", freely = false): void {
+		this.#state = { kind: "two", fingers: new TwoFingers(this.#places(which), freely) };
+	}
+
+	#hasPicture(): boolean {
+		const state = this.#state;
+		return state.kind === "panning" || (state.kind === "two" && state.fingers.zooms);
 	}
 
 	#leave(): void {
-		if (this.#state.kind === "two" && this.#state.fingers.zooms) this.#act({ do: "leave" });
+		if (this.#hasPicture()) this.#act({ do: "leave" });
 	}
 
 	/** Where the two fingers are, or came down. */

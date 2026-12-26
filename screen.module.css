@@ -113,7 +113,7 @@
 }
 .dropped {
 	position: absolute;
-	inset: auto 12px 14px;
+	inset: 14px 12px auto;
 	width: fit-content;
 	margin-inline: auto;
 	padding: 6px 12px;

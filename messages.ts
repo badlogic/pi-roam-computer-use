@@ -58,9 +58,7 @@ export const messages = computerPlugin.messages({
 			"Someone at the computer is using it, so what you just did was left out. It is yours again a second after they stop.",
 		droppedLate: (_name: string) => "The computer was still typing, so what you just did was left out.",
 		droppedRefused: (_name: string) =>
-			"The computer did not take that. A program run as administrator may be there: use another window, or click again.",
-		droppedClick: (_name: string) =>
-			"Click first where your typing should go: a click before may not have got through. What you typed was left out.",
+			"The computer did not take that. A program run as administrator may be there: use another window.",
 		droppedExpired: (_name: string) => "What you held came up: nothing was heard of it for a while.",
 		droppedLong: (_name: string) => "That text is too long to type at once, so none of it was. Paste it in parts.",
 		screenLocked: "The screen is locked. Someone at the computer has to unlock it.",
@@ -155,8 +153,6 @@ export const messages = computerPlugin.messages({
 		droppedLate: (_name: string) => "Der Computer hat noch getippt, deshalb kam das eben nicht an.",
 		droppedRefused: (_name: string) =>
 			"Der Computer hat das nicht angenommen. Vielleicht läuft dort ein Programm mit Administratorrechten: nimm ein anderes Fenster oder klicke noch einmal.",
-		droppedClick: (_name: string) =>
-			"Klicke zuerst dorthin, wo du tippen willst: ein Klick davor kam vielleicht nicht an. Was du getippt hast, wurde weggelassen.",
 		droppedExpired: (_name: string) =>
 			"Was du gehalten hast, wurde losgelassen: es kam eine Weile nichts mehr davon.",
 		droppedLong: (_name: string) =>

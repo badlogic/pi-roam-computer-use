@@ -26,11 +26,11 @@ type State =
 	| { readonly kind: "none" }
 	| { readonly kind: "resting"; readonly start: Point; readonly again: boolean }
 	| { readonly kind: "moving" }
-	/** One finger has the picture, since it was at `start`. */
-	| { readonly kind: "panning"; readonly start: Point }
+	/** One finger has the picture, since it was at `start`: that moves it from its first move on (`begins`). */
+	| { readonly kind: "panning"; readonly start: Point; readonly begins: boolean }
 	| { readonly kind: "dragging" }
 	| { readonly kind: "two"; readonly fingers: TwoFingers }
-	/** One of two left: the other does nothing, but may get company again. */
+	/** One of two left that scrolled: the other does nothing, but may get company again. */
 	| { readonly kind: "left" }
 	/** A right click was made, or something ended: nothing until all are up. */
 	| { readonly kind: "done" };
@@ -57,8 +57,9 @@ export class Gestures {
 			this.#state = { kind: "resting", start: at, again };
 		} else if (this.#fingers.size === 2 && this.#state.kind !== "done") {
 			if (this.#state.kind === "dragging") this.#act({ do: "up", at: this.#only() });
-			if (this.#state.kind === "panning") this.#act({ do: "leave" });
-			this.#state = { kind: "two", fingers: new TwoFingers(this.#both(), this.#pans()) };
+			// They have the picture already where one of them did: nothing to scroll in between.
+			const freely = this.#state.kind === "panning" || this.#pans();
+			this.#state = { kind: "two", fingers: new TwoFingers(this.#both(), freely) };
 		}
 	}
 
@@ -82,7 +83,7 @@ export class Gestures {
 					this.#act({ do: "drag", at });
 					this.#state = { kind: "dragging" };
 				} else if (this.#pans()) {
-					this.#state = { kind: "panning", start: state.start };
+					this.#state = { kind: "panning", start: state.start, begins: false };
 					this.#act({ do: "zoom", begins: true, from: state.start, to: at, scale: 1 });
 				} else {
 					this.#state = { kind: "moving" };
@@ -93,7 +94,8 @@ export class Gestures {
 				this.#act({ do: "move", at });
 				return;
 			case "panning":
-				this.#act({ do: "zoom", begins: false, from: state.start, to: at, scale: 1 });
+				this.#act({ do: "zoom", begins: state.begins, from: state.start, to: at, scale: 1 });
+				this.#state = { ...state, begins: false };
 				return;
 			case "dragging":
 				this.#act({ do: "drag", at });
@@ -120,10 +122,13 @@ export class Gestures {
 		} else {
 			this.#lastTap = undefined;
 			if (state.kind === "dragging") this.#act({ do: "up", at });
-			this.#leave();
+			if (this.#fingers.size !== 1) this.#leave();
 		}
 		if (this.#fingers.size === 0) this.#state = { kind: "none" };
-		else if (this.#fingers.size === 1 && (state.kind === "two" || state.kind === "left"))
+		// The finger that stays goes on with the picture, from where it is.
+		else if (this.#fingers.size === 1 && this.#hasPicture()) {
+			this.#state = { kind: "panning", start: this.#only(), begins: true };
+		} else if (this.#fingers.size === 1 && (state.kind === "two" || state.kind === "left"))
 			this.#state = { kind: "left" };
 		else this.#state = { kind: "done" };
 	}
@@ -137,9 +142,13 @@ export class Gestures {
 		this.#lastTap = undefined;
 	}
 
-	#leave(): void {
+	#hasPicture(): boolean {
 		const state = this.#state;
-		if (state.kind === "panning" || (state.kind === "two" && state.fingers.zooms)) this.#act({ do: "leave" });
+		return state.kind === "panning" || (state.kind === "two" && state.fingers.zooms);
+	}
+
+	#leave(): void {
+		if (this.#hasPicture()) this.#act({ do: "leave" });
 	}
 
 	#both(): readonly [Point, Point] {

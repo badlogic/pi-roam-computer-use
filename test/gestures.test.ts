@@ -99,22 +99,26 @@ describe("two fingers", () => {
 		assert.deepEqual(acts, [{ do: "zoom", begins: true, from: at(100, 100), to: at(100, 97), scale: 1 }]);
 	});
 
-	it("leave none behind that does anything, until another joins it", () => {
+	it("leave one behind that goes on with the picture, and pinches again with another", () => {
 		pans = true;
 		gestures.down(1, at(60, 100), 0);
 		gestures.down(2, at(140, 100), 10);
 		both(80, 60);
 		acts = [];
 		gestures.up(1, at(40, 80), 300);
-		gestures.move(2, at(10, 10));
+		assert.deepEqual(acts, []);
+		gestures.move(2, at(150, 90));
+		gestures.move(2, at(110, 10));
+		gestures.down(3, at(210, 10), 400);
+		gestures.move(3, at(310, 10));
 		gestures.frame();
-		assert.deepEqual(acts, [{ do: "leave" }]);
-		gestures.down(3, at(110, 10), 400);
-		gestures.move(3, at(210, 10));
-		gestures.frame();
-		assert.deepEqual(acts.at(-1), { do: "zoom", begins: true, from: at(60, 10), to: at(110, 10), scale: 2 });
-		gestures.up(3, at(210, 10), 500);
-		gestures.up(2, at(10, 10), 510);
-		assert.equal(acts.filter((act) => act.do === "tap").length, 0);
+		gestures.up(3, at(310, 10), 500);
+		gestures.up(2, at(110, 10), 510);
+		assert.deepEqual(acts, [
+			{ do: "zoom", begins: true, from: at(160, 80), to: at(150, 90), scale: 1 },
+			{ do: "zoom", begins: false, from: at(160, 80), to: at(110, 10), scale: 1 },
+			{ do: "zoom", begins: true, from: at(160, 10), to: at(210, 10), scale: 2 },
+			{ do: "leave" },
+		]);
 	});
 });
