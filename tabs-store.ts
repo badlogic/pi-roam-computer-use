@@ -3,6 +3,8 @@
 // last. It checks no caller: `SessionScreens` does.
 
 import {
+	arr,
+	contribute,
 	EpochMs,
 	epochNow,
 	epochPlus,
@@ -19,8 +21,10 @@ import {
 	type Static,
 	str,
 	union,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { Things } from "@earendil-works/pi-roam/v1/server";
 import { MachineSystem, ScreenTab, type TabId } from "./own.ts";
 import { computerPlugin } from "./plugin.ts";
 
@@ -33,6 +37,10 @@ export const TabsStore = computerPlugin.local("tabs", {
 	members: {
 		/** Session `session`'s tabs, oldest first. */
 		tabs: queries(ScreenTab, { ofSession: obj({ session: SessionId }) }),
+		/** The sessions with tabs. */
+		sessions: method(obj({}), arr(SessionId)),
+		/** Forgets the tabs of `session`: it is gone. */
+		forget: method(obj({ session: SessionId })),
 		/** Tab `tab` shows this from now on. */
 		show: method(obj({ session: SessionId, desktop: ScreenTab })),
 		/** What `machine` ran when it was found last; nothing where it never was. */
@@ -61,8 +69,29 @@ const Systems = computerPlugin.table("systems", {
 	key: ["machine"],
 });
 
+/** Forgets the tabs of the sessions that are gone: looked at each time the plugin starts, as few are. */
+function forgetGone(host: FacetHost<PiRoamPrincipal>): void {
+	contribute(host, computerPlugin.id("forget-tabs"), (self) => {
+		const things = self.get(Things, {});
+		const store = self.get(TabsStore, {});
+		self.open(
+			async (context) => {
+				const sessions = await store.sessions({}, context);
+				if (sessions.length === 0) return;
+				// A session is a workspace, by the same id.
+				const workspaces = sessions as readonly string[] as WorkspaceId[];
+				const there = await things.archivedOf({ workspaces }, context);
+				const known = new Set<string>(there.map(({ workspace }) => workspace));
+				for (const session of sessions) if (!known.has(session)) await store.forget({ session }, context);
+			},
+			async () => {},
+		);
+	});
+}
+
 /** Serves `TabsStore` on `host`. */
 export function serveTabs(host: FacetHost<PiRoamPrincipal>): void {
+	forgetGone(host);
 	host.serve(TabsStore, (_params, self) => {
 		const tabs = self.table(Desktops);
 		const systems = self.table(Systems);
@@ -79,6 +108,17 @@ export function serveTabs(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				{ ofSession },
 			),
+			sessions: (_args, ctx) =>
+				self.tx(async (tx) => {
+					const found = new Set<SessionId>();
+					for await (const { session } of tx.rows(tabs, query(Desktops))) found.add(session);
+					return [...found];
+				}, ctx),
+			forget: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					tx.deleteWhere(tabs, (t) => eq(t.session, session));
+					return null;
+				}, ctx),
 			show: ({ session, desktop: { tab, machine, display, label } }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(tabs, { session, tab })) !== undefined) {

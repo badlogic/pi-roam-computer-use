@@ -20,6 +20,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Machine, type MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import {
 	ids,
@@ -33,6 +34,7 @@ import {
 import { encodePoint, SessionScreens, type TabId } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
 import { encodeHeld, press, pressKey, typeText } from "../screen-input.ts";
+import { TabsStore } from "../tabs-store.ts";
 import { type PlainPage, plainPage, until, type Who } from "./plain-page.ts";
 import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
@@ -78,20 +80,19 @@ const news = (event: object) => appendFile(join(folder, "news"), `${JSON.stringi
 const place = () => session as unknown as WorkspaceId;
 
 /** Gives person `who` role `role` in the session, or on `thing` there. */
-async function setRole(who: PersonId, role: Role | "none", thing?: ThingId): Promise<void> {
+async function setRole(who: PersonId, role: Role, thing?: ThingId): Promise<void> {
 	const link = await server.client(await owner(server, context), context);
 	await link.root(async (ctx) => {
 		const held = withTicks(await ctx.get(Workspace, { workspace: place() }), "share")!;
 		const party = { kind: "person", person: who } as const;
-		// "none" takes what they had: the type knows only what gives something.
-		await held.setRole({ party, role: role as Role, ...(thing && { thing }) }, ctx);
+		await held.setRole({ party, role, ...(thing && { thing }) }, ctx);
 	}, context);
 }
 
 /** A page of person `who` without a browser, on this session's screen of the machine. */
 const page = (who: Who) => plainPage({ server, session, machine }, who);
 
-const ann = (role: Role = "editor") => person(server, { name: "Ann", in: [place()], role }, context);
+const ann = (role: Exclude<Role, "none"> = "editor") => person(server, { name: "Ann", in: [place()], role }, context);
 
 /** What `who` may ask of the session's screens. */
 async function screensOf<T>(who: Awaited<ReturnType<typeof ann>>, act: (held: Screens, ctx: Ctx) => Promise<T>) {
@@ -339,6 +340,27 @@ describe("the person at the computer wins:", () => {
 		assert.deepEqual([answer.failed, answer.code, answer.permission], [true, "not_permitted", "Accessibility"]);
 		assert.equal(opened.state.code, 0);
 	});
+});
+
+it("forgets what the tabs of a session showed once that is gone", async () => {
+	const tab = { tab: "one" as TabId, machine, display: 0, label: "" };
+	const gone = await testHarness(server, { plugins: [plugin] }, context);
+	const me = await owner(server, context);
+	const link = await server.client(me, context);
+	await link.root(async (ctx) => {
+		for (const one of [session, gone.session]) await (await ctx.get(SessionScreens, { session: one })).show(tab, ctx);
+	}, context);
+	const sessions = () => server.host.root(async (ctx) => (await ctx.get(TabsStore, {})).sessions({}, ctx), context);
+	assert.equal((await sessions()).length, 2);
+	await gone.close(context);
+	await link.root(async (ctx) => {
+		const pi = await server.host.root(async (inner) => (await inner.get(Things, {})).pi({}, inner), ctx);
+		const all = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;
+		await all.removeWorkspace({ workspace: gone.session as unknown as WorkspaceId }, ctx);
+	}, context);
+	await harness.close(context);
+	server = await server.restart(context);
+	await until(async () => (await sessions()).length === 1, "it is forgotten");
 });
 
 describe("a view", () => {
