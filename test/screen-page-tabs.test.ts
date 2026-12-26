@@ -4,8 +4,6 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import { it } from "node:test";
 import { PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { BROWSER, openScreen, page, shot, showScreen, until } from "./screen-page.ts";
@@ -42,8 +40,8 @@ const inFront = () =>
 	page.browser.evaluate<string>(`document.querySelector('[role="tab"][aria-selected="true"]').textContent`);
 
 /** Whether this Pi Roam opens another tab for each pick from "+": 1.12 and older lead to the one there is. */
-const area = createRequire(import.meta.url).resolve("@earendil-works/pi-roam/package.json");
-const HAS_TABS = readFileSync(join(dirname(area), "plugins/coding/area-moves.ts"), "utf8").includes('.tabs === "each"');
+const area = new URL("../node_modules/@earendil-works/pi-roam/plugins/coding/area-moves.ts", import.meta.url);
+const HAS_TABS = readFileSync(area, "utf8").includes('.tabs === "each"');
 const TWO = HAS_TABS ? BROWSER : { skip: "this Pi Roam opens one tab only" };
 
 it("opens two computers from the list, one tab each, and closes one for good", TWO, async () => {
