@@ -61,10 +61,10 @@ describe("a trackpad on a phone", () => {
 			const click = Buffer.from((await inputs()).find((hex) => hex.startsWith("02"))!, "hex");
 			assert.ok(Math.abs(click.readUInt16LE(4) / 65_535 - x) < 0.001, "a click where the pointer is");
 			await new Promise((resolve) => setTimeout(resolve, 400));
-			const two = [corner, moved(60, 0)];
+			const two = [corner, moved(40, 0)];
 			await touch("touchStart", ...two);
 			await touch("touchEnd");
-			await touch("touchStart", ...two, moved(120, 0));
+			await touch("touchStart", ...two, moved(80, 0));
 			await touch("touchEnd");
 			await until(async () => (await buttons()).length === 6, "the other buttons");
 			assert.deepEqual((await buttons()).slice(2), ["010101", "010001", "020101", "020001"]);
@@ -80,7 +80,7 @@ describe("a trackpad on a phone", () => {
 			assert.ok(before > 6, `${before}`);
 
 			await touch("touchStart", ...two);
-			for (let turn = 1; turn <= 4; turn++) await touch("touchMove", moved(0, turn * 10), moved(60, turn * 10));
+			for (let turn = 1; turn <= 4; turn++) await touch("touchMove", moved(0, turn * 10), moved(40, turn * 10));
 			await touch("touchEnd");
 			await until(async () => (await inputs()).some((hex) => hex.startsWith("03")), "scrolling");
 			assert.equal((await places()).length, before);
@@ -133,4 +133,29 @@ describe("a trackpad on a phone", () => {
 			assert.deepEqual(b.errors, []);
 		},
 	);
+
+	it("drags with the button held by the pin beside the picture, until that is pressed again", BROWSER, async () => {
+		await openScreen(PHONE);
+		await showScreen();
+		await takeControl(true);
+		const b = page.browser;
+		const stage = await b.box("[data-screen-stage]");
+		const at = (dx: number, dy: number) => ({ x: stage.x + 120 + dx, y: stage.y + 500 + dy });
+		await b.click("[data-screen-hold]");
+		await until(async () => (await buttons()).at(-1) === "000101", "the button down");
+		const before = (await places()).length;
+		// Two strokes, a finger lifted in between, and longer than anything held stays without a word of it.
+		for (let stroke = 0; stroke < 2; stroke++) {
+			await touch("touchStart", at(0, 0));
+			for (let turn = 1; turn <= 5; turn++) await touch("touchMove", at(turn * 8, turn * -4));
+			await touch("touchEnd");
+			await new Promise((resolve) => setTimeout(resolve, 1800));
+		}
+		assert.ok((await places()).length > before + 6);
+		assert.deepEqual((await buttons()).slice(-1), ["000101"], "still held");
+		await shot("m-held");
+		await b.click("[data-screen-hold]");
+		await until(async () => (await buttons()).at(-1) === "000001", "the button up");
+		assert.deepEqual(b.errors, []);
+	});
 });

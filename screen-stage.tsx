@@ -32,7 +32,7 @@ import {
 	shortcut,
 } from "./screen-input.ts";
 import type { Size } from "./screen-session.ts";
-import { type PadAct, Trackpad } from "./trackpad.ts";
+import { HOLD_MS, type PadAct, Trackpad } from "./trackpad.ts";
 import { ZoomedPicture } from "./zoomed-picture.ts";
 
 /** Keys held on the page's own key row: added to the next key, letter or click, then let go. */
@@ -60,11 +60,16 @@ const FILLER = "\u200b";
  * whether they control it or not, `resized` that it shows larger. `over` lies on the picture and moves with it, given how
  * much it is zoomed.
  */
+/** How often it is looked again whether a finger that trembled holds still now. */
+const LOOK_MS = 50;
+
 /** What others do with the picture. */
 export type StageHandle = {
 	/** Fills the height with it, or shows all of it again. */
 	fit(): void;
 	isFitted(): boolean;
+	/** Presses the left button where the pointer is, or lets it go. */
+	hold(isDown: boolean): void;
 };
 
 export function ScreenStage({
@@ -87,6 +92,7 @@ export function ScreenStage({
 	caret,
 	handle,
 	near,
+	isHeld,
 }: {
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -110,6 +116,8 @@ export function ScreenStage({
 	/** The computer runs Windows. */
 	readonly windows: boolean;
 	readonly handle: Ref<StageHandle>;
+	/** The left button is held by a button of the page, until that is pressed again. */
+	readonly isHeld: boolean;
 	/** The pointer is at this place of the page now. */
 	readonly near: (at: Point) => void;
 	/** Where the text cursor is, where it is known. */
@@ -150,8 +158,15 @@ export function ScreenStage({
 
 	useImperativeHandle(
 		handle,
-		() => ({ fit: () => zoomed.fit(clicked.current ?? pointer.current), isFitted: () => zoomed.isFitted }),
-		[zoomed],
+		() => ({
+			fit: () => zoomed.fit(clicked.current ?? pointer.current),
+			isFitted: () => zoomed.isFitted,
+			hold: (isDown) => {
+				if (isDown) use();
+				input(press(0, isDown, 1, pointer.current));
+			},
+		}),
+		[zoomed, input, use],
 	);
 	// Upright on a phone it stands higher than the middle: said once its size is known.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another picture's size is another place.
@@ -226,7 +241,11 @@ export function ScreenStage({
 				});
 			case "hold":
 			case "release":
+				// The button beside the keyboard's holds it already.
+				if (isHeld) return;
 				setHolds(what.do === "hold");
+				// Nothing else tells a finger that something is held under it.
+				if (what.do === "hold") navigator.vibrate?.(15);
 				return input(press(0, what.do === "hold", 1, pointer.current));
 			case "scroll":
 				return input(scrollBy(what.dx * pixels(), what.dy * pixels(), pointer.current));
@@ -303,10 +322,17 @@ export function ScreenStage({
 				onPad.current = mayUse && isTrackpad;
 			}
 			fingersDown.current.add(event.pointerId);
-			const fingers = onPad.current ? pad : gestures;
-			fingers.down(event.pointerId, at, event.timeStamp);
-			resting.current = setTimeout(() => fingers.rested(), LONG_MS);
-			if (!onPad.current) point(spot(at));
+			if (onPad.current) {
+				pad.down(event.pointerId, at, event.timeStamp);
+				const look = () => {
+					if (pad.rested(performance.now())) resting.current = setTimeout(look, LOOK_MS);
+				};
+				resting.current = setTimeout(look, HOLD_MS);
+				return;
+			}
+			gestures.down(event.pointerId, at, event.timeStamp);
+			resting.current = setTimeout(() => gestures.rested(), LONG_MS);
+			point(spot(at));
 			return;
 		}
 		point(spot(at));
@@ -448,7 +474,7 @@ export function ScreenStage({
 			>
 				<canvas ref={canvas} />
 				{over}
-				{showsPointer ? <OwnPointer element={drawnPointer} holds={holds} /> : null}
+				{showsPointer ? <OwnPointer element={drawnPointer} holds={holds || isHeld} /> : null}
 			</div>
 			<textarea
 				aria-label={label}

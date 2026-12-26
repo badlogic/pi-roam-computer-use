@@ -51,7 +51,7 @@ describe("one finger", () => {
 
 	it("drags once it rested, and right after a tap, until it lifts", () => {
 		pad.down(1, at(10, 10), 0);
-		pad.rested();
+		pad.rested(500);
 		pad.move(1, at(30, 10), 700);
 		pad.up(1, 800);
 		assert.deepEqual(kinds(), ["hold", "by", "release"]);
@@ -66,7 +66,7 @@ describe("one finger", () => {
 
 	it("lets go of what it dragged when the system takes it away, and keeps it whatever other fingers do", () => {
 		pad.down(1, at(10, 10), 0);
-		pad.rested();
+		pad.rested(500);
 		pad.down(2, at(90, 10), 600);
 		pad.move(2, at(90, 90), 620);
 		pad.up(2, 640);
@@ -76,6 +76,33 @@ describe("one finger", () => {
 		assert.deepEqual(kinds(), ["hold", "by", "release"]);
 		tap(5000, 1);
 		assert.equal(kinds().at(-1), "click");
+	});
+});
+
+describe("a finger that holds still", () => {
+	it("holds the button though it trembled first, and not before it is still", () => {
+		pad.down(1, at(100, 100), 0);
+		// Farther than a tap allows: the pointer went a little.
+		for (const [turn, x] of [104, 109, 112, 111].entries()) pad.move(1, at(x, 101), 40 + turn * 60);
+		pad.move(1, at(103, 101), 290);
+		assert.equal(pad.rested(350), true, "it moved a moment ago");
+		assert.equal(kinds().includes("hold"), false);
+		pad.move(1, at(104, 102), 380);
+		assert.equal(pad.rested(450), false);
+		assert.equal(kinds().at(-1), "hold");
+		pad.move(1, at(160, 102), 500);
+		pad.up(1, 600);
+		assert.deepEqual(kinds().slice(-3), ["hold", "by", "release"]);
+	});
+
+	it("only moves the pointer when it goes on slowly, or stops far from where it came down", () => {
+		pad.down(1, at(100, 100), 0);
+		for (let turn = 1; turn <= 40; turn++) {
+			pad.move(1, at(100 + turn * 1.5, 100), turn * 20);
+			if (turn >= 17) assert.equal(pad.rested(turn * 20 + 1), turn * 1.5 <= 16);
+		}
+		assert.equal(pad.rested(2000), false);
+		assert.equal(kinds().includes("hold"), false);
 	});
 });
 
@@ -92,7 +119,7 @@ describe("more fingers", () => {
 		tap(2000, 1, 2, 3, 4);
 		pad.down(1, at(10, 10), 3000);
 		pad.down(2, at(60, 10), 3010);
-		pad.rested();
+		pad.rested(3500);
 		pad.up(1, 3800);
 		pad.up(2, 3810);
 		assert.deepEqual(acts, []);

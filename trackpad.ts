@@ -3,7 +3,7 @@
 // scroll or zoom, and tap for the right button, three for the middle one. A state machine without a page, as
 // `gestures.ts`: it takes fingers and times, and says what to do.
 
-import { LONG_MS, type Point } from "./gestures.ts";
+import type { Point } from "./gestures.ts";
 import type { MouseButton } from "./screen-input.ts";
 import { apart, type TwoAct, TwoFingers } from "./two-fingers.ts";
 
@@ -21,6 +21,15 @@ export type PadAct =
 /** How far fingers move before it is no tap, how long one takes at most, and how soon another counts with it. */
 const SLOP = 8;
 const TAP_MS = 300;
+
+/**
+ * A finger that holds still presses the button: this long after it came down at the soonest, once it has been still for a
+ * moment, however it trembled until then, and not far from where it came down.
+ */
+export const HOLD_MS = 350;
+const STILL_MS = 150;
+const STILL = 4;
+const TREMBLES = 16;
 const AGAIN_MS = 300;
 
 /** How much farther the pointer goes than a fast finger: this much for each pixel a millisecond, up to the most. */
@@ -45,7 +54,14 @@ type State =
 	/** Fingers are leaving, or there are more than mean anything: nothing until all are up. */
 	| { readonly kind: "done" };
 
-type Finger = { readonly from: Point; readonly at: Point; readonly time: number };
+/** A finger: where it came down and is, and since when it is still at `still`. */
+type Finger = {
+	readonly from: Point;
+	readonly at: Point;
+	readonly time: number;
+	readonly still: Point;
+	readonly since: number;
+};
 
 /** The fingers down and what they are doing. */
 export class Trackpad {
@@ -59,7 +75,7 @@ export class Trackpad {
 	}
 
 	down(id: number, at: Point, time: number): void {
-		this.#fingers.set(id, { from: at, at, time });
+		this.#fingers.set(id, { from: at, at, time, still: at, since: time });
 		const count = this.#fingers.size;
 		const state = this.#state;
 		if (state.kind === "none") {
@@ -76,16 +92,27 @@ export class Trackpad {
 		}
 	}
 
-	/** One finger has rested for `LONG_MS`: call it that long after each `down`. */
-	rested(): void {
-		if (this.#state.kind === "resting" && this.#state.most === 1) this.#hold();
+	/**
+	 * Looks whether the one finger down holds still: call it `HOLD_MS` after each `down`, and again as long as it answers
+	 * that it may still come to that.
+	 */
+	rested(time: number): boolean {
+		const state = this.#state;
+		const isOne = (state.kind === "resting" && state.most === 1) || state.kind === "moving";
+		const [finger, second] = [...this.#fingers.values()];
+		if (!isOne || finger === undefined || second !== undefined || apart(finger.from, finger.at) > TREMBLES)
+			return false;
+		if (time - finger.since < STILL_MS) return true;
+		this.#hold();
+		return false;
 	}
 
 	/** A finger moved. Two of them count together, at the next `frame`: each comes in an event of its own. */
 	move(id: number, at: Point, time: number): void {
 		const finger = this.#fingers.get(id);
 		if (finger === undefined) return;
-		this.#fingers.set(id, { ...finger, at, time });
+		const isStill = apart(finger.still, at) < STILL;
+		this.#fingers.set(id, { ...finger, at, time, ...(isStill ? {} : { still: at, since: time }) });
 		const state = this.#state;
 		switch (state.kind) {
 			case "resting":
@@ -146,7 +173,7 @@ export class Trackpad {
 	#tap({ since, most, again }: Extract<State, { kind: "resting" }>, time: number): void {
 		const clicks = again && most === 1 ? Math.min(this.#lastTap!.clicks + 1, 3) : 1;
 		this.#lastTap = undefined;
-		if (time - since > Math.max(TAP_MS, most === 1 ? LONG_MS : 0)) return;
+		if (time - since > Math.max(TAP_MS, most === 1 ? HOLD_MS : 0)) return;
 		this.#act({ do: "click", button: TAPS[most - 1]!, clicks });
 		if (most === 1) this.#lastTap = { time, clicks };
 	}

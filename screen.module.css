@@ -36,6 +36,11 @@
 	right: auto;
 	left: 10px;
 }
+.hold {
+	position: absolute;
+	left: 10px;
+	bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
 .keyboard {
 	position: absolute;
 	right: 10px;
@@ -121,6 +126,10 @@
 	stroke: #111;
 	stroke-width: 1.1;
 }
+.own[data-holds="true"] path {
+	fill: var(--semantic-color-background-fill-primary);
+	stroke: #fff;
+}
 .dropped {
 	position: absolute;
 	inset: 14px 12px auto;
@@ -132,6 +141,11 @@
 	pointer-events: none;
 	color: #fff;
 	background: rgb(20 20 20 / 85%);
+}
+/* Between the two buttons at the foot. */
+.hint {
+	inset: auto 52px 10px;
+	font-size: 12px;
 }
 .typed {
 	position: absolute;

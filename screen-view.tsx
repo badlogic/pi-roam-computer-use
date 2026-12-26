@@ -3,9 +3,10 @@
 // that asks for it there.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import { oneOf, type Static, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { bool, oneOf, type Static, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import {
+	KeepIcon,
 	KeyboardIcon,
 	plugin,
 	RowList,
@@ -38,6 +39,13 @@ const Touch = plugin(computerPlugin.name).pageSlot<Touching>("touch", {
 	initial: "trackpad",
 	stored: { version: 1, schema: Touching },
 });
+
+/** Whether the person was told on this device how to drag, and how long it is said, once. */
+const HoldTold = plugin(computerPlugin.name).pageSlot<boolean>("hold-told", {
+	initial: false,
+	stored: { version: 1, schema: bool() },
+});
+const HINT_MS = 7000;
 
 /** What a person is told of what was left out. */
 const DROPPED = {
@@ -95,6 +103,8 @@ export function OpenScreen({
 	const stage = useRef<StageHandle>(null);
 	const isTouch = matchMedia("(pointer: coarse)").matches;
 	const isTyping = useKeyboardUp(isTouch);
+	/** The left button is held down by the button for it: for a drag without holding still first. */
+	const [isHeld, setHeld] = useState(false);
 	const kept = useEffectEvent(() => keepPicture(canvas.current, last.current));
 	const first = useEffectEvent(() => display);
 	const runOf = useEffectEvent(() => overlap);
@@ -114,6 +124,13 @@ export function OpenScreen({
 			(next) => {
 				setState(next);
 				if (next.link === "closed") closed();
+				if (
+					(!next.controls && !next.taking) ||
+					next.dropped?.why === "expired" ||
+					next.dropped?.why === "computer"
+				) {
+					setHeld(false);
+				}
 			},
 			() => kept(),
 			first(),
@@ -132,6 +149,13 @@ export function OpenScreen({
 		void session.current?.show(display);
 	}, [display]);
 	const { controls } = state;
+	const [isTold, setTold] = usePageSlot(HoldTold);
+	const saysHold = isTouch && mayUse && touch === "trackpad" && controls && !isTold;
+	useEffect(() => {
+		if (!saysHold) return;
+		const timer = setTimeout(() => setTold(true), HINT_MS);
+		return () => clearTimeout(timer);
+	}, [saysHold, setTold]);
 	const input = (record: Uint8Array) => session.current?.input(record);
 	const use = () => {
 		if (mayUse) session.current?.use();
@@ -168,6 +192,7 @@ export function OpenScreen({
 			<div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
 				<ScreenStage
 					handle={stage}
+					isHeld={isHeld && isInUse}
 					near={(at) => keepClear(corner.current, at)}
 					canvas={canvas}
 					controls={isInUse}
@@ -206,6 +231,11 @@ export function OpenScreen({
 					hidden={state.size !== undefined || state.locked || state.problem !== undefined || state.link !== "open"}
 					ref={last}
 				/>
+				{saysHold && state.dropped === undefined ? (
+					<output className={`${styles.dropped} ${styles.hint}`} data-screen-hint="">
+						{t("holdHint")}
+					</output>
+				) : null}
 				<div className={styles.corner} data-screen-corner="" ref={corner}>
 					<ScreenSheet
 						isFitted={() => stage.current?.isFitted() === true}
@@ -220,6 +250,25 @@ export function OpenScreen({
 						state={state}
 					/>
 				</div>
+				{isTouch && mayUse && touch === "trackpad" ? (
+					<IconButton
+						aria-label={t("holdButton")}
+						aria-pressed={isHeld && isInUse}
+						className={`${styles.float} ${styles.hold}`}
+						data-screen-hold=""
+						density="default"
+						hierarchy={isHeld && isInUse ? "primary" : "secondary"}
+						onClick={() => {
+							const isDown = !(isHeld && isInUse);
+							setHeld(isDown);
+							navigator.vibrate?.(15);
+							stage.current?.hold(isDown);
+						}}
+						onPointerDown={(event) => event.preventDefault()}
+					>
+						<KeepIcon />
+					</IconButton>
+				) : null}
 				{isTouch && mayUse && !isTyping ? (
 					<IconButton
 						aria-label={t("keyboard")}
