@@ -54,6 +54,7 @@ const DROPPED = {
 	click: "droppedClick",
 	expired: "droppedExpired",
 	long: "droppedLong",
+	slow: "droppedSlow",
 } as const;
 
 type Props = ThingViewProps<typeof ScreenKind, typeof SCREEN_READ>;
@@ -136,15 +137,37 @@ function OpenScreen({
 		opened.start();
 		return () => opened.stop();
 	}, []);
-	const mayControl = held.can.control !== undefined;
+	const mayUse = held.can.control !== undefined;
 	const { controls, displays } = state;
 	const input = (record: Uint8Array) => session.current?.input(record);
+	const use = () => {
+		if (mayUse) session.current?.use();
+	};
+	const root = useRef<HTMLDivElement>(null);
+	const isInUse = controls || state.taking;
+	// As a terminal: what is done elsewhere, in Pi or in another window, is not for the computer any more.
+	const left = useEffectEvent((to: EventTarget | null) => {
+		if (isInUse && !(to instanceof Node && root.current?.contains(to) === true)) void session.current?.control(false);
+	});
+	useEffect(() => {
+		const pressed = (event: PointerEvent) => left(event.target);
+		const focused = (event: FocusEvent) => left(event.target);
+		const away = () => left(null);
+		document.addEventListener("pointerdown", pressed, { capture: true });
+		document.addEventListener("focusin", focused);
+		window.addEventListener("blur", away);
+		return () => {
+			document.removeEventListener("pointerdown", pressed, { capture: true });
+			document.removeEventListener("focusin", focused);
+			window.removeEventListener("blur", away);
+		};
+	}, []);
 	const control = async (on: boolean) => {
 		await session.current?.control(on);
 		if (on && !matchMedia("(pointer: coarse)").matches) field.current?.focus({ preventScroll: true });
 	};
 	return (
-		<div className={styles.screen} data-screen="" data-screen-link={state.link}>
+		<div className={styles.screen} data-screen="" data-screen-link={state.link} ref={root}>
 			<div className={styles.bar} data-controls={controls}>
 				<button
 					aria-expanded={metered}
@@ -154,13 +177,17 @@ function OpenScreen({
 					type="button"
 				>
 					<span className={styles.dot} />
-					{controls ? t("controlling") : t("watchOnly")}
+					{t(controls ? "controlling" : mayUse ? "clickToUse" : "watchOnly")}
 					<Others people={state.people} />
 				</button>
 				{displays.length > 1 ? (
 					<select
 						aria-label={t("screenView")}
-						onChange={(event) => void session.current?.view(Number(event.target.value))}
+						onChange={(event) => {
+							// Another display is another picture: it takes another click.
+							void session.current?.control(false);
+							void session.current?.view(Number(event.target.value));
+						}}
 						value={state.display ?? displays.find(({ main }) => main)?.display}
 					>
 						{displays.map(({ display, name }) => (
@@ -175,21 +202,13 @@ function OpenScreen({
 						{t("change")}
 					</Button>
 				)}
-				{mayControl ? (
-					<Button
-						data-screen-control=""
-						disabled={state.link !== "open" || state.problem !== undefined}
-						hierarchy={controls ? "secondary" : "primary"}
-						onClick={() => void control(!controls)}
-					>
-						{controls ? t("stopControl") : t("takeControl")}
-					</Button>
-				) : null}
 			</div>
 			<div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
 				<ScreenStage
 					canvas={canvas}
-					controls={controls}
+					controls={isInUse}
+					mayUse={mayUse}
+					use={use}
 					field={field}
 					held={{ value: keys, clear: () => setKeys(0) }}
 					alone={!state.people.some((person) => person.controls)}
@@ -230,11 +249,15 @@ function OpenScreen({
 					workspace={workspace}
 				/>
 			</div>
-			{controls ? (
+			{mayUse ? (
 				<KeyRow
 					field={field}
 					held={keys}
-					input={input}
+					input={(record) => {
+						use();
+						input(record);
+					}}
+					use={use}
 					setHeld={setKeys}
 					setTouch={setTouch}
 					touch={touch}
@@ -371,6 +394,7 @@ function KeyRow({
 	held,
 	input,
 	setHeld,
+	use,
 	touch,
 	setTouch,
 	type,
@@ -379,6 +403,7 @@ function KeyRow({
 	readonly field: { readonly current: HTMLTextAreaElement | null };
 	readonly held: number;
 	readonly input: (record: Uint8Array) => void;
+	readonly use: () => void;
 	readonly setHeld: (held: number) => void;
 	readonly touch: Touching;
 	readonly setTouch: (touch: Touching) => void;
@@ -420,7 +445,13 @@ function KeyRow({
 	const stay = { onPointerDown: (event: { preventDefault(): void }) => event.preventDefault() };
 	return (
 		<div className={styles.keys} data-screen-keys="">
-			<button onClick={() => field.current?.focus({ preventScroll: true })} type="button">
+			<button
+				onClick={() => {
+					use();
+					field.current?.focus({ preventScroll: true });
+				}}
+				type="button"
+			>
 				{t("keyboard")}
 			</button>
 			{/* A screen without fingers has no use for it. */}

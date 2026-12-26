@@ -15,7 +15,7 @@ for (const mode of ["trackpad", "direct", "watching"] as const)
 			await openScreen(PHONE);
 			await showScreen();
 			const b = page.browser;
-			if (mode !== "watching") await takeControl();
+			if (mode !== "watching") await takeControl(true);
 			if (mode === "direct") await b.click("[data-screen-trackpad]");
 			await b.settled("[data-screen-stage]");
 			const stage = await b.box("[data-screen-stage]");
@@ -79,7 +79,7 @@ for (const mode of ["trackpad", "direct", "watching"] as const)
 it("records fingers for whoever looks into them", BROWSER, async () => {
 	await openScreen(PHONE);
 	await showScreen();
-	await takeControl();
+	await takeControl(true);
 	const b = page.browser;
 	await b.click("[data-screen-status]");
 	await b.wait(`/\\d ms/.test(document.querySelector("[data-screen-meter] output")?.textContent ?? "")`);

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.3]
+
+### Changed
+
+- No Control button any more. Whoever may use the screen just does: the first click or tap into the picture takes it and counts,
+  and mouse and keyboard go there until they click elsewhere, change the window or leave the page. A mouse that only passes
+  over the picture does nothing there.
+
 ## [0.3.2]
 
 ### Added

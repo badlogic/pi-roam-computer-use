@@ -58,6 +58,7 @@ afterEach(async () => {
 /** Opens `page`, which is closed after the test. */
 export async function openWith(options: OpenPageOptions): Promise<void> {
 	page = await openPage(options, context);
+	skipped = 0;
 }
 
 /** Opens the page at `viewport` on a new screen in the Pi, as its owner. */
@@ -110,9 +111,15 @@ export const news = (event: object) => appendFile(join(folder, "news"), `${JSON.
 /** Waits until nothing of the picture is left on the page. */
 export const blank = () => page.browser.wait(`document.querySelector("[data-screen] canvas").width === 0`);
 
-/** The input messages the driver got, in hex. */
+/** How many input messages came before `takeControl` was done: what a test did not do itself. */
+let skipped = 0;
+
+/** The input messages the driver got since then, in hex. */
 export const inputs = async () =>
-	(await log()).filter((line) => line.startsWith("input ")).map((line) => line.slice(6));
+	(await log())
+		.filter((line) => line.startsWith("input "))
+		.map((line) => line.slice(6))
+		.slice(skipped);
 
 /** Fingers on the page, each at its point. */
 export const touch = (type: string, ...points: { x: number; y: number }[]) =>
@@ -131,10 +138,22 @@ export async function shot(name: string): Promise<void> {
 	await writeFile(join(SCREEN_SHOTS, `${name}.png`), Buffer.from(data, "base64"));
 }
 
-/** Takes control and waits until the page has it. */
-export async function takeControl(): Promise<void> {
-	await page.browser.click("[data-screen-control]");
-	await page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
+/** Clicks into the picture as a person does, with a finger where `byTouch`, and waits until the page controls it. */
+export async function takeControl(byTouch = false): Promise<void> {
+	const b = page.browser;
+	const before = (await inputs()).length;
+	if (byTouch) {
+		const { x, y, width, height } = await b.box("[data-screen] canvas");
+		await touch("touchStart", { x: x + width / 2, y: y + height / 2 });
+		await touch("touchEnd");
+	} else await b.click("[data-screen] canvas");
+	await b.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
+	// That click counts too: it is through before a test looks at what comes.
+	await until(
+		async () => (await inputs()).slice(before).filter((hex) => hex.startsWith("02")).length >= 2,
+		"the click",
+	);
+	skipped += (await inputs()).length;
 }
 
 export const watching = () =>

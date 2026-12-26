@@ -61,8 +61,10 @@ export function ScreenStage({
 	canvas,
 	field,
 	size,
+	mayUse,
 	controls,
 	held,
+	use,
 	input,
 	type,
 	point,
@@ -76,8 +78,12 @@ export function ScreenStage({
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
 	readonly size: Size | undefined;
+	/** The person may work it: what they do in the picture takes the control of it (`use`). */
+	readonly mayUse: boolean;
+	/** They control it, or it is on its way. */
 	readonly controls: boolean;
 	readonly held: HeldKeys;
+	readonly use: () => void;
 	readonly input: (record: Uint8Array) => void;
 	readonly type: (text: string) => void;
 	readonly point: (at: Spot | undefined) => void;
@@ -129,6 +135,7 @@ export function ScreenStage({
 			input(press(button, false, clicks, spot(at)));
 		});
 	const act = (what: Act) => {
+		if (what.do !== "zoom" && what.do !== "leave") use();
 		switch (what.do) {
 			case "tap":
 				return click(what.at, 0, what.clicks);
@@ -161,6 +168,7 @@ export function ScreenStage({
 		input(moveTo(at));
 	};
 	const padAct = (what: PadAct) => {
+		if (what.do !== "zoom" && what.do !== "leave") use();
 		switch (what.do) {
 			case "by": {
 				const box = canvas.current!.getBoundingClientRect();
@@ -201,7 +209,7 @@ export function ScreenStage({
 	useEffect(() => {
 		doAct.current = act;
 		doPadAct.current = padAct;
-		doPans.current = () => zoomed.zoom.scale > 1 || !controls;
+		doPans.current = () => zoomed.zoom.scale > 1 || !mayUse;
 	});
 	const [gestures] = useState(
 		() =>
@@ -214,7 +222,9 @@ export function ScreenStage({
 	/** Whether the fingers down now are the trackpad's: decided by the first, whatever changes meanwhile. */
 	const onPad = useRef(false);
 	const fingersDown = useRef(new Set<number>());
-	const showsPointer = controls && isTrackpad;
+	/** The last thing on the picture was a finger, not a mouse; on a phone it will be one. */
+	const [byFinger, setByFinger] = useState(() => matchMedia("(pointer: coarse)").matches);
+	const showsPointer = mayUse && isTrackpad && byFinger;
 	const pointNowhere = useEffectEvent(() => point(undefined));
 	useEffect(() => {
 		if (!showsPointer) return;
@@ -241,6 +251,7 @@ export function ScreenStage({
 	const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
 		event.currentTarget.setPointerCapture?.(event.pointerId);
+		setByFinger(event.pointerType === "touch");
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
 			clearTimeout(pointed.current);
@@ -249,7 +260,7 @@ export function ScreenStage({
 				gestures.cancel();
 				pad.cancel();
 				fingersDown.current.clear();
-				onPad.current = showsPointer;
+				onPad.current = mayUse && isTrackpad;
 			}
 			fingersDown.current.add(event.pointerId);
 			const fingers = onPad.current ? pad : gestures;
@@ -261,6 +272,7 @@ export function ScreenStage({
 		point(spot(at));
 		event.preventDefault();
 		field.current?.focus({ preventScroll: true });
+		use();
 		const { current: last } = lastDown;
 		const again =
 			event.timeStamp - last.time < DOUBLE_MS &&
@@ -309,6 +321,8 @@ export function ScreenStage({
 	};
 	// React's own wheel listener can't keep the page from scrolling.
 	const wheel = useEffectEvent((event: WheelEvent) => {
+		// Only passing over it: the page scrolls.
+		if (!controls && !event.ctrlKey) return;
 		event.preventDefault();
 		if (event.ctrlKey) {
 			// A trackpad's pinch comes as a wheel with Ctrl.
@@ -417,7 +431,7 @@ export function ScreenStage({
 				onKeyDown={(event) => key(event, true)}
 				onKeyUp={(event) => key(event, false)}
 				onPaste={pasted}
-				readOnly={!controls}
+				readOnly={!mayUse}
 				ref={field}
 				spellCheck={false}
 			/>

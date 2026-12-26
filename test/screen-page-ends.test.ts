@@ -27,9 +27,7 @@ import {
 it("stops the driver's pictures and lets everything go when the tab closes", BROWSER, async () => {
 	await openScreen(DESKTOP);
 	await showScreen();
-	await page.browser.click("[data-screen-control]");
-	await page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
-	await page.browser.evaluate(`document.querySelector("[data-screen-stage] textarea").focus()`);
+	await takeControl();
 	const shift = { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", modifiers: 8 };
 	await page.browser.call("Input.dispatchKeyEvent", shift);
 	await until(async () => (await inputs()).length > 0, "Shift down");

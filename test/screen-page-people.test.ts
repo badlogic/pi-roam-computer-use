@@ -57,7 +57,6 @@ it(
 			`document.querySelector("[data-screen-note] [data-computer]")?.textContent.includes("Screen Recording")`,
 		);
 		assert.match(await b.text("[data-screen-note]"), /"pi-env" in System Settings/);
-		assert.equal(await b.evaluate(`document.querySelector("[data-screen-control]").disabled`), true);
 		await shot("4-permission");
 		await rm(join(folder, "missing"));
 		await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
@@ -71,7 +70,7 @@ it("names the permission control lacks over the picture, and goes on watching", 
 	await showScreen();
 	const b = page.browser;
 	await writeFile(join(folder, "missing"), "accessibility");
-	await b.click("[data-screen-control]");
+	await b.click("[data-screen] canvas");
 	await b.wait(`document.querySelector("[data-screen-note] [data-computer]")?.textContent.includes("Accessibility")`);
 	await b.click("[data-screen-note] > button");
 	await b.wait(`document.querySelector("[data-screen-note]") === null`);
@@ -83,7 +82,7 @@ it("asks once for a control that can't be had now, and says why", BROWSER, async
 	await showScreen();
 	const b = page.browser;
 	await writeFile(join(folder, "missing"), "administrator");
-	await b.click("[data-screen-control]");
+	await b.click("[data-screen] canvas");
 	await b.wait(`document.querySelector("[data-screen-note]")?.textContent.includes("run as administrator")`);
 	await new Promise((resolve) => setTimeout(resolve, 1500));
 	const asked = (await log()).filter((line) => /^(control|view)/.test(line));
@@ -157,7 +156,7 @@ describe("a session's pane without a screen", () => {
 it("is not for an Editor without a role, and ends for a person at once when their right goes", BROWSER, async () => {
 	const screen = await openScreen(DESKTOP);
 	await showScreen();
-	await page.browser.click("[data-screen-control]");
+	await takeControl();
 	const pi = await page.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 	const ann = await person(page.server, { name: "Ann", in: [pi], role: "editor" }, context);
 	const link = await page.server.client(ann, context);
@@ -167,7 +166,6 @@ it("is not for an Editor without a role, and ends for a person at once when thei
 		assert.equal(held?.granted.has("watch") ?? false, false);
 	}, context);
 	const own = await page.server.client(page.as, context);
-	await page.browser.click("[data-screen-control]");
 	// Another machine chosen, or a right gone, ends the socket: here the thing goes.
 	await own.root(async (ctx) => {
 		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;

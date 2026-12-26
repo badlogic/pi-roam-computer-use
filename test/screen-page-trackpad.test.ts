@@ -32,7 +32,7 @@ describe("a trackpad on a phone", () => {
 		it(`moves the pointer from where it is, and clicks, drags and scrolls there: ${name}`, BROWSER, async () => {
 			await openScreen(viewport);
 			await showScreen();
-			await takeControl();
+			await takeControl(true);
 			const b = page.browser;
 			await b.wait(`document.querySelector("[data-screen-pointer]") !== null`);
 			await b.settled("[data-screen-stage]");
@@ -93,7 +93,7 @@ describe("a trackpad on a phone", () => {
 		async () => {
 			await openScreen(PHONE);
 			await showScreen();
-			await takeControl();
+			await takeControl(true);
 			const b = page.browser;
 			await b.settled("[data-screen-stage]");
 			const stage = await b.box("[data-screen-stage]");
@@ -127,7 +127,7 @@ describe("a trackpad on a phone", () => {
 			await b.wait(`document.querySelector("[data-screen-pointer]") === null`);
 			await b.evaluate("location.reload()");
 			await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
-			await takeControl();
+			await takeControl(true);
 			assert.equal(await b.evaluate(`document.querySelector("[data-screen-trackpad]").ariaPressed`), "false");
 			assert.equal(await b.evaluate(`document.querySelector("[data-screen-pointer]")`), null);
 			assert.deepEqual(b.errors, []);

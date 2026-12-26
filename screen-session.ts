@@ -19,6 +19,8 @@ export type Size = { readonly width: number; readonly height: number };
 export type ScreenState = {
 	readonly link: LinkState;
 	readonly controls: boolean;
+	/** They did something in the picture, and the control for it is on its way (`use`). */
+	readonly taking: boolean;
 	/** The picture's size, once there is one. */
 	readonly size?: Size;
 	readonly displays: readonly Display[];
@@ -34,7 +36,7 @@ export type ScreenState = {
 	/** Who else has this computer's screen open. */
 	readonly people: readonly Person[];
 	/** Something the person just did was left out: why, and for whom where someone else was in the way. */
-	readonly dropped?: { readonly why: Why | "long"; readonly by: string };
+	readonly dropped?: { readonly why: Why | "long" | "slow"; readonly by: string };
 };
 
 /** How the pictures come (`measured`). */
@@ -52,13 +54,23 @@ export type Problem = { readonly code: string; readonly message: string; readonl
 const problemOf = ({ code, message, said }: Refused): Problem => ({ code, message, ...(said && { said }) });
 
 /** A screen just opened. */
-export const OPENING: ScreenState = { link: "connecting", controls: false, displays: [], locked: false, people: [] };
+export const OPENING: ScreenState = {
+	link: "connecting",
+	controls: false,
+	taking: false,
+	displays: [],
+	locked: false,
+	people: [],
+};
 
 /** How long a hidden page keeps its pictures: a glance at another tab starts nothing over. */
 const HIDDEN_MS = 3000;
 
 /** Pictures that end twice within this time are not asked for again without the person. */
 const AGAIN_MS = 30_000;
+
+/** How long what a person did waits for the control it asked for: later the picture may be another. */
+const TAKING_MS = 1000;
 
 /** How long it stands that something was left out: the one that says what to do longer. */
 const DROPPED_MS = { short: 2500, long: 5000 };
@@ -82,6 +94,9 @@ type View =
 
 const NO_VIEW: View = { kind: "none" };
 
+/** What was done in view `view` since `since`, while its control is asked for. */
+type Taking = { readonly view: number; readonly since: number; readonly records: Uint8Array[] };
+
 /** One open screen, from `start` until `stop`. */
 export class ScreenSession {
 	readonly #canvas: HTMLCanvasElement;
@@ -104,6 +119,8 @@ export class ScreenSession {
 	#pointing: { readonly at: Spot | undefined } | undefined;
 	#pointTimer: ReturnType<typeof setTimeout> | undefined;
 	#dropped: ReturnType<typeof setTimeout> | undefined;
+	/** What the person did in view `view` since they asked for its control by doing it. */
+	#taking: Taking | undefined;
 	/** The buttons and keys the person holds, and the timer that says so again and again. */
 	readonly #held = { buttons: new Set<number>(), keys: new Set<number>() };
 	#holding: ReturnType<typeof setInterval> | undefined;
@@ -223,8 +240,36 @@ export class ScreenSession {
 		}
 	}
 
+	/**
+	 * The person does something in the picture: they control the screen from here on. What they do until the computer gave
+	 * that waits a moment for it.
+	 */
+	use(): void {
+		if (this.#state.controls || this.#taking !== undefined) return;
+		if (this.#state.size === undefined || this.#view.kind !== "shown") return;
+		const taking: Taking = { view: this.#view.number, since: performance.now(), records: [] };
+		this.#taking = taking;
+		void this.control(true).then(() => {
+			if (this.#taking === taking) this.#took(taking);
+		});
+		this.#change({ taking: true });
+	}
+
+	#took({ view, since, records }: Taking): void {
+		this.#taking = undefined;
+		this.#change({ taking: false });
+		if (!this.#state.controls || records.length === 0) return;
+		const stands = this.#view.kind === "shown" && this.#view.number === view;
+		if (stands && performance.now() - since < TAKING_MS) for (const record of records) this.input(record);
+		else this.#droppedFor({ why: "slow", by: "" });
+	}
+
 	/** Sends what the person did, while they control the screen and see it: before its first picture they aim at nothing. */
 	input(record: Uint8Array): void {
+		if (this.#taking !== undefined) {
+			this.#taking.records.push(record);
+			return;
+		}
 		if (!this.#state.controls || this.#state.size === undefined || this.#view.kind !== "shown") return;
 		this.#link.send(KIND.input, record, this.#view.number);
 		this.#hold(record);
@@ -399,6 +444,8 @@ export class ScreenSession {
 
 	#change(part: Partial<ScreenState>): void {
 		if (part.controls === false) {
+			this.#taking = undefined;
+			if (part.taking === undefined) part = { ...part, taking: false };
 			this.#controlTurn++;
 			this.#hold(letGo());
 		}

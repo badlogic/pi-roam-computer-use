@@ -33,10 +33,14 @@ it(
 		await near(600, 20, [40, 80, 200]);
 		await shot("1-watching");
 
-		await b.click("[data-screen] canvas");
-		assert.deepEqual(await inputs(), []);
-		await b.click("[data-screen-control]");
-		await b.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
+		// Only passing over it, or scrolling there, is nothing of the computer's.
+		const { x, y } = await b.box("[data-screen] canvas");
+		for (const by of [40, 80]) {
+			await b.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + by, y: y + by });
+			await b.call("Input.dispatchMouseEvent", { type: "mouseWheel", x: x + by, y: y + by, deltaX: 0, deltaY: 50 });
+		}
+		assert.equal((await log()).filter((line) => /^(input|control)/.test(line)).length, 0);
+		// The first click takes it, and is a click there already.
 		await b.click("[data-screen] canvas");
 		await until(async () => (await inputs()).filter((hex) => hex.startsWith("02")).length === 2, "a click");
 		const middle = (await inputs()).find((hex) => hex.startsWith("02"))!;
@@ -55,8 +59,12 @@ it(
 		assert.ok((await inputs()).includes("0401290000") && (await inputs()).includes("0400290000"));
 		await shot("2-controlling");
 
-		await b.click("[data-screen-control]");
+		// What is done elsewhere in Pi is not for the computer.
+		await b.evaluate(
+			`document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }))`,
+		);
 		await until(async () => (await log()).includes("control off"), "the control given back");
+		await b.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "false"`);
 		assert.deepEqual(b.errors, []);
 	},
 );
@@ -69,8 +77,6 @@ it(
 		await showScreen();
 		const b = page.browser;
 		await near(440, 240, [255, 255, 0]);
-		await b.click("[data-screen-control]");
-		await b.wait(`document.querySelector("[data-screen-keys]") !== null`);
 		// Fingers are a trackpad's until the person says that they point where they touch.
 		await b.click("[data-screen-trackpad]");
 		await b.wait(`document.querySelector("[data-screen-pointer]") === null`);
