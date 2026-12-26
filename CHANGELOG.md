@@ -1,12 +1,38 @@
 # Changelog
 
-## [0.3.3]
+## [0.4.0]
+
+The plugin is called `badlogic.computer-use` now, its repository `pi-roam-computer-use`, and its tools
+`badlogic__computer_use__tools__…`. For Pi Roam an installed `badlogic.mac-cu` is another plugin: remove it first.
 
 ### Changed
 
-- No Control button any more. Whoever may use the screen just does: the first click or tap into the picture takes it and counts,
-  and mouse and keyboard go there until they click elsewhere, change the window or leave the page. A mouse that only passes
-  over the picture does nothing there.
+- **The rights are those of Pi's terminals**, for the screen and for the agents' tools. Whoever may use a computer in a session
+  sees and controls its screen there; who may only read sees it while one of them has it before them. The agents have the
+  tools from the start, their switches are in Settings, Agent tools. Screens are no things of their own any more, and the
+  roles for watching and controlling are gone.
+- Each remote desktop is a tab of the session, named after its computer; two can stand side by side. **+**, Remote desktop
+  lists the computers that can be shown. More than one tab needs a Pi Roam newer than 1.12.
+- No Control button any more: the first click or tap into the picture takes it and counts, a click elsewhere gives it back.
+- The picture stands alone. What is seldom needed is behind one round button over it; the keys a phone's keyboard lacks are
+  there only with that keyboard.
+- Typing is never left out because someone else clicked.
+- Scrolling over a long line comes with about twice as many pictures, and a click after a large change is seen sooner.
+
+### Added
+
+- On a phone: hold still for a moment to drag, or use the pin that holds the mouse button; the finger that stays after a
+  pinch moves the picture; the place you type in stays in sight over the keyboard; the pointer begins where the computer's
+  is, and shows where a window can be made larger.
+- Pictures that do not come are asked for again, and the page says why.
+- For agents: a click where the app names nothing says whether the picture changed, a window can be named by its number as a
+  number, and an app that comes to the front by itself is sent back.
+
+### Fixed
+
+- A shortcut from a phone could leave Command or Shift held down on the Mac, which then kept everyone out.
+- A capture that macOS does not start begins anew. A list of suggestions is pictured by itself, at its own size.
+- Only someone who may use the computer brings back pictures that the person there stopped.
 
 ## [0.3.2]
 
