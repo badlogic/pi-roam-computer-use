@@ -273,6 +273,13 @@ describe("the macOS driver", { skip }, () => {
 		await until(() => driver.process.exitCode === 0, "its end");
 	});
 
+	it("ends by itself when nothing is heard for long", async () => {
+		// Looked at every 30 s; the real limit is ten minutes.
+		driver = new Real({ COMPUTER_USE_SILENCE: "1" });
+		await driver.ask({ do: "ping" });
+		await until(() => driver.process.exitCode === 0, "its end", 35_000);
+	});
+
 	it("stops typing halfway when it is taken back or the screen is locked, and says how far it came", async (t) => {
 		if (fieldApp === undefined || !may.accessibility) return t.skip("no app to type in was named");
 		start();
