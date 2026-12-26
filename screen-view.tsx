@@ -146,13 +146,15 @@ function OpenScreen({
 	const isInUse = controls || state.taking;
 	// As a terminal: what is done elsewhere, in Pi or in another window, is not for the computer any more.
 	const left = useEffectEvent((to: EventTarget | null) => {
-		// What holds the picture gets the focus with it: a pane does so at each press.
-		const isHere = to instanceof Node && (root.current?.contains(to) === true || to.contains(root.current));
+		const isHere = to instanceof Node && root.current?.contains(to) === true;
 		if (isInUse && !isHere) void session.current?.control(false);
 	});
 	useEffect(() => {
 		const pressed = (event: PointerEvent) => left(event.target);
-		const focused = (event: FocusEvent) => left(event.target);
+		const focused = ({ target }: FocusEvent) => {
+			// What holds the picture gets the focus with it: a pane does so at each press.
+			if (!(target instanceof Node && target.contains(root.current))) left(target);
+		};
 		const away = () => left(null);
 		document.addEventListener("pointerdown", pressed, { capture: true });
 		document.addEventListener("focusin", focused);
