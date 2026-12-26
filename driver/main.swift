@@ -1,12 +1,15 @@
-// The helper: one process per Mac, driven over its stdin and stdout in binary frames (`wire.swift`). It ends with its
+// The driver: one process per Mac, driven over its stdin and stdout in binary frames (`wire.swift`). It ends with its
 // input. The main thread runs the run loop (macOS updates the running apps and the frontmost one there); requests run
 // one after the other on a queue of their own.
 //
-// `mac-cu permissions` prints one JSON line and exits: a new process sees a permission granted a moment ago.
+// `computer-use-driver permissions` prints one JSON line and exits: a new process sees a permission granted a moment ago.
 import Cocoa
 
 /// Answers `request`: what it did or found, or a thrown `Failure`.
 func answer(_ id: UInt32, _ request: Request) throws -> Answer {
+	if request.do != "status", request.do != "permissions", request.do != "ping", screenLocked() {
+		throw Failure("locked", "The screen is locked: nothing is read or done until someone at this Mac unlocks it.")
+	}
 	switch request.do {
 	case "ping": return Answer([:])
 	case "status": return Answer(status())
@@ -21,7 +24,6 @@ func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 	case "scroll": return try scroll(request)
 	case "close_menu": return try closeMenu(request)
 	case "view": return Answer(try startView(id, request))
-	case "unview": return Answer(stopView(request))
 	default: throw Failure("bad_request", "unknown request \(request.do)")
 	}
 }
@@ -70,7 +72,14 @@ Thread.detachNewThread {
 	readFrames { kind, id, body in
 		heard = Date()
 		switch Kind(rawValue: kind) {
-		case .request: work.async { autoreleasepool { reply(id, body) } }
+		case .request:
+			// A view ends at once, whatever action is under way: what its viewer holds is let go with it.
+			if let request = try? JSONDecoder().decode(Request.self, from: body), request.do == "unview" {
+				stopView(request)
+				output.send(.answer, id, Fields())
+			} else {
+				work.async { autoreleasepool { reply(id, body) } }
+			}
 		case .input: view(id)?.hands.take(body)
 		case .feedback: view(id)?.feedback(body)
 		default: break

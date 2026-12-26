@@ -8,12 +8,9 @@ final class Releaser {
 	private var pipe: FileHandle?
 
 	/// Tells it what is held now: buttons and keys, all of them each time.
-	func holds(buttons: Set<UInt8>, keys: Set<CGKeyCode>, at pointer: CGPoint) {
+	func holds(buttons: Set<UInt8>, keys: Set<CGKeyCode>) {
 		if pipe == nil { pipe = start() }
-		let line = [
-			buttons.map(String.init).joined(separator: ","), keys.map(String.init).joined(separator: ","),
-			"\(Int(pointer.x)),\(Int(pointer.y))",
-		].joined(separator: " ")
+		let line = [buttons.map(String.init), keys.map(String.init)].map { $0.joined(separator: ",") }.joined(separator: " ")
 		try? pipe?.write(contentsOf: Data("\(line)\n".utf8))
 	}
 
@@ -52,13 +49,14 @@ func releaseWhenOver() -> Never {
 	var last = ""
 	while let line = readLine() { last = line }
 	let parts = last.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-	guard parts.count == 3 else { exit(0) }
-	let place = parts[2].split(separator: ",").compactMap { Double($0) }
+	guard parts.count == 2 else { exit(0) }
+	// Where it was dragged to by now.
+	let pointer = CGEvent(source: nil)?.location ?? .zero
 	let source = CGEventSource(stateID: .hidSystemState)
 	for button in parts[0].split(separator: ",").compactMap({ UInt32($0) }) {
 		let type: CGEventType = button == 0 ? .leftMouseUp : button == 1 ? .rightMouseUp : .otherMouseUp
 		CGEvent(
-			mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: place[0], y: place[1]),
+			mouseEventSource: source, mouseType: type, mouseCursorPosition: pointer,
 			mouseButton: CGMouseButton(rawValue: button) ?? .left
 		).map(postInput)
 	}

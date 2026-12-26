@@ -337,6 +337,7 @@ class Viewer {
 
 	#endStream(): void {
 		this.#turn++;
+		if (this.#watcher.controls) this.#letGo();
 		const stream = this.#stream;
 		this.#stream = undefined;
 		stream?.driver.endStream(stream.id);

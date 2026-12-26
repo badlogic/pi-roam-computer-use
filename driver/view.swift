@@ -63,7 +63,6 @@ func displays() -> [Fields] {
 /// The `view` request: starts the stream with the request's own id.
 func startView(_ id: UInt32, _ request: Request) throws -> Fields {
 	try needScreenRecording()
-	if screenLocked() { throw Failure("locked", "The screen is locked. Someone at this Mac has to unlock it.") }
 	let asked = (request.codecs ?? []).filter { codecs[$0] != nil }
 	guard let name = asked.first(where: { hasEncoder(codecs[$0]!.type) }), let codec = codecs[name] else {
 		throw Failure("bad_request", "this Mac's hardware encodes none of these codecs: \(asked.joined(separator: ", "))")
@@ -101,12 +100,10 @@ private func newEncoder(_ type: CMVideoCodecType, width: Int, height: Int) -> VT
 }
 
 /// The `unview` request.
-func stopView(_ request: Request) -> Fields {
-	if let id = request.stream, let view = view(id) {
-		view.stop()
-		setView(id, nil)
-	}
-	return [:]
+func stopView(_ request: Request) {
+	guard let id = request.stream, let view = view(id) else { return }
+	view.stop()
+	setView(id, nil)
 }
 
 /// What a request wants to see, and where that is on the screen, in points.

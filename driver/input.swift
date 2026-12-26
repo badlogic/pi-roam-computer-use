@@ -101,7 +101,7 @@ final class Hands {
 		pointer = at
 		self.clicks = clicks
 		if down { buttons.insert(button) } else { buttons.remove(button) }
-		releaser.holds(buttons: buttons, keys: keys, at: pointer)
+		releaser.holds(buttons: buttons, keys: keys)
 		let types: [(CGEventType, CGEventType)] = [
 			(.leftMouseDown, .leftMouseUp), (.rightMouseDown, .rightMouseUp), (.otherMouseDown, .otherMouseUp),
 		]
@@ -129,7 +129,7 @@ final class Hands {
 	private func key(_ code: CGKeyCode, down: Bool, _ flags: CGEventFlags) {
 		guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
 		if down { keys.insert(code) } else { keys.remove(code) }
-		releaser.holds(buttons: buttons, keys: keys, at: pointer)
+		releaser.holds(buttons: buttons, keys: keys)
 		event.flags = event.flags.union(flags)
 		post(event)
 	}

@@ -33,7 +33,7 @@ all for ten minutes: a plugin with a use for it sends `ping` every two.
 | 9 input | plugin | what a viewer did (below) |
 | 10 feedback | plugin | what a viewer has drawn (below) |
 
-Requests run one after the other. The plugin refuses a driver whose `protocol` is not its own.
+Requests run one after the other, but `unview`, which ends a stream at once. The plugin refuses a driver whose `protocol` is not its own.
 
 ## Requests
 
@@ -81,6 +81,7 @@ with `choose` its item is taken, without it the items come back as `menu: [{ ite
 
 | Failure | Means |
 | --- | --- |
+| `locked` | the screen is locked: only `status`, `permissions` and `ping` answer |
 | `not_permitted` | a permission is missing (`permission`, `holder`) |
 | `no_app`, `no_window`, `no_match`, `gone` | not there (any more) |
 | `ambiguous` | several elements fit (`candidates`) |

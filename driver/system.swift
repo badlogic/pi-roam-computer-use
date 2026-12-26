@@ -1,4 +1,4 @@
-// What macOS lets the helper do: its permissions and who holds them, and the private functions it needs, looked up at
+// What macOS lets the driver do: its permissions and who holds them, and the private functions it needs, looked up at
 // run time so that one missing in a macOS version is said, never a crash.
 import ApplicationServices
 import Cocoa
@@ -117,7 +117,7 @@ func needScreenRecording() throws {
 }
 
 private func missing(_ permission: String) -> Failure {
-	let holder = permissionHolder()["name"] as? String ?? "the program that started this helper"
+	let holder = permissionHolder()["name"] as? String ?? "the program that started this driver"
 	return Failure(
 		"not_permitted",
 		"macOS does not allow this yet. A person at this Mac has to switch on \"\(holder)\" in System Settings > "

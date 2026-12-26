@@ -1,4 +1,4 @@
-// What goes over the helper's streams, both ways: binary frames (`protocol.ts` is the other side).
+// What goes over the driver's streams, both ways: binary frames (`protocol.ts` is the other side).
 //
 //   u32 length of what follows, little endian | u8 kind, its high bit set while more of the message follows |
 //   u32 id of the request or stream | the body
@@ -202,7 +202,7 @@ func readFrames(_ take: (_ kind: UInt8, _ id: UInt32, _ body: Data) -> Void) {
 	while let head = readAll(4) {
 		let length = Int(head.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) })
 		guard length >= 5, length <= mostInFrame, let frame = readAll(length) else {
-			FileHandle.standardError.write(Data("mac-cu: a frame of \(length) bytes: the input is broken\n".utf8))
+			FileHandle.standardError.write(Data("computer use: a frame of \(length) bytes: the input is broken\n".utf8))
 			return
 		}
 		let id = frame.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 1, as: UInt32.self)) }

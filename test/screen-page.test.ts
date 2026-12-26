@@ -231,6 +231,8 @@ it("stops the driver's pictures and lets everything go when the tab closes", BRO
 	await page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
 	await page.browser.open("about:blank");
 	await until(async () => (await log()).includes("unview"), "the stream's end");
+	const last = (await log()).filter((line) => line === "unview" || line === "input 07");
+	assert.deepEqual(last.slice(-2), ["input 07", "unview"]);
 });
 
 it("shows who controls it, and ends for a person at once when their right goes", BROWSER, async () => {

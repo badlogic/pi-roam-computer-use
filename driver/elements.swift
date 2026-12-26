@@ -71,7 +71,7 @@ struct Element {
 	var says: Bool { role != "Group" && role != "Unknown" || !label.isEmpty }
 }
 
-/// The names given to elements, `e1`, `e2`, …: an element keeps its name while the helper runs.
+/// The names given to elements, `e1`, `e2`, …: an element keeps its name while the driver runs.
 enum References {
 	private struct Key: Hashable {
 		let element: AXUIElement
@@ -255,7 +255,7 @@ func isElectron(_ app: NSRunningApplication) -> Bool {
 		atPath: bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
 }
 
-/// Apps whose accessibility the helper switched on.
+/// Apps whose accessibility the driver switched on.
 private var switchedOn: Set<pid_t> = []
 
 /// Electron apps build their accessibility tree only when asked. Asks once per app and waits until a page is there.
