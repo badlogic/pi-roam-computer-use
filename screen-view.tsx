@@ -282,7 +282,19 @@ function Notice({
 			</>,
 		);
 	}
-	if (state.problem === undefined) return state.size === undefined ? note(t("starting")) : null;
+	if (state.problem === undefined) {
+		if (state.size !== undefined) return null;
+		if (state.tries === 0 && state.trouble === undefined) return note(t("starting"));
+		const why = state.trouble === undefined ? t("noPicture") : t("stopped", wordsOf(state.trouble));
+		return note(
+			<>
+				<span data-screen-again={state.tries}>
+					{why} {t("tryingAgain")}
+				</span>
+				<Button onClick={again}>{t("again")}</Button>
+			</>,
+		);
+	}
 	switch (state.problem.code) {
 		case "no_codecs":
 			return note(t("noCodecs"));

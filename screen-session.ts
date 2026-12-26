@@ -31,6 +31,9 @@ export type ScreenState = {
 	readonly locked: boolean;
 	/** The computer's system, once it said so: its keyboard has other modifiers than a Mac's. */
 	readonly system?: string;
+	/** How often in a row the pictures were asked for again because none came, and what was in the way the last time. */
+	readonly tries: number;
+	readonly trouble?: Problem;
 	/** Why there is no picture: the browser can't, or the computer said so (`code` as the driver's). */
 	readonly problem?: Problem;
 	/** Why the person can't control it though they may: the computer said so. */
@@ -66,13 +69,20 @@ export const OPENING: ScreenState = {
 	displays: [],
 	locked: false,
 	people: [],
+	tries: 0,
 };
 
 /** How long a hidden page keeps its pictures: a glance at another tab starts nothing over. */
 const HIDDEN_MS = 3000;
 
-/** Pictures that end twice within this time are not asked for again without the person. */
-const AGAIN_MS = 30_000;
+/** How long the first picture may take before it is asked for again: a computer's capture sometimes never starts. */
+const PATIENCE_MS = 5000;
+
+/** How soon pictures that ended or were refused are asked for again: soon, then ever later, up to the last. */
+const AGAIN_MS = [500, 2000, 5000, 10_000];
+
+/** What asking again does not change: a person has to do something first. */
+const FINAL = new Set(["not_permitted", "locked", "bad_request", "no_codecs", "stopped_there"]);
 
 /** How long what a person did waits for the control it asked for: later the picture may be another. */
 const TAKING_MS = 1000;
@@ -114,7 +124,7 @@ export class ScreenSession {
 	#hidden: ReturnType<typeof setTimeout> | undefined;
 	#isFront = true;
 	readonly #onAway: () => void;
-	#askedAgain = 0;
+	#again: ReturnType<typeof setTimeout> | undefined;
 	/** Someone at the computer stopped the pictures: only the person here asks for them again. */
 	#stoppedThere = false;
 	/** Rises with each view asked: only the newest gets a player. */
@@ -198,6 +208,7 @@ export class ScreenSession {
 	stop(): void {
 		document.removeEventListener("visibilitychange", this.#seen);
 		clearTimeout(this.#hidden);
+		clearTimeout(this.#again);
 		clearTimeout(this.#pointTimer);
 		clearTimeout(this.#dropped);
 		clearInterval(this.#holding);
@@ -226,6 +237,7 @@ export class ScreenSession {
 		this.#state = state;
 		this.#change(display === undefined ? {} : { display });
 		this.#view = { kind: "asked", early: [] };
+		this.#askAgain(PATIENCE_MS);
 		const codecs = await decodableCodecs();
 		// Asked for another one meanwhile: this one, asked last, would take its place on the server.
 		if (turn !== this.#turn) return;
@@ -248,7 +260,7 @@ export class ScreenSession {
 			// A lost connection says so itself.
 			if (turn !== this.#turn || !(error instanceof Refused)) return;
 			// Of a view that never was nobody hears an unlock either: the person asks again.
-			this.#change({ locked: false, problem: problemOf(error) });
+			this.#trouble(problemOf(error));
 		}
 	}
 
@@ -378,7 +390,7 @@ export class ScreenSession {
 		if (this.#view.kind === "shown") this.#view.player.show(width, height);
 	}
 
-	/** The pictures ended: asked for again by itself, but not twice in a row nor when someone at the computer ended them. */
+	/** The pictures ended: asked for again by itself, but not when someone at the computer ended them. */
 	#stopped(why: string, byPerson: boolean): void {
 		this.#blank();
 		this.#change({ controls: false });
@@ -387,16 +399,7 @@ export class ScreenSession {
 			this.#change({ problem: { code: "stopped_there", message: why } });
 			return;
 		}
-		const turn = this.#turn;
-		const now = Date.now();
-		if (now - this.#askedAgain < AGAIN_MS) {
-			this.#change({ problem: { code: "stopped", message: why } });
-			return;
-		}
-		this.#askedAgain = now;
-		setTimeout(() => {
-			if (turn === this.#turn) void this.view();
-		}, 500);
+		this.#trouble({ code: "stopped", message: why });
 	}
 
 	/** The computer's screen was locked: its view is over. Unlocked, another one is asked for. */
@@ -443,7 +446,12 @@ export class ScreenSession {
 			this.#canvas,
 			config,
 			(feedback) => this.#link.send(KIND.feedback, feedback, number),
-			(size) => this.#change({ size }),
+			(size) => {
+				clearTimeout(this.#again);
+				const { trouble: _over, ...state } = this.#state;
+				this.#state = state;
+				this.#change({ size, tries: 0 });
+			},
 			(captured) => {
 				// Nobody asks: as many as fit a second.
 				if (this.#counted.drawn.length < 120) this.#counted.drawn.push({ captured, at: performance.now() });
@@ -473,8 +481,28 @@ export class ScreenSession {
 		this.#change({});
 	}
 
+	/** Asks for the pictures again after `ms`, unless one came or something else is up by then. */
+	#askAgain(ms: number): void {
+		clearTimeout(this.#again);
+		this.#again = setTimeout(() => {
+			const { size, locked, link, tries } = this.#state;
+			if (size !== undefined || locked || link !== "open" || !this.#isFront || document.hidden) return;
+			this.#change({ tries: tries + 1 });
+			void this.view();
+		}, ms);
+	}
+
+	/** There are no pictures, because of `problem`: it stands where only a person can change it, else it is tried again. */
+	#trouble(problem: Problem): void {
+		const isFinal = FINAL.has(problem.code);
+		this.#change({ locked: false, [isFinal ? "problem" : "trouble"]: problem });
+		if (isFinal) return;
+		this.#askAgain(AGAIN_MS[Math.min(this.#state.tries, AGAIN_MS.length - 1)]!);
+	}
+
 	#end(): void {
 		this.#turn++;
+		clearTimeout(this.#again);
 		if (this.#view.kind === "shown") this.#view.player.close();
 		this.#view = NO_VIEW;
 	}

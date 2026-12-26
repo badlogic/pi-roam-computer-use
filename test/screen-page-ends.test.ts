@@ -126,7 +126,7 @@ it("offers to try again when the screen was locked just as it was asked for", BR
 		await writeFile(join(folder, "locks"), "");
 		await openScreen(DESKTOP);
 		const b = page.browser;
-		await b.click("[data-screen-machine] button");
+
 		await b.wait(`document.querySelector('[data-screen-note="locked"] button') !== null`);
 		await rm(join(folder, "locks"));
 		await b.click(`[data-screen-note="locked"] button`);
@@ -136,3 +136,24 @@ it("offers to try again when the screen was locked just as it was asked for", BR
 		delete process.env.STAND_IN_LOCKS;
 	}
 });
+
+for (const [name, value] of [
+	["never answers", "slow"],
+	["sends no picture", "mute"],
+] as const)
+	it(`says why there is no picture and asks again by itself: the computer ${name}`, BROWSER, async () => {
+		const file = join(folder, value);
+		process.env[`STAND_IN_${value.toUpperCase()}`] = file;
+		try {
+			await writeFile(file, "");
+			await openScreen(DESKTOP);
+			const b = page.browser;
+			await b.wait(`document.querySelector("[data-screen-again]")?.textContent.includes("no picture yet")`);
+			await rm(file);
+			await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
+			await b.wait(`document.querySelector("[data-screen-note]") === null`);
+			assert.deepEqual(b.errors, []);
+		} finally {
+			delete process.env[`STAND_IN_${value.toUpperCase()}`];
+		}
+	});
