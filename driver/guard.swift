@@ -39,8 +39,8 @@ struct Surroundings {
 	}
 }
 
-/// Seconds since a person last did `event` with a mouse, a trackpad or a keyboard of this Mac.
-func idle(_ event: CGEventType = CGEventType(rawValue: ~0)!) -> Double {
+/// Seconds since the last `event` of a mouse, a trackpad or a keyboard of this Mac.
+func idle(_ event: CGEventType) -> Double {
 	CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: event)
 }
 
@@ -66,7 +66,7 @@ func guarded(_ target: Target, _ request: Request, _ act: () throws -> Fields) t
 	}
 	let after = Surroundings.now()
 	fields["surroundings"] = ["before": before.fields, "after": after.fields]
-	let touched = idle() < Date().timeIntervalSince(started)
+	let touched = personActed(since: started)
 	if touched { fields["note"] = "A person used this Mac meanwhile: what changed around may be theirs." }
 	if before.raised(target.pid, in: after) { fields["raised"] = true }
 	try check(before, after, target, request, touched: touched, fields)

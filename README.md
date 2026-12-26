@@ -123,8 +123,9 @@ The driver took 5 to 9 % of one processor core meanwhile.
 - **A key an app has no use for makes the Mac beep.** Where nothing takes keys, none is sent.
 - **Hovering** does nothing in the background, so there is no tool for it.
 - **Electron apps** say what is in their windows only after they are asked; the driver asks, and they stay a little slower
-  until they are restarted. Browsers were not tried: they may show their own buttons only.
-- **Minimized windows and other desktops** can't be clicked, and macOS often gives no picture of them.
+  until they are restarted. Chrome and its relatives are asked too, until the driver ends. Safari and Firefox were not tried.
+- **Windows on other desktops** can be read, pressed by element and typed in, but not clicked. A minimized window often
+  gives no picture.
 - **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
   video and password fields that keep other programs' keys out were not tried.
 - No sound, no files, no second person's pointer. Windows and Linux have no driver.

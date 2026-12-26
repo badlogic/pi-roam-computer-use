@@ -255,24 +255,47 @@ func isElectron(_ app: NSRunningApplication) -> Bool {
 		atPath: bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
 }
 
-/// Apps whose accessibility the driver switched on.
-private var switchedOn: Set<pid_t> = []
+/// Browsers of Chrome's family, which say what is in their pages only to an app that asks for all of it.
+private let browsers = [
+	"com.google.Chrome", "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser",
+	"company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+]
 
-/// Electron apps build their accessibility tree only when asked. Asks once per app and waits until a page is there.
+/// Apps asked already, and those to be told again that nobody listens once the driver ends.
+private var asked: Set<pid_t> = []
+private var listening: Set<pid_t> = []
+
+/// Electron apps and Chrome's family build the accessibility tree of their pages only when asked. Asks once per app and
+/// waits until a page is there.
 func openAccessibility(_ target: Target) {
-	guard !switchedOn.contains(target.pid), isElectron(target.app) else { return }
-	switchedOn.insert(target.pid)
+	let isBrowser = browsers.contains { target.app.bundleIdentifier?.hasPrefix($0) == true }
+	guard !asked.contains(target.pid), isBrowser || isElectron(target.app) else { return }
+	asked.insert(target.pid)
 	let app = application(target.pid)
-	AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+	if isBrowser {
+		if attribute(app, "AXEnhancedUserInterface") as? Bool != true { listening.insert(target.pid) }
+		// It answers with an error and does it.
+		AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+	} else {
+		AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+	}
 	guard let window = target.window.element else { return }
 	let deadline = Date(timeIntervalSinceNow: 3)
 	while Date() < deadline, !hasPage(window, 0) { usleep(50_000) }
 }
 
+/// Tells the browsers that nobody listens any more: listening makes them slower.
+func closeAccessibility() {
+	for pid in listening {
+		AXUIElementSetAttributeValue(application(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+	}
+	listening = []
+}
+
 private func hasPage(_ element: AXUIElement, _ depth: Int) -> Bool {
 	let children = elements(element, kAXChildrenAttribute)
 	if attribute(element, kAXRoleAttribute) as? String == "AXWebArea" { return !children.isEmpty }
-	return depth < 12 && children.contains { hasPage($0, depth + 1) }
+	return depth < 25 && children.contains { hasPage($0, depth + 1) }
 }
 
 /// What a request's window shows now: its open menus first, then its elements.

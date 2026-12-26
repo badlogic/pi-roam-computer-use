@@ -69,7 +69,11 @@ private func serverWindows() -> [pid_t: [Window]] {
 /// The windows of app `pid` that a person can use: those its accessibility names, and any other on screen.
 private func usable(_ windows: [Window], of pid: pid_t) -> [Window] {
 	guard AXIsProcessTrusted() else { return windows.filter(\.onScreen) }
-	let elements = elements(application(pid), kAXWindowsAttribute)
+	let app = application(pid)
+	// Of the windows on other desktops an app lists none, but it still names its main one.
+	let elements =
+		elements(app, kAXWindowsAttribute)
+		+ [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { element(app, $0) }
 	var named: [CGWindowID: AXUIElement] = [:]
 	for element in elements {
 		var id: CGWindowID = 0

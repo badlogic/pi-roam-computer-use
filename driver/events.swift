@@ -11,7 +11,23 @@ private let windowFields: [CGEventField] = [
 	.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
 ]
 
+/// When the driver last sent an event of each type: macOS counts them as if a person had made them.
+private var lastSent: [CGEventType: Date] = [:]
+
+/// Whether a person has used this Mac's mouse, trackpad or keyboard since `start`. An event that comes within a moment of
+/// one of the driver's own is taken for that.
+func personActed(since start: Date) -> Bool {
+	let types: [CGEventType] = [
+		.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged,
+	]
+	return types.contains { type in
+		let last = Date(timeIntervalSinceNow: -idle(type))
+		return last > start && last.timeIntervalSince(lastSent[type] ?? .distantPast) > 0.05
+	}
+}
+
 private func post(_ event: CGEvent, to pid: pid_t) {
+	lastSent[event.type] = Date()
 	if let send = Private.postEvent { send(pid, event) } else { event.postToPid(pid) }
 }
 

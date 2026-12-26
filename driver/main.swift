@@ -38,6 +38,7 @@ func end() {
 	let done = DispatchSemaphore(value: 0)
 	work.async { done.signal() }
 	_ = done.wait(timeout: .now() + 4)
+	closeAccessibility()
 	exit(0)
 }
 
