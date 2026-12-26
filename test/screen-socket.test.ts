@@ -22,7 +22,7 @@ import { ids, owner, person, type TestServer, testServer } from "@earendil-works
 import { Controlling, type ScreenId, ScreenKind, Watching } from "../contract.ts";
 import { encodePoint } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
-import { press, pressKey, typeText } from "../screen-input.ts";
+import { encodeHeld, press, pressKey, typeText } from "../screen-input.ts";
 import { type PlainPage, plainPage, until, type Who } from "./plain-page.ts";
 import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
@@ -143,8 +143,9 @@ describe("a role of the screen's own", () => {
 				() => opened.events.filter(({ controls }) => controls === false).length === turn,
 				"the news of it",
 			);
+			// The driver is a process of its own: it may write that down a moment later.
+			await until(async () => (await inputs()).at(-1) === "07", "what was held to come up");
 			const before = await inputs();
-			assert.equal(before.at(-1), "07");
 			opened.input(0.5);
 			await opened.ask({ do: "ping" });
 			assert.deepEqual(await inputs(), before);
@@ -203,7 +204,7 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 		frame[4] = frame[4]! | 0x80;
 		opened.socket.send(frame);
 		await until(() => opened.state.code !== 0, "the close");
-		assert.equal((await inputs()).at(-1), "07");
+		await until(async () => (await inputs()).at(-1) === "07", "what was held to come up");
 	});
 });
 
@@ -233,8 +234,8 @@ describe("the person at the computer wins:", () => {
 		await opened.ask({ do: "ping" });
 		await news({ locked: true });
 		await until(() => opened.events.some(({ locked }) => locked === true), "the news of it");
+		await until(async () => (await inputs()).at(-1) === "07", "what was held to come up");
 		const before = await inputs();
-		assert.equal(before.at(-1), "07");
 		await news({ locked: false });
 		await until(() => opened.events.some(({ locked }) => locked === false), "the news of it");
 		opened.input(0.5);
@@ -355,12 +356,16 @@ describe("several people at one computer", () => {
 		const click = [press(1, true, 1, at), press(1, false, 1, at)];
 		mine.does(press(0, true, 1, at));
 		await mine.ask({ do: "ping" });
+		// A page says again and again what it holds: else it comes up after a while, and a slow machine takes that long.
+		const held = encodeHeld({ buttons: new Set([0]), keys: new Set() });
+		const holding = setInterval(() => mine.socket.send(encode(KIND.holding, mine.state.view, held)), 500);
 		hers.does(...click);
 		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "the news of it");
 		assert.deepEqual(hers.events.at(-1)!.dropped, { by: (await owner(server, context)).name, why: "holds" });
 		// The drag ends in time: what she does meanwhile arrives after it.
 		hers.does(...click);
 		await hers.ask({ do: "ping" });
+		clearInterval(holding);
 		mine.does(press(0, false, 1, at));
 		await until(async () => (await inputs()).length === 4, "her click");
 		assert.deepEqual(
@@ -410,7 +415,7 @@ describe("several people at one computer", () => {
 		assert.deepEqual(mine.events.at(-1)!.dropped, { why: "computer", by: "" });
 		hers.does(press(0, true, 1, at));
 		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "that hers did not arrive");
-		assert.deepEqual((await inputs()).at(-1), "07");
+		await until(async () => (await inputs()).at(-1) === "07", "what was held to come up");
 		await news({ used: false });
 		await until(async () => {
 			hers.does(press(0, true, 1, at));
