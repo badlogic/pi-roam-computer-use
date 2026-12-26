@@ -27,6 +27,8 @@ final class Hands {
 	private var queue: DispatchQueue { Hands.all }
 	private var buttons: Set<UInt8> = []
 	private var keys: Set<CGKeyCode> = []
+	/// The modifiers that are down only for the key they came with.
+	private var lent: Set<CGKeyCode> = []
 	private let releaser = Releaser()
 	private var clicks: UInt8 = 1
 	private var pointer = CGPoint.zero
@@ -169,7 +171,7 @@ final class Hands {
 			scroll(Int16(bitPattern: short(0)), Int16(bitPattern: short(2)), place(short(4), short(6)))
 			return at + 9
 		case .key where left >= 4:
-			if let code = usages[short(1)] { key(code, down: byte(0) != 0, flags(byte(3))) }
+			if let code = usages[short(1)] { keyWith(flags(byte(3)), code, down: byte(0) != 0) }
 			return at + 5
 		case .text where left >= 2 && left >= 2 + Int(short(0)):
 			let start = body.startIndex + at + 3
@@ -180,8 +182,8 @@ final class Hands {
 			let character = String(decoding: body[start..<start + Int(byte(1))], as: UTF8.self)
 			if let (code, extra) = try? parseKey(character) {
 				let all = flags(byte(0)).union(extra)
-				key(code, down: true, all)
-				key(code, down: false, all)
+				keyWith(all, code, down: true)
+				keyWith(all, code, down: false)
 			}
 			return at + 3 + Int(byte(1))
 		case .release:
@@ -250,10 +252,33 @@ final class Hands {
 		post(event)
 	}
 
-	private func key(_ code: CGKeyCode, down: Bool, _ flags: CGEventFlags) {
+	/// Presses `code` with the modifiers in `flags`, or lets both go. The modifiers that are not down yet go down and up as
+	/// keys, as at a keyboard: macOS takes one that is only a mark on another key as held, and nothing would let go of it.
+	private func keyWith(_ flags: CGEventFlags, _ code: CGKeyCode, down: Bool) {
+		if down {
+			for (flag, modifier) in modifierKeys where flags.contains(flag) && !holds(flag) {
+				lent.insert(modifier)
+				key(modifier, down: true)
+			}
+			key(code, down: true)
+		} else {
+			key(code, down: false)
+			for (_, modifier) in modifierKeys.reversed() where lent.remove(modifier) != nil { key(modifier, down: false) }
+		}
+	}
+
+	/// Whether a key of modifier `flag` is down, on either side.
+	private func holds(_ flag: CGEventFlags) -> Bool { keys.contains { sideOf[$0] == flag } }
+
+	private func key(_ code: CGKeyCode, down: Bool) {
 		guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
-		event.flags = event.flags.union(flags)
 		if down { keys.insert(code) }
+		// By what is held here, not by what macOS says is down: that may be the state before the last event, and a modifier's
+		// way up that still carries another's mark would leave that one down.
+		let modifiers = keys.filter { down || $0 != code }.compactMap { sideOf[$0] }
+		event.flags = modifiers.reduce(event.flags.subtracting([.maskShift, .maskControl, .maskAlternate, .maskCommand])) {
+			$0.union($1)
+		}
 		held(down) { post(event) }
 		if down { return }
 		keys.remove(code)
@@ -283,8 +308,8 @@ final class Hands {
 				flush()
 				guard !stopped, goesOn else { return }
 				let code = CGKeyCode(character == "\t" ? kVK_Tab : kVK_Return)
-				key(code, down: true, [])
-				key(code, down: false, [])
+				key(code, down: true)
+				key(code, down: false)
 				continue
 			}
 			let next = Array(String(character).utf16)
@@ -298,7 +323,8 @@ final class Hands {
 
 	private func letGo() {
 		for button in buttons { self.button(button, down: false, clicks: 1, pointer) }
-		for code in keys { key(code, down: false, []) }
+		lent = []
+		for code in keys { key(code, down: false) }
 	}
 
 	private func post(_ event: CGEvent) { postInput(event) }
@@ -342,6 +368,17 @@ private let dryRun: ((CGEvent) -> Void)? = getenv("COMPUTER_USE_DRY_INPUT") == n
 		let text = String(decoding: line, as: UTF8.self) + "\n"
 		_ = Darwin.write(STDERR_FILENO, text, text.utf8.count)
 	}
+
+/// The modifiers' keys, and which modifier each such key is.
+private let modifierKeys: [(CGEventFlags, CGKeyCode)] = [
+	(.maskControl, CGKeyCode(kVK_Control)), (.maskAlternate, CGKeyCode(kVK_Option)), (.maskShift, CGKeyCode(kVK_Shift)),
+	(.maskCommand, CGKeyCode(kVK_Command)),
+]
+private let sideOf: [CGKeyCode: CGEventFlags] = [
+	CGKeyCode(kVK_Control): .maskControl, CGKeyCode(kVK_RightControl): .maskControl, CGKeyCode(kVK_Option): .maskAlternate,
+	CGKeyCode(kVK_RightOption): .maskAlternate, CGKeyCode(kVK_Shift): .maskShift, CGKeyCode(kVK_RightShift): .maskShift,
+	CGKeyCode(kVK_Command): .maskCommand, CGKeyCode(kVK_RightCommand): .maskCommand,
+]
 
 private func flags(_ modifiers: UInt8) -> CGEventFlags {
 	var flags: CGEventFlags = []

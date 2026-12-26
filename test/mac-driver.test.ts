@@ -15,7 +15,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { encodeFeedback, type Picture, parsePicture } from "../picture.ts";
 import { Decoder, encode, KIND } from "../protocol.ts";
-import { moveTo, press, pressKey, typeText } from "../screen-input.ts";
+import { moveTo, press, pressKey, shortcut, typeText } from "../screen-input.ts";
 
 const file = fileURLToPath(new URL("../driver/bin/computer-use-driver-macos", import.meta.url));
 const skip = process.platform !== "darwin" || !existsSync(file);
@@ -433,6 +433,30 @@ describe("the macOS driver", { skip }, () => {
 		assert.deepEqual([driver.pictures, driver.posted.length], seen);
 		driver.drawn(await driver.view());
 		await until(() => driver.pictures > seen[0]!, "a picture of the next view");
+		return undefined;
+	});
+
+	it("lets the modifiers of a shortcut go as keys: one only marked on the key would stay down for macOS", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		const [SHIFT, COMMAND] = [1, 8];
+		driver.send(KIND.input, id, shortcut(SHIFT | COMMAND, "t"));
+		await until(() => driver.posted.length === 6, "the shortcut");
+		// Each key, whether it is down after it, and the modifiers its event carries.
+		const marks = (flags: unknown) => [SHIFT, COMMAND].map((mark) => (Number(flags) & mark) !== 0);
+		const seen = driver.posted.map(({ type, key, flags }) => [type, key, ...marks(flags)]);
+		const [changed, down, up] = [12, 10, 11];
+		const t5 = seen[2]![1];
+		assert.deepEqual(seen, [
+			[changed, 56, true, false],
+			[changed, 55, true, true],
+			[down, t5, true, true],
+			[up, t5, true, true],
+			[changed, 55, true, false],
+			[changed, 56, false, false],
+		]);
 		return undefined;
 	});
 

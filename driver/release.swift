@@ -96,7 +96,10 @@ func releaseWhenOver() -> Never {
 		).map(postInput)
 	}
 	for key in parts[1].split(separator: ",").compactMap({ CGKeyCode($0) }) {
-		CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false).map(postInput)
+		guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { continue }
+		// All of them come up: none may carry the mark of one that macOS still has as down.
+		event.flags = []
+		postInput(event)
 	}
 	exit(0)
 }
