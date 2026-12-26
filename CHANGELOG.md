@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.0]
+
+### Added
+
+- Windows 11: the same tools and the same screen for a PC reached over SSH, with a driver of its own. Tried on one virtual PC;
+  the README says what works in which kind of app.
+- A shortcut or click that the computer does not take is said so, and typing needs a click again.
+
+### Known, on Windows
+
+- A long paste holds the others up: the driver waits for the app after each letter.
+- While Windows asks for an administrator's yes, the page says that the screen is locked.
+- Why there is no desktop to work on is said in English only.
+- A graphics card's encoder that gives several pictures at once may lose one: none was tried.
+
+### Changed
+
+- A driver may take a minute to start, on a Mac too, before that counts as an error: slow PCs need it.
+
+### Fixed
+
+- Two drivers downloaded at once no longer remove each other's half.
+
 ## [0.2.1]
 
 ### Changed

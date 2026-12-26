@@ -1,0 +1,72 @@
+[package]
+name = "computer-use"
+version = "1.0.0"
+edition = "2024"
+description = "The Windows driver of the computer-use plugin: operates apps in the background and streams the screen"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.151"
+
+[dependencies.windows]
+version = "=0.101.0"
+features = [
+	"ApplicationModel",
+	"ApplicationModel_Core",
+	"Foundation",
+	"Foundation_Metadata",
+	"Graphics",
+	"Graphics_Capture",
+	"Graphics_DirectX",
+	"Graphics_DirectX_Direct3D11",
+	"Security_Authorization_AppCapabilityAccess",
+	"Win32_Foundation",
+	"Win32_Graphics_Direct3D",
+	"Win32_Graphics_Direct3D11",
+	"Win32_Graphics_Dwm",
+	"Win32_Graphics_Dxgi",
+	"Win32_Graphics_Dxgi_Common",
+	"Win32_Graphics_Gdi",
+	"Win32_Graphics_Imaging",
+	"Win32_Media_MediaFoundation",
+	"Win32_Security",
+	"Win32_Security_Authorization",
+	"Win32_Storage_FileSystem",
+	"Win32_Storage_Packaging_Appx",
+	"Win32_Storage_Xps",
+	"Win32_System_Com",
+	"Win32_System_Com_StructuredStorage",
+	"Win32_System_Console",
+	"Win32_System_IO",
+	"Win32_System_Ole",
+	"Win32_System_Performance",
+	"Win32_System_Pipes",
+	"Win32_System_RemoteDesktop",
+	"Win32_System_StationsAndDesktops",
+	"Win32_System_SystemInformation",
+	"Win32_System_SystemServices",
+	"Win32_System_TaskScheduler",
+	"Win32_System_Threading",
+	"Win32_System_Variant",
+	"Win32_System_WinRT",
+	"Win32_System_WinRT_Direct3D11",
+	"Win32_System_WinRT_Graphics_Capture",
+	"Win32_UI_Accessibility",
+	"Win32_UI_Controls",
+	"Win32_UI_HiDpi",
+	"Win32_UI_Input",
+	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[lints.clippy]
+all = "warn"

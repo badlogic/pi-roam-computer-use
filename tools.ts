@@ -29,7 +29,7 @@ import { type Command, Permission, Place, SCROLL_MAX, Scroll } from "./protocol.
 
 /** The namespace's one line in every request. */
 export const COMPUTER_DESCRIPTION =
-	"Computer use: read and operate the apps of a Mac in the background, by element, while a person goes on using it; " +
+	"Computer use: read and operate the apps of a computer (macOS or Windows) in the background, by element, while a person goes on using it; " +
 	"only where a person added these tools.";
 
 /** How to use the tools, on demand (`api("badlogic__mac_cu__tools")`). */
@@ -194,7 +194,8 @@ function statusTool(at: ToolsAt) {
 	return defineTool({
 		name: toolName("status"),
 		description:
-			"Says whether the computer can be used: its system, whether its screen is locked, and which permissions are " +
+			"Says whether the computer can be used: its system, whether its screen is locked, what stands in the way (`problem`), what can " +
+			"never be operated (`limits`), and which permissions are " +
 			"missing (`holder`: the program a person has to switch on for them in System Settings > Privacy & Security). " +
 			"requestPermissions brings up the system's own prompts there; only a person at the computer can grant them.",
 		parameters: obj({
@@ -221,10 +222,21 @@ function statusTool(at: ToolsAt) {
 function appsTool(at: ToolsAt) {
 	return defineTool({
 		name: toolName("apps"),
-		description: "Lists the running apps and their windows; `inFront`: a person is using it, so nothing acts on it.",
+		description:
+			"Lists the running apps and their windows; `inFront`: a person is using it, so nothing acts on it; `administrator`: " +
+			"it runs with rights that keep the tools away from it.",
 		parameters: obj({ machine: Machine, app: opt(App) }),
 		structuredOutputSchema: obj({
-			apps: arr(obj({ app: str(), bundle: str(), pid: int(), inFront: bool(), windows: arr(AppWindow) })),
+			apps: arr(
+				obj({
+					app: str(),
+					bundle: str(),
+					pid: int(),
+					inFront: bool(),
+					windows: arr(AppWindow),
+					administrator: opt(bool()),
+				}),
+			),
 		}),
 		replay: "safe",
 		execute: async ({ machine, ...args }, api, context) => {
@@ -323,7 +335,7 @@ function keyTool(at: ToolsAt) {
 	return actionTool(
 		at,
 		"key",
-		'Presses a key: "return", "escape", "tab", "down", "shift+left", "backspace". A shortcut with cmd presses its menu ' +
+		'Presses a key: "return", "escape", "tab", "down", "shift+left", "backspace". A shortcut with cmd (ctrl on Windows) presses its menu ' +
 			"item. Name a field to put the focus into first. A key the app has no use for makes the computer beep: prefer press " +
 			`and type.`,
 		{

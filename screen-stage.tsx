@@ -17,7 +17,7 @@ import { type Act, followed, Gestures, keptIn, LONG_MS, type Point, pinched, UNZ
 import styles from "./screen.module.css";
 import { OwnPointer } from "./screen-cursors.tsx";
 import {
-	type KeyLike,
+	forWindows,
 	keyRecord,
 	letGo,
 	type MouseButton,
@@ -70,6 +70,7 @@ export function ScreenStage({
 	alone,
 	over,
 	isTrackpad,
+	windows,
 }: {
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -86,6 +87,8 @@ export function ScreenStage({
 	readonly over: (zoom: number) => ReactNode;
 	/** Fingers move the pointer from where it is, instead of pointing where they touch; once the person controls it. */
 	readonly isTrackpad: boolean;
+	/** The computer runs Windows. */
+	readonly windows: boolean;
 }) {
 	const stage = useRef<HTMLDivElement>(null);
 	const [zoom, setZoom] = useState<Zoom>(UNZOOMED);
@@ -300,7 +303,8 @@ export function ScreenStage({
 		const native = event.nativeEvent;
 		// Pasting is the browser's: the text comes with it.
 		if ((native.metaKey || native.ctrlKey) && native.key.toLowerCase() === "v") return;
-		const record = keyRecord(keyOf(native), down, held.value);
+		const pressed = windows && ON_MAC ? forWindows(native) : native;
+		const record = keyRecord(pressed, down, held.value);
 		if (record === undefined) return;
 		event.preventDefault();
 		event.stopPropagation();
@@ -394,6 +398,5 @@ export function ScreenStage({
 	);
 }
 
-function keyOf(event: globalThis.KeyboardEvent): KeyLike {
-	return event;
-}
+/** Whether this browser runs on a Mac, an iPad or an iPhone: their keyboards have Command. */
+const ON_MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");

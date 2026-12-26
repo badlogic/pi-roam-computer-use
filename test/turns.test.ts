@@ -62,7 +62,7 @@ const later = (ms: number) => mock.timers.tick(ms);
 /** The driver has done all of `one`'s. */
 const finish = (one: Seat) => {
 	undone.set(one.name, 0);
-	turns.done(one, false);
+	turns.done(one);
 };
 /** `one` clicks where they want to type, and that is long ago. */
 const clicked = (one: Seat) => {
@@ -236,13 +236,29 @@ describe("typing", () => {
 		assert.deepEqual([done, told], [["bob word"], ["ann: click"]]);
 	});
 
+	it("needs a click again when the computer did not take the last one: it may be another window's", () => {
+		isSlow = true;
+		turns.input(ann, down);
+		undone.set("ann", 0);
+		turns.done(ann, "refused");
+		turns.input(ann, up);
+		turns.input(ann, text("word"));
+		assert.deepEqual(
+			[done, told],
+			[
+				["ann down", "ann let go"],
+				["ann: refused", "ann: click"],
+			],
+		);
+	});
+
 	it("needs a click again when the computer came to something of theirs too late", () => {
 		clicked(ann);
 		isSlow = true;
 		turns.input(ann, text("a long paste"));
 		turns.input(ann, down);
 		undone.set("ann", 0);
-		turns.done(ann, true);
+		turns.done(ann, "late");
 		turns.input(ann, text("word"));
 		assert.deepEqual(
 			[done, told],
@@ -253,7 +269,7 @@ describe("typing", () => {
 		);
 		// The driver waits for that word, also where nothing is held any more.
 		done = [];
-		turns.done(ann, true);
+		turns.done(ann, "late");
 		assert.deepEqual(done, ["ann let go"]);
 	});
 });

@@ -10,7 +10,7 @@ import { messages } from "./messages.ts";
 import { SaidError } from "./said-error.ts";
 
 /** The systems with a driver. */
-export type SystemName = "macos";
+export type SystemName = "macos" | "windows";
 
 /** What the plugin does its own way on a system. */
 export type System = {
@@ -64,14 +64,77 @@ file=$1; shift 2; exec "$file" "$@"`,
 	],
 };
 
+/** The lowest Windows 10 the driver runs on; every Windows 11 is above it. */
+export const MINIMUM_WINDOWS = "10.0.19041";
+
+const windows: System = {
+	name: "windows",
+	// Beside the uploads folder: Pi's own folder in `%LOCALAPPDATA%`, wherever that is.
+	path: (host, hash) =>
+		`${host.uploads.replace(/[\\/][^\\/]+$/, "")}\\badlogic.mac-cu\\${hash}\\computer-use-driver.exe`,
+	has: async (env, path, hash, context) => {
+		const { out } = await run(env, ["certutil.exe", "-hashfile", path, "SHA256"], context);
+		// Its line alone: the path it names holds the hash as well.
+		return out.split(/\r?\n/).some((line) => line.trim().toLowerCase() === hash);
+	},
+	place: async (env, from, path, hash, context) => {
+		if (!(await windows.has(env, from, hash, context))) {
+			throw new Error("the driver could not be put on the computer: its copy is damaged");
+		}
+		const moved = await env.renameFile(from, path, context);
+		// A running driver keeps its file; another Pi put this very one there.
+		if (!moved.ok) {
+			if (!(await windows.has(env, path, hash, context))) throw moved.error;
+			await env.remove(from, { force: true }, context);
+		}
+		await removeOthers(env, path, context);
+	},
+	// Looked at and started by one program that keeps the file open meanwhile, so that nobody can change it in between:
+	// it lies in the user's own folder.
+	start: (path, hash, once) => [
+		"powershell.exe",
+		...["-NoLogo", "-NoProfile", "-NonInteractive"],
+		// Else it reads the input that is the driver's.
+		...["-InputFormat", "None"],
+		"-Command",
+		`$ErrorActionPreference = 'Stop'
+$path = '${path.replaceAll("'", "''")}'
+$file = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+$hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($file)).Replace('-', '').ToLower()
+if ($hash -ne '${hash}') { [Console]::Error.WriteLine('the driver was changed on this computer: try again'); exit 97 }
+$start = New-Object Diagnostics.ProcessStartInfo $path
+$start.Arguments = '${once ?? ""}'
+$start.UseShellExecute = $false
+$driver = [Diagnostics.Process]::Start($start)
+$file.Close()
+$driver.WaitForExit()
+exit $driver.ExitCode`,
+	],
+};
+
+/** How old what another driver left must be before it goes: another Pi may be putting its own there now. */
+const LEFT_MS = 24 * 60 * 60_000;
+
+/** Removes the folders of other drivers beside that of the one at `path`, once a day old; one that runs stays. */
+async function removeOthers(env: ExecutionEnv, path: string, context: Context): Promise<void> {
+	const [, all, own] = /^(.*)[\\/]([^\\/]+)[\\/][^\\/]+$/.exec(path)!;
+	const listed = await env.listDir(all!, context);
+	if (!listed.ok) return;
+	const old = listed.value.filter(({ name, mtimeMs }) => name !== own && mtimeMs < Date.now() - LEFT_MS);
+	for (const { path } of old) await env.remove(path, { recursive: true, force: true }, context);
+}
+
 /** Finds the system of the machine behind `host` with one short command; nothing is copied there yet. */
 export async function findSystem(host: MachineHost, context: Context): Promise<SystemFound> {
-	if (host.platform === "windows") {
-		return { kind: "none", why: refused("runs Windows: there is no driver for it yet", "noWindows") };
-	}
+	if (host.platform === "windows") return findWindows(host.env, context);
 	const { out } = await run(host.env, ["/bin/sh", "-c", "uname -s; sw_vers -productVersion"], context);
 	const [system, osVersion = ""] = out.split("\n");
-	if (system !== "Darwin") return { kind: "none", why: refused("is not a Mac", "notMac") };
+	if (system !== "Darwin") {
+		return {
+			kind: "none",
+			why: (name) => new SaidError(`${name} is neither a Mac nor a Windows PC`, messages.message("noDriver", name)),
+		};
+	}
 	if (older(osVersion, MINIMUM_MACOS)) {
 		const text = `runs macOS ${osVersion}: computer use needs ${MINIMUM_MACOS} or newer`;
 		return {
@@ -82,9 +145,16 @@ export async function findSystem(host: MachineHost, context: Context): Promise<S
 	return { kind: "found", system: macos, osVersion };
 }
 
-/** Why a machine has no driver: `text` after its name. */
-function refused(text: string, said: "noWindows" | "notMac"): (name: string) => SaidError {
-	return (name) => new SaidError(`${name} ${text}`, messages.message(said, name));
+async function findWindows(env: ExecutionEnv, context: Context): Promise<SystemFound> {
+	// "Microsoft Windows [Version 10.0.26100.1]": the numbers are the same in every language.
+	const { out } = await run(env, ["cmd.exe", "/d", "/c", "ver"], context);
+	const osVersion = /\d+\.\d+\.\d+/.exec(out)?.[0] ?? "0.0.0";
+	if (!older(osVersion, MINIMUM_WINDOWS)) return { kind: "found", system: windows, osVersion };
+	const text = `runs Windows ${osVersion}: computer use needs Windows 11, or 10 from version 2004 on`;
+	return {
+		kind: "none",
+		why: (name) => new SaidError(`${name} ${text}`, messages.message("tooOldWindows", name, osVersion)),
+	};
 }
 
 /** Whether version `a` is below `b`. */
@@ -133,7 +203,7 @@ export async function install(
 	if (await system.has(host.env, path, hash, context)) return path;
 	const driver = await bytes();
 	if (sha256(driver) !== hash) throw new Error("the driver changed while it was copied: try again");
-	const folder = path.slice(0, path.lastIndexOf("/"));
+	const folder = path.replace(/[\\/][^\\/]+$/, "");
 	const made = await host.env.createDir(folder, { recursive: true }, context);
 	if (!made.ok) throw made.error;
 	// A name of its own: another Pi may put the same driver there at the same time, and the last move wins.

@@ -7,6 +7,7 @@ import {
 	CMD,
 	CTRL,
 	encodeHeld,
+	forWindows,
 	type KeyLike,
 	keyRecord,
 	moveTo,
@@ -57,6 +58,21 @@ describe("a key", () => {
 		assert.equal(hex(keyRecord(key({ key: "c", code: "KeyC" }), true, CTRL)), "06020163");
 		assert.equal(hex(keyRecord(key({ key: "ArrowLeft", code: "ArrowLeft" }), true, CMD)), "0401500008");
 	});
+});
+
+it("Command on a Mac is Control on Windows, and never the Windows key", () => {
+	const copy = forWindows(key({ key: "c", code: "KeyC", metaKey: true }));
+	assert.equal(hex(keyRecord(copy, true, 0)), "06020163");
+	const down = forWindows(key({ key: "Meta", code: "MetaLeft", metaKey: true }));
+	assert.equal(hex(keyRecord(down, true, 0)), "0401e00002");
+	assert.equal(hex(keyRecord(forWindows(key({ key: "Meta", code: "MetaRight" })), false, 0)), "0400e40000");
+	// With Option a Mac writes another character: the key's own is meant.
+	const option = forWindows(key({ key: "¬", code: "KeyL", metaKey: true, altKey: true }));
+	assert.equal(hex(keyRecord(option, true, 0)), "0606016c");
+	const altGr = forWindows(key({ key: "@", code: "KeyL", ctrlKey: true, altKey: true }));
+	assert.equal(keyRecord(altGr, true, 0), undefined);
+	const kept = key({ key: "ArrowLeft", code: "ArrowLeft", altKey: true, shiftKey: true });
+	assert.deepEqual(forWindows(kept), kept);
 });
 
 it("text goes in one piece or not at all", () => {

@@ -28,6 +28,8 @@ export const messages = computerPlugin.messages({
 		ready: (system: string) => `Ready, ${system}`,
 		missing: (names: string) => `Missing: ${names}`,
 		locked: "The screen is locked: nothing works until someone unlocks it.",
+		windowsLimits:
+			"Programs run as administrator can't be operated. The lock screen and Windows' prompts for an administrator's yes can't be seen either.",
 		grant: "Ask on that computer",
 		grantNote: (holder: string) =>
 			`Someone at that computer has to switch on "${holder}" in System Settings, Privacy & Security. This line changes by itself once it is done. If it does not, restart "${holder}" there.`,
@@ -38,7 +40,7 @@ export const messages = computerPlugin.messages({
 		tickControl: "Control",
 		noSignIn: "Open the screen from a browser you are signed in to.",
 		chooseMachine: "Which computer?",
-		chooseNote: "It is asked once you choose it. Only Macs have a driver so far.",
+		chooseNote: "It is asked once you choose it. Macs and Windows PCs can be shown.",
 		notChosen: "No computer is chosen yet. Someone who may control this screen chooses it.",
 		choose: "Show",
 		connecting: "Connecting…",
@@ -55,6 +57,8 @@ export const messages = computerPlugin.messages({
 		droppedComputer: (_name: string) =>
 			"Someone at the computer is using it, so what you just did was left out. It is yours again a second after they stop.",
 		droppedLate: (_name: string) => "The computer was still typing, so what you just did was left out.",
+		droppedRefused: (_name: string) =>
+			"The computer did not take that. A program run as administrator may be there: use another window, or click again.",
 		droppedClick: (_name: string) =>
 			"Click first where your typing should go: a click before may not have got through. What you typed was left out.",
 		droppedExpired: (_name: string) => "What you held came up: nothing was heard of it for a while.",
@@ -73,8 +77,9 @@ export const messages = computerPlugin.messages({
 		trackpad: "Trackpad",
 		roleWatching: "Watch the computer's screen",
 		roleControlling: "Control the computer's screen",
-		noWindows: (name: string) => `${name} runs Windows. There is no driver for it yet.`,
-		notMac: (name: string) => `${name} is not a Mac.`,
+		tooOldWindows: (name: string, version: string) =>
+			`${name} runs Windows ${version}. Computer use needs Windows 11, or 10 from version 2004 on.`,
+		noDriver: (name: string) => `${name} is neither a Mac nor a Windows PC.`,
 		tooOld: (name: string, version: string, needed: string) =>
 			`${name} runs macOS ${version}. Computer use needs ${needed} or newer.`,
 		unreachable: (name: string) => `${name} can't be reached now.`,
@@ -115,6 +120,8 @@ export const messages = computerPlugin.messages({
 		ready: (system: string) => `Bereit, ${system}`,
 		missing: (names: string) => `Es fehlt: ${names}`,
 		locked: "Der Bildschirm ist gesperrt: nichts geht, bis ihn jemand entsperrt.",
+		windowsLimits:
+			"Programme mit Administratorrechten lassen sich nicht bedienen. Den Sperrbildschirm und die Rückfragen von Windows nach einem Administrator sieht man auch nicht.",
 		grant: "Dort danach fragen",
 		grantNote: (holder: string) =>
 			`Jemand an diesem Computer muss „${holder}“ in den Systemeinstellungen unter Datenschutz & Sicherheit einschalten. Diese Zeile ändert sich dann von selbst. Wenn nicht, starte „${holder}“ dort neu.`,
@@ -125,7 +132,7 @@ export const messages = computerPlugin.messages({
 		tickControl: "Steuern",
 		noSignIn: "Öffne den Bildschirm in einem Browser, in dem du angemeldet bist.",
 		chooseMachine: "Welcher Computer?",
-		chooseNote: "Er wird erst gefragt, wenn du ihn wählst. Bisher gibt es nur für Macs einen Treiber.",
+		chooseNote: "Er wird erst gefragt, wenn du ihn wählst. Macs und Windows-PCs können gezeigt werden.",
 		notChosen: "Noch ist kein Computer gewählt. Das macht jemand, der diesen Bildschirm steuern darf.",
 		choose: "Zeigen",
 		connecting: "Verbindet…",
@@ -142,6 +149,8 @@ export const messages = computerPlugin.messages({
 		droppedComputer: (_name: string) =>
 			"Jemand am Computer benutzt ihn gerade, deshalb kam das eben nicht an. Eine Sekunde danach gehört er wieder dir.",
 		droppedLate: (_name: string) => "Der Computer hat noch getippt, deshalb kam das eben nicht an.",
+		droppedRefused: (_name: string) =>
+			"Der Computer hat das nicht angenommen. Vielleicht läuft dort ein Programm mit Administratorrechten: nimm ein anderes Fenster oder klicke noch einmal.",
 		droppedClick: (_name: string) =>
 			"Klicke zuerst dorthin, wo du tippen willst: ein Klick davor kam vielleicht nicht an. Was du getippt hast, wurde weggelassen.",
 		droppedExpired: (_name: string) =>
@@ -162,8 +171,9 @@ export const messages = computerPlugin.messages({
 		trackpad: "Trackpad",
 		roleWatching: "Bildschirm des Computers sehen",
 		roleControlling: "Bildschirm des Computers steuern",
-		noWindows: (name: string) => `${name} läuft mit Windows. Dafür gibt es noch keinen Treiber.`,
-		notMac: (name: string) => `${name} ist kein Mac.`,
+		tooOldWindows: (name: string, version: string) =>
+			`${name} hat Windows ${version}. Dafür braucht es Windows 11, oder 10 ab Version 2004.`,
+		noDriver: (name: string) => `${name} ist weder ein Mac noch ein Windows-PC.`,
 		tooOld: (name: string, version: string, needed: string) =>
 			`${name} läuft mit macOS ${version}. Es braucht ${needed} oder neuer.`,
 		unreachable: (name: string) => `${name} ist gerade nicht erreichbar.`,

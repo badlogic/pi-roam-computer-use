@@ -3,5 +3,10 @@
 		"version": "driver-v3",
 		"asset": "computer-use-driver-macos",
 		"sha256": "7e91b6f33f5627aafdeaecfa6dedc3126545a6d7c82b0d2d1922cea54912f878"
+	},
+	"windows": {
+		"version": "driver-windows-v1",
+		"asset": "computer-use-driver-windows.exe",
+		"sha256": "NOT-RELEASED-YET: the SHA-256 of the asset goes here"
 	}
 }

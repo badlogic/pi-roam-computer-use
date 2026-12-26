@@ -51,6 +51,7 @@ const DROPPED = {
 	types: "droppedTypes",
 	computer: "droppedComputer",
 	late: "droppedLate",
+	refused: "droppedRefused",
 	click: "droppedClick",
 	expired: "droppedExpired",
 	long: "droppedLong",
@@ -225,6 +226,7 @@ function OpenScreen({
 					type={(text) => session.current?.type(text)}
 					resized={() => session.current?.resized()}
 					size={state.size}
+					windows={state.system === "windows"}
 				/>
 				{state.dropped === undefined ? null : (
 					<output className={styles.dropped} data-screen-dropped={state.dropped.why}>
@@ -253,6 +255,7 @@ function OpenScreen({
 					setTouch={setTouch}
 					touch={touch}
 					type={(text) => session.current?.type(text)}
+					windows={state.system === "windows"}
 				/>
 			) : null}
 		</div>
@@ -387,6 +390,7 @@ function KeyRow({
 	touch,
 	setTouch,
 	type,
+	windows,
 }: {
 	readonly field: { readonly current: HTMLTextAreaElement | null };
 	readonly held: number;
@@ -395,6 +399,7 @@ function KeyRow({
 	readonly touch: Touching;
 	readonly setTouch: (touch: Touching) => void;
 	readonly type: (text: string) => void;
+	readonly windows: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const send = (usage: number) => {
@@ -414,12 +419,19 @@ function KeyRow({
 		["↓", 0x51],
 		["→", 0x4f],
 	] as const;
-	const HELD = [
-		["⌘", CMD],
-		["⌃", CTRL],
-		["⌥", ALT],
-		["⇧", SHIFT],
-	] as const;
+	const HELD = windows
+		? ([
+				["Ctrl", CTRL],
+				["Alt", ALT],
+				["⇧", SHIFT],
+				["Win", CMD],
+			] as const)
+		: ([
+				["⌘", CMD],
+				["⌃", CTRL],
+				["⌥", ALT],
+				["⇧", SHIFT],
+			] as const);
 	// A press must not take the focus from the field: the phone's keyboard would go.
 	const stay = { onPointerDown: (event: { preventDefault(): void }) => event.preventDefault() };
 	return (

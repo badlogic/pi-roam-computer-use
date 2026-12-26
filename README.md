@@ -1,8 +1,17 @@
 # Computer use
 
-An experiment: it works for its author, may break with any macOS update, and lives on GitHub only.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/not-a-robot-still.png">
+  <img src="docs/not-a-robot.webp" alt="On a Windows desktop, Mario types a birthday card in the front window. In Notepad behind it, his agent writes letter by letter: Dear Mario, I can't tick 'I am not a robot'. I would rather not lie. Your robot. Calculator, also behind, works out 6 times 7 by itself. Mario's window stays in front.">
+</picture>
 
-Two things for a Mac that is one of your Pi's machines:
+*Filmed on Windows 11 at real speed. The words are scripted; the letters in Notepad and the presses in Calculator are made by this plugin's driver.*
+
+An experiment: it works for its author, may break with any update of macOS or Windows, and lives on GitHub only. The Windows
+half is younger than the Mac's and was tried on one virtual PC.
+
+Two things for a Mac or a Windows PC that is one of your Pi's machines (what is different on Windows is
+[below](#windows)):
 
 - **Agents work with its apps in the background.** They read a window, press its buttons, type into its fields and take
   pictures of it. The pointer stays where it is, nothing comes to the front, and you go on working in your own app.
@@ -30,8 +39,8 @@ pi-roam plugin install git:github.com/badlogic/pi-roam-mac-cu
 ```
 
 or **Add plugin** on the Plugins page with `git:github.com/badlogic/pi-roam-mac-cu`. It needs Pi Roam 1.11 or newer.
-Nothing is installed on the Mac by hand: it has to be a machine of your Pi (This device, a Radius machine or an SSH host).
-At the first use the Pi's server downloads the driver from this repository, checks it, and puts it on the Mac.
+Nothing is installed on the computer by hand: it has to be a machine of your Pi (This device, a Radius machine or an SSH host).
+At the first use the Pi's server downloads the driver from this repository, checks it, and puts it there.
 
 Then add what you want, as an Admin of a place (a project, or Global for all of them):
 
@@ -159,7 +168,59 @@ The driver took 5 to 9 % of one processor core meanwhile.
 - **A lot of text into an app that takes only keys** goes one character after the other, at most 4,000 at once.
 - **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
   video and password fields that keep other programs' keys out were not tried.
-- No sound, no files. Windows and Linux have no driver.
+- No sound, no files. Linux has no driver.
+
+## Windows
+
+For Windows 11 on x64, reached as an SSH host (a Radius machine on Windows is not possible yet: Pi's own service for it is
+missing). There is nothing to grant: Windows asks for no permissions. **Someone has to be signed in at the PC's screen, as the
+same user the SSH connection signs in as**; without that the tools say so, and wait.
+
+A program started over SSH has no desktop. The driver gets into yours with Windows' own means: a scheduled task that runs
+only while you are signed in, without administrator's rights, deleted again as soon as it has started.
+
+What works while another window is in front, tried with each of these:
+
+| Kind of app | press, menus | type | keys | scroll | click at a point |
+| --- | --- | --- | --- | --- | --- |
+| classic (7-Zip, Character Map, dialogs) | yes; menu bars and boxes without opening them | yes | yes, shortcuts too | yes | yes |
+| Chromium (Edge with web pages) | yes | yes, rich text too | yes, shortcuts too | yes | yes |
+| Electron (VS Code) | yes | not tried | not tried | not tried | not tried |
+| Explorer | yes, its menus open above other windows | yes, in its search | no | not tried | no |
+| Notepad of Windows 11 | yes, its menus open above other windows | yes | yes, in the text | not tried | no |
+| Calculator (from the Store) | yes | no field there | no | nothing to scroll | no |
+
+In all of these the window in front, the keyboard, the pointer and the order of the windows stayed as they were. Pictures of
+covered windows work in all of them.
+
+- **Newer apps (WinUI, UWP) take keys and clicks only in front.** Windows gives them no other way in. The driver says so and
+  sends nothing; press and type with a field named still work.
+- **A menu that opens** shows above your windows for a moment, but it doesn't take your keyboard. It needs `mayDisturb` all the
+  same, and is always closed again.
+- **All windows of one app count as that app**: with one Notepad in front, the others are left alone too.
+- **Programs run as administrator** can't be read or operated: Windows keeps ordinary programs away from them, and this
+  doesn't work around it. On the screen people see them. What someone does there is refused and said so, and Control can't be
+  taken while one is in front. **The lock screen and Windows' prompts for an administrator's yes** are not even seen.
+- **Minimized windows** have no picture. In a classic list of thousands of rows the middle comes slowly, or not at all.
+- **While the screen is locked** or shows such a prompt nothing is shown, read or done, and a view ends.
+- **An app that hangs** is said to hang, and holds up only what was asked of it.
+- **Several people** can watch and control it at once, as on a Mac. Windows lets four programs copy one screen at a time; all
+  viewers of one Pi count as one.
+- **Typing on the screen** waits for the app after each letter: Notepad and other newer apps lose letters otherwise. A long
+  paste takes its time, and holds the others up meanwhile. On our slow test PC about one letter in 500 still went wrong in
+  Notepad: look at what you typed there.
+- **The screen** is H.264, encoded by the graphics card where Windows offers that, else by the processor. A display turned on
+  its side can't be shown. On a Mac's keyboard cmd is Ctrl.
+- **Nothing on the PC shows that it is watched**, and there is no menu to end it as on a Mac. The person there can lock the
+  screen: that ends every view. The driver notices the PC's own mouse and keys from its start to its end, to stay out of
+  their way ([SECURITY.md](SECURITY.md)).
+
+**Tried on one virtual PC only** (Windows 11, no graphics card, emulated on another processor, so its times say nothing). Not
+tried: a real PC, any graphics card's encoder, a view that comes back once the screen is unlocked, a display that changes its
+size, several displays, scaling other than 100 %, a touchpad, a touch screen, a left-handed mouse, a keyboard layout other
+than US English, Remote Desktop, Windows 10 (the driver starts from version 2004 on), Windows on ARM.
+
+What is left on the PC: the driver, one file in `%LOCALAPPDATA%\Pi\badlogic.mac-cu\`, ended and replaced as on a Mac.
 
 ## What is left on the Mac
 
@@ -177,20 +238,25 @@ npm test
 CHROMIUM_BIN=<a Chromium that decodes H.264> npm test   # the screen in a real browser too
 ```
 
-The driver is Swift, in `driver/`; [docs/protocol.md](docs/protocol.md) says how the plugin talks to it. On a Mac with
-Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
+The Mac's driver is Swift, in `driver/`, Windows' is Rust, in `driver-windows/`; [docs/protocol.md](docs/protocol.md) says
+how the plugin talks to them. On a Mac with Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
 build, start Pi with `MAC_CU_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
 `npm test` on that Mac also tries the driver's own rules (`test/mac-driver.test.ts`), where whatever runs it has both
 permissions. It moves no pointer; it types, and opens a menu for a moment, in a small window of its own behind all others.
+On Windows with Rust and Visual Studio's build tools `scripts/build-driver-windows.ps1` and
+`scripts/check-driver-windows.mjs` do the same, `cargo test` in `driver-windows` runs its own tests, and
+`MAC_CU_DRIVER_WINDOWS` names a build. `test/real-windows.test.ts` tries it all on a PC you name.
 
 ### A new driver
 
-The driver is built on GitHub and downloaded from there, as most Macs can't build it. The plugin runs exactly the one
+The drivers are built on GitHub and downloaded from there, as most computers can't build them. The plugin runs exactly the ones
 `driver.json` names, by version and SHA-256.
 
 1. Raise `driverVersion` in `driver/wire.swift` (`driver-v2`) and commit.
 2. `git tag driver-v2 && git push origin driver-v2`: the Driver workflow builds, checks and publishes it.
 3. Put the tag and the SHA-256 it shows into `driver.json`, and commit.
+
+For Windows the version is `DRIVER` in `driver-windows/src/wire.rs`, its tags are `driver-windows-v2` and so on.
 
 ## License
 

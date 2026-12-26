@@ -628,6 +628,30 @@ it("names the permission control lacks over the picture, and goes on watching", 
 	assert.deepEqual([await colour(440, 240).then(([red]) => red! > 200), await inputs(), b.errors], [true, [], []]);
 });
 
+it("asks once for a control that can't be had now, and says why", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	const b = page.browser;
+	await writeFile(join(folder, "missing"), "administrator");
+	await b.click("[data-screen-control]");
+	await b.wait(`document.querySelector("[data-screen-note]")?.textContent.includes("run as administrator")`);
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+	const asked = (await log()).filter((line) => /^(control|view)/.test(line));
+	assert.equal(asked.filter((line) => line === "control on").length, 1, asked.join(", "));
+	assert.deepEqual(b.errors, []);
+});
+
+it("tells when the computer did not take a click", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	await takeControl();
+	const b = page.browser;
+	await writeFile(join(folder, "missing"), "input");
+	await b.click("[data-screen] canvas");
+	await b.wait(`document.querySelector('[data-screen-dropped="refused"]') !== null`);
+	assert.deepEqual(b.errors, []);
+});
+
 it("is not for an Editor without a role, and ends for a person at once when their right goes", BROWSER, async () => {
 	const screen = await openScreen(DESKTOP);
 	await showScreen();

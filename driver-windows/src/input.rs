@@ -1,0 +1,345 @@
+//! A viewer's mouse and keys, given to Windows as its own: unlike everything the agents' tools do, this moves the real
+//! pointer and goes to whatever is in front, as the person's own hands would. Whose turn it is and what counts is in
+//! `queue.rs`; what is held comes up by a second process when this one is killed.
+
+use std::cell::Cell;
+use std::io::{Read, Write};
+use std::os::windows::process::CommandExt;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+use windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+	GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, SM_CXVIRTUALSCREEN,
+	SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+	SendMessageTimeoutW, WM_NULL, WindowFromPoint,
+};
+
+use crate::apps::owner;
+use crate::keys::{Typing, key_of, scan_code};
+use crate::person;
+use crate::queue::{Act, Area, Grip, Held, KeyOf, Queue, World};
+use crate::session::elevated_above;
+use crate::system::desktop_shown;
+
+/// The queue of everyone's input, started with the first hands.
+static QUEUE: LazyLock<Queue> = LazyLock::new(|| Queue::start(Computer::default()));
+
+/// Gives the viewer of `grip` hands over `area`, unless they were given back since `asked`; answers whether it has them.
+/// None where they could not be taken back again: where the person at the computer goes unnoticed, or nothing would let go
+/// of what is held.
+pub fn give(grip: &Grip, asked: u32, area: Area) -> Result<bool, &'static str> {
+	if !person::is_noticed() {
+		return Err("Windows does not let the driver notice this computer's own mouse and keyboard");
+	}
+	if !RELEASER.lock().unwrap().start() {
+		return Err("the process that lets go of held keys could not be started");
+	}
+	Ok(grip.give(asked, &QUEUE, area, &Computer::default()))
+}
+
+/// Waits until what was held is let go, but no longer than `most`.
+pub fn settle(most: Duration) {
+	QUEUE.settle(most);
+}
+
+/// This computer.
+#[derive(Default)]
+struct Computer {
+	/// Where the pointer was sent last: Windows moves it a moment later.
+	pointer: Cell<Option<POINT>>,
+}
+
+impl World for Computer {
+	fn is_noticed(&self) -> bool {
+		person::is_noticed()
+	}
+
+	fn is_used(&self) -> bool {
+		person::uses()
+	}
+
+	fn is_shown(&self) -> bool {
+		desktop_shown()
+	}
+
+	/// Windows drops input for a program run as administrator, and does not always say so.
+	fn takes(&self, act: &Act) -> bool {
+		let to = match act {
+			Act::Move { .. } | Act::Follow => return true,
+			Act::Press(Held::Button(_), _) | Act::Wheel { .. } => {
+				let at = self.pointer.get().unwrap_or_else(|| {
+					let mut at = POINT::default();
+					let _ = unsafe { GetCursorPos(&mut at) };
+					at
+				});
+				unsafe { WindowFromPoint(at) }
+			}
+			Act::Press(Held::Key(_), _) | Act::Character(_) => unsafe { GetForegroundWindow() },
+		};
+		// Between two windows in front there is none for a moment.
+		to.is_invalid() || !elevated_above(owner(to).0)
+	}
+
+	fn perform(&self, act: &Act, area: &Area) -> bool {
+		if let Act::Move { x, y } = act {
+			let (x, y) = pixel(*x, *y, *area);
+			self.pointer.set(Some(POINT {
+				x: x.round() as i32,
+				y: y.round() as i32,
+			}));
+		}
+		perform(act, area)
+	}
+
+	fn note(&self, down: &[Held]) -> bool {
+		RELEASER.lock().unwrap().holds(down)
+	}
+
+	fn typing(&self) -> KeyOf {
+		let typing = Typing::now();
+		Box::new(move |character| typing.key(character))
+	}
+
+	fn shortcut(&self, character: char) -> Option<(u16, u8)> {
+		let found = key_of(character)?;
+		let with = u8::from(found.with.shift) | u8::from(found.with.ctrl) << 1 | u8::from(found.with.alt) << 2;
+		Some((scan_code(found.key), with))
+	}
+}
+
+/// Does `act`; answers whether Windows took all of it.
+fn perform(act: &Act, area: &Area) -> bool {
+	let events = match act {
+		Act::Follow => {
+			follow();
+			return true;
+		}
+		// Each goes down and up, as a key does: else Windows says that something is held.
+		Act::Character(character) => character
+			.encode_utf16(&mut [0; 2])
+			.iter()
+			.flat_map(|unit| [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP].map(|flags| key(*unit, flags)))
+			.collect(),
+		_ => vec![event(act, area)],
+	};
+	let took = unsafe { SendInput(&events, size_of::<INPUT>() as i32) } as usize;
+	if took % 2 == 1 && matches!(act, Act::Character(_)) {
+		// Cut off between down and up: that one still comes up.
+		unsafe { SendInput(&events[took..=took], size_of::<INPUT>() as i32) };
+	}
+	took == events.len()
+}
+
+/// Waits until the window that is typed in has come to its next message, so has done what it was given before. Newer apps
+/// lose letters, and mistake one for another, when more come than they follow.
+fn follow() {
+	const MOST: u32 = 500;
+	unsafe {
+		let mut about = GUITHREADINFO {
+			cbSize: size_of::<GUITHREADINFO>() as u32,
+			..Default::default()
+		};
+		let _ = GetGUIThreadInfo(0, &mut about);
+		let window = if about.hwndFocus.is_invalid() {
+			GetForegroundWindow()
+		} else {
+			about.hwndFocus
+		};
+		// The first answer may come before the window looks at what was typed.
+		for _ in 0..2 {
+			std::thread::sleep(Duration::from_millis(1));
+			SendMessageTimeoutW(
+				window,
+				WM_NULL,
+				WPARAM(0),
+				LPARAM(0),
+				SMTO_BLOCK | SMTO_ABORTIFHUNG,
+				MOST,
+				None,
+			);
+		}
+	}
+}
+
+/// A key's event, by its code or its character.
+fn key(code: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+	INPUT {
+		r#type: INPUT_KEYBOARD,
+		Anonymous: INPUT_0 {
+			ki: KEYBDINPUT {
+				wScan: code,
+				dwFlags: flags,
+				dwExtraInfo: person::OWN,
+				..Default::default()
+			},
+		},
+	}
+}
+
+/// An act of the mouse or of one key as Windows takes it.
+fn event(act: &Act, area: &Area) -> INPUT {
+	let mouse = |flags, x, y, data: i32| INPUT {
+		r#type: INPUT_MOUSE,
+		Anonymous: INPUT_0 {
+			mi: MOUSEINPUT {
+				dx: x,
+				dy: y,
+				mouseData: data as u32,
+				dwFlags: flags,
+				dwExtraInfo: person::OWN,
+				..Default::default()
+			},
+		},
+	};
+	match *act {
+		Act::Move { x, y } => {
+			let (x, y) = desktop_place(x, y, area);
+			mouse(
+				MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+				x,
+				y,
+				0,
+			)
+		}
+		Act::Press(Held::Button(button), down) => {
+			// Windows swaps the two again for a left-handed mouse.
+			let button = if button < 2 && unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+				1 - button
+			} else {
+				button
+			};
+			let (press, release) = match button {
+				0 => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+				1 => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+				_ => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+			};
+			mouse(if down { press } else { release }, 0, 0, 0)
+		}
+		Act::Press(Held::Key(code), down) => {
+			let mut flags = KEYEVENTF_SCANCODE;
+			if code & 0x100 != 0 {
+				flags |= KEYEVENTF_EXTENDEDKEY;
+			}
+			if !down {
+				flags |= KEYEVENTF_KEYUP;
+			}
+			key(code & 0xff, flags)
+		}
+		Act::Wheel { across, turn } => mouse(if across { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL }, 0, 0, turn),
+		Act::Character(_) | Act::Follow => unreachable!("no single event"),
+	}
+}
+
+/// A place of the picture, 0 to 65535 each way, as a pixel of the desktop.
+fn pixel(x: u16, y: u16, [left, top, right, bottom]: Area) -> (f64, f64) {
+	let along = |at: u16, from: i32, to: i32| f64::from(from) + f64::from(at) / 65535.0 * f64::from(to - from - 1);
+	(along(x, left, right), along(y, top, bottom))
+}
+
+/// The same place as Windows takes it, as one of the whole desktop.
+fn desktop_place(x: u16, y: u16, area: &Area) -> (i32, i32) {
+	let metric = |which| f64::from(unsafe { GetSystemMetrics(which) });
+	// The middle of the pixel: Windows rounds down.
+	let part = |pixel: f64, start: f64, length: f64| ((pixel - start + 0.5) * 65536.0 / length) as i32;
+	let (across, down) = pixel(x, y, *area);
+	(
+		part(across, metric(SM_XVIRTUALSCREEN), metric(SM_CXVIRTUALSCREEN)),
+		part(down, metric(SM_YVIRTUALSCREEN), metric(SM_CYVIRTUALSCREEN)),
+	)
+}
+
+/// Lets go of what is held if this process dies: a second one that hears what is held and acts when it hears no more.
+/// Started with the first hands.
+struct Releaser {
+	second: Option<(Child, ChildStdin)>,
+	told: Vec<Held>,
+}
+
+static RELEASER: Mutex<Releaser> = Mutex::new(Releaser {
+	second: None,
+	told: Vec::new(),
+});
+
+impl Releaser {
+	/// Starts the second process where none runs; answers whether one does.
+	fn start(&mut self) -> bool {
+		let second = self.second.as_mut();
+		if !second.is_some_and(|(second, _)| matches!(second.try_wait(), Ok(None))) {
+			self.told.clear();
+			self.second = start_second();
+		}
+		self.second.is_some()
+	}
+
+	/// Tells it what is held; answers whether it heard.
+	fn holds(&mut self, held: &[Held]) -> bool {
+		if held == self.told {
+			return true;
+		}
+		let Some((_, tell)) = &mut self.second else {
+			return false;
+		};
+		let codes = held.iter().flat_map(|what| match what {
+			Held::Button(button) => [0, *button, 0],
+			Held::Key(code) => [1, code.to_le_bytes()[0], code.to_le_bytes()[1]],
+		});
+		let codes: Vec<u8> = codes.collect();
+		let heard = tell.write_all(&[&[codes.len() as u8 / 3], &codes[..]].concat()).is_ok();
+		self.told = held.to_vec();
+		heard
+	}
+}
+
+fn start_second() -> Option<(Child, ChildStdin)> {
+	let start = |flags| {
+		let mut command = Command::new(std::env::current_exe()?);
+		command
+			.arg("release")
+			.stdin(Stdio::piped())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null());
+		command.creation_flags(flags).spawn()
+	};
+	// Out of a job that would end with this process, where the job allows it.
+	let mut second = start(CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| start(0)).ok()?;
+	let tell = second.stdin.take()?;
+	Some((second, tell))
+}
+
+/// The second process: reads what is held until no more comes, then lets go of what it heard last.
+pub fn release_when_over() {
+	let mut input = std::io::stdin().lock();
+	let mut held: Vec<Held> = Vec::new();
+	let mut count = [0];
+	while input.read_exact(&mut count).is_ok() {
+		let mut codes = vec![0; usize::from(count[0]) * 3];
+		if input.read_exact(&mut codes).is_err() {
+			break;
+		}
+		held = codes
+			.as_chunks::<3>()
+			.0
+			.iter()
+			.map(|code| match code[0] {
+				0 => Held::Button(code[1]),
+				_ => Held::Key(u16::from_le_bytes([code[1], code[2]])),
+			})
+			.collect();
+	}
+	// Windows takes none of it while a prompt of its own is open: again then, but not for ever.
+	let pc = Computer::default();
+	let deadline = Instant::now() + Duration::from_secs(60);
+	while !held.is_empty() && Instant::now() < deadline {
+		held.retain(|what| {
+			let up = Act::Press(*what, false);
+			!(pc.perform(&up, &Area::default()) && pc.takes(&up))
+		});
+		if !held.is_empty() {
+			std::thread::sleep(Duration::from_millis(200));
+		}
+	}
+}

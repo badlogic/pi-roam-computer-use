@@ -25,6 +25,8 @@ export type ScreenState = {
 	/** The display shown, once another than the main one was picked. */
 	readonly display?: number;
 	readonly locked: boolean;
+	/** The computer's system, once it said so: its keyboard has other modifiers than a Mac's. */
+	readonly system?: string;
 	/** Why there is no picture: the browser can't, or the computer said so (`code` as the driver's). */
 	readonly problem?: Problem;
 	/** Why the person can't control it though they may: the computer said so. */
@@ -177,7 +179,8 @@ export class ScreenSession {
 			// Locked while it was asked for: it is over, and says when the screen is unlocked.
 			if (this.#state.locked) return this.#end();
 			this.#play(Number(answer.view), codecs.get(answer.codec as Codec)!);
-			this.#change({ displays: answer.displays as Display[] });
+			const system = answer.system === undefined ? {} : { system: String(answer.system) };
+			this.#change({ displays: answer.displays as Display[], ...system });
 		} catch (error) {
 			// A lost connection says so itself.
 			if (turn !== this.#turn || !(error instanceof Refused)) return;

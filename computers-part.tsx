@@ -40,6 +40,9 @@ export function ComputersPart({ workspace }: { readonly workspace: WorkspaceId }
 	);
 }
 
+/** The systems' names as people know them. */
+const SYSTEMS: Readonly<Record<string, string>> = { macos: "macOS", windows: "Windows" };
+
 /** How often a row with a missing permission asks again. */
 const AGAIN_MS = 3000;
 
@@ -89,7 +92,7 @@ export function ComputerRow({
 		}, AGAIN_MS);
 		return () => clearInterval(timer);
 	}, [waits]);
-	const system = found === undefined ? "" : `${found.system === "macos" ? "macOS" : found.system} ${found.osVersion}`;
+	const system = found === undefined ? "" : `${SYSTEMS[found.system] ?? found.system} ${found.osVersion}`;
 	return (
 		<>
 			<ValueRow
@@ -105,12 +108,19 @@ export function ComputerRow({
 					found === undefined
 						? undefined
 						: missing.length === 0
-							? t("ready", system)
+							? found.problem === undefined
+								? t("ready", system)
+								: system
 							: t("missing", missing.map((permission) => permission.name).join(", "))
 				}
 			/>
 			{missing.length > 0 && found !== undefined ? <RowNote>{t("grantNote", found.holder)}</RowNote> : null}
-			{found?.locked === true ? <RowNote>{t("locked")}</RowNote> : null}
+			{found?.problem !== undefined ? (
+				<RowNote>{found.problem}</RowNote>
+			) : found?.locked === true ? (
+				<RowNote>{t("locked")}</RowNote>
+			) : null}
+			{found?.system === "windows" ? <RowNote>{t("windowsLimits")}</RowNote> : null}
 			{found?.localDriver === undefined ? null : <RowNote>{t("localDriver", found.localDriver)}</RowNote>}
 			{error === undefined ? null : <ErrorLine text={error} />}
 		</>

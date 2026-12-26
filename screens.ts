@@ -579,11 +579,12 @@ class Viewer implements Member, Seat {
 			readonly controls?: boolean;
 			readonly did?: number;
 			readonly late?: boolean;
+			readonly refused?: boolean;
 			readonly used?: boolean;
 		};
 		if (news.did !== undefined) {
 			if (this.#stream !== undefined) this.#stream.did = news.did;
-			this.#computer.turns.done(this, news.late === true);
+			this.#computer.turns.done(this, news.refused === true ? "refused" : news.late === true ? "late" : undefined);
 			return false;
 		}
 		if (news.used !== undefined) {
