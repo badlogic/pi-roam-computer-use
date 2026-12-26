@@ -306,7 +306,8 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			unlockedAt = Date()
 			return
 		}
-		guard Date().timeIntervalSince(since) > 0.5 else { return }
+		// The rest of a picture from before goes first: after the news of it, it would be shown.
+		guard Date().timeIntervalSince(since) > 0.5, !output.holds(id) else { return }
 		locked = false
 		output.send(.event, id, ["locked": false])
 		DispatchQueue.global(qos: .userInitiated).async { [self] in captureAgain("the screen was unlocked, but macOS gives no picture") }

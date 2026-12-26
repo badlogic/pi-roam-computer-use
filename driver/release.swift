@@ -58,6 +58,7 @@ final class Releaser {
 			close(words[0])
 			return false
 		}
+		// Killed right here, the driver would leave the other asleep: it holds nothing yet, and nobody wakes it.
 		kill(pid, SIGCONT)
 		let heard = answers(words[0])
 		close(words[0])

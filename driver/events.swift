@@ -114,19 +114,19 @@ func postKey(_ code: CGKeyCode, _ flags: CGEventFlags, _ target: Target) {
 	}
 }
 
-/// How often it is looked whether what has the focus still takes text.
+/// How often it is looked whether the field still has the focus.
 private let focusLook: TimeInterval = 0.05
 
-/// Types `text` as characters, whatever the keyboard's layout, for as long as `takesText`. A line break is Return, a tab
+/// Types `text` as characters, whatever the keyboard's layout, for as long as `hasFocus`. A line break is Return, a tab
 /// Tab. Stopped halfway, the failure says how many characters are typed.
-func sendText(_ text: String, _ target: Target, while takesText: () -> Bool) throws {
+func sendText(_ text: String, _ target: Target, while hasFocus: () -> Bool) throws {
 	var typed = 0
 	var looked = Date()
 	do {
 		for character in text {
 			try goOn(target)
 			if Date().timeIntervalSince(looked) > focusLook {
-				guard takesText() else { throw Failure("no_focus", "The focus left the field while it was typed in.") }
+				guard hasFocus() else { throw Failure("no_focus", "The focus left the field while it was typed in.") }
 				looked = Date()
 			}
 			send(character, target)

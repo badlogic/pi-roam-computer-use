@@ -14,7 +14,7 @@ struct Surroundings {
 
 	static func now() -> Surroundings {
 		Surroundings(
-			front: NSWorkspace.shared.frontmostApplication, keyboard: keyboardOwner(),
+			front: frontApp(), keyboard: keyboardOwner(),
 			pointer: CGEvent(source: nil)?.location ?? .zero, order: windowOrder())
 	}
 
@@ -45,12 +45,16 @@ func idle(_ event: CGEventType) -> Double {
 	CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: event)
 }
 
+func lockedMeanwhile() -> Failure {
+	Failure("locked", "The screen was locked meanwhile: it stopped where it was, and says nothing of what it saw.")
+}
+
 /// Refuses to go on with an action. It is asked before each event, press and change: an action may take seconds, and a
 /// person may have begun to use the app meanwhile.
 func goOn(_ target: Target) throws {
 	if requests.stops { throw stopped() }
-	if screenLocked() { throw Failure("locked", "The screen was locked meanwhile: the action stopped where it was.") }
-	if target.app.isTerminated { throw Failure("gone", "\(target.name) has ended.") }
+	if screenLocked() { throw lockedMeanwhile() }
+	if isGone(target.app) { throw Failure("gone", "\(target.name) has ended.") }
 	// The keyboard says it sooner than the app in front. An open menu of the app has it too, for as long as it is open.
 	if target.inFront || keyboardOwner() == target.pid && !menuIsOpen(target.pid) {
 		throw Failure("in_use", "Someone is using \(target.name) now: the action stopped where it was.")

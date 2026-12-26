@@ -153,7 +153,7 @@ struct Walk {
 	@discardableResult
 	private mutating func visit(_ element: AXUIElement, _ depth: Int, in label: String = "") -> [String] {
 		seen += 1
-		if seen > Walk.mostElements || depth > Walk.mostDepth || Date() > deadline || requests.stops {
+		if seen > Walk.mostElements || depth > Walk.mostDepth || Date() > deadline || requests.stops || screenLockedLately() {
 			cut = true
 			return []
 		}

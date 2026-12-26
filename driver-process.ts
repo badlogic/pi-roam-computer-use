@@ -2,7 +2,7 @@
 // spoken to in frames (`protocol.ts`). Requests are answered by id; a stream's messages go to its listener.
 
 import { spawn } from "node:child_process";
-import { type Context, invalid, type MessageData } from "@earendil-works/pi-roam/v1";
+import { type ChordError, type Context, invalid, isChordError, type MessageData } from "@earendil-works/pi-roam/v1";
 import { NodeExecutionEnv, openProcess, RemoteExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
 import { messages } from "./messages.ts";
@@ -296,7 +296,9 @@ function parsed(body: Uint8Array): Readonly<Record<string, unknown>> {
 }
 
 /** `error` as a refusal: an agent reads everything the driver said, a person why in their own language. */
-export function refusal(error: unknown) {
+export function refusal(error: unknown): ChordError {
+	// Refused already, in words of its own.
+	if (isChordError(error)) return error;
 	if (error instanceof DriverFailure) {
 		return invalid("args", `computer use: ${JSON.stringify(error.fields)}`, { message: saidOf(error) });
 	}

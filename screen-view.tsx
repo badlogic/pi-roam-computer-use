@@ -14,6 +14,7 @@ import {
 	useAction,
 	useHeld,
 	useMessages,
+	useMessageText,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -23,7 +24,7 @@ import { messages } from "./messages.ts";
 import { ComputerChecks } from "./own.ts";
 import styles from "./screen.module.css";
 import { ALT, CMD, CTRL, pressKey, SHIFT, typeText } from "./screen-input.ts";
-import { OPENING, ScreenSession, type ScreenState } from "./screen-session.ts";
+import { OPENING, type Problem, ScreenSession, type ScreenState } from "./screen-session.ts";
 import { ScreenStage } from "./screen-stage.tsx";
 
 /** What the view reads of a screen: Watch gives both. */
@@ -228,6 +229,8 @@ function Notice({
 	readonly watch: () => void;
 }) {
 	const { t } = useMessages(messages);
+	const text = useMessageText();
+	const wordsOf = ({ said, message }: Problem) => (said === undefined ? message : text(said));
 	const note = (content: ReactNode) => (
 		<div className={styles.note} data-screen-note={(state.problem ?? state.controlProblem)?.code ?? state.link}>
 			{content}
@@ -247,13 +250,13 @@ function Notice({
 	}
 	if (state.locked) return note(t("screenLocked"));
 	if (state.problem === undefined && state.controlProblem !== undefined) {
-		const { code, message } = state.controlProblem;
+		const { code } = state.controlProblem;
 		return note(
 			<>
 				{code === "not_permitted" ? (
 					<PermissionNote again={controlAgain} machine={machine} workspace={workspace} />
 				) : (
-					t("failed", message)
+					t("failed", wordsOf(state.controlProblem))
 				)}
 				<Button onClick={watch}>{t("watchInstead")}</Button>
 			</>,
@@ -277,7 +280,7 @@ function Notice({
 		default:
 			return note(
 				<>
-					{t("stopped", state.problem.message)}
+					{t("stopped", wordsOf(state.problem))}
 					<Button onClick={again}>{t("again")}</Button>
 				</>,
 			);

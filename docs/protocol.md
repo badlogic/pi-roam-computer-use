@@ -87,7 +87,8 @@ with `choose` its item is taken, without it the items come back as `menu: [{ ite
 
 **The person wins.** Before every event, press and change of an action a driver asks again: was the request taken back, is
 the screen locked, does someone use the app now? Then it stops there, what it pressed comes up, a menu it opened closes, and
-the request fails; text says how many characters are `typed`.
+the request fails; text says how many characters are `typed`. Text also stops where the focus leaves its field. What a
+request read or saw is not told once the screen is locked, however late.
 
 | Failure | Means |
 | --- | --- |

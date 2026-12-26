@@ -168,7 +168,8 @@ CHROMIUM_BIN=<a Chromium that decodes H.264> npm test   # the screen in a real b
 The driver is Swift, in `driver/`; [docs/protocol.md](docs/protocol.md) says how the plugin talks to it. On a Mac with
 Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
 build, start Pi with `MAC_CU_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
-`npm test` on that Mac also tries the driver's own rules (`test/mac-driver.test.ts`); it moves no pointer and types nothing.
+`npm test` on that Mac also tries the driver's own rules (`test/mac-driver.test.ts`), where whatever runs it has both
+permissions. It moves no pointer; it types, and opens a menu for a moment, in a small window of its own behind all others.
 
 ### A new driver
 

@@ -15,6 +15,7 @@ final class Requests {
 
 	func heard(_ id: UInt32) { locked { open[id] = false } }
 	func cancel(_ id: UInt32) { locked { if open[id] != nil { open[id] = true } } }
+	func cancelAll() { locked { open = open.mapValues { _ in true } } }
 	func begin(_ id: UInt32) { locked { running = id } }
 	func end(_ id: UInt32) {
 		locked {
@@ -38,10 +39,13 @@ let requests = Requests()
 /// A request taken back.
 func stopped() -> Failure { Failure("stopped", "This was taken back: it stopped where it was.") }
 
+/// What is answered while the screen is locked: nothing of what it shows.
+private let answersLocked: Set<String> = ["status", "permissions", "ping"]
+
 /// Answers `request`: what it did or found, or a thrown `Failure`.
 func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 	try request.check()
-	if request.do != "status", request.do != "permissions", request.do != "ping", screenLocked() {
+	if !answersLocked.contains(request.do), screenLocked() {
 		throw Failure("locked", "The screen is locked: nothing is read or done until someone at this Mac unlocks it.")
 	}
 	switch request.do {
@@ -66,8 +70,10 @@ func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 private let mostSilence = Double(getenv("COMPUTER_USE_SILENCE").flatMap { String(cString: $0) } ?? "") ?? 600
 private var heard = Date()
 
-/// Ends the driver: what a viewer held is let go, and an action under way finishes, so that no menu of it stays open.
+/// Ends the driver: what a viewer held is let go, nothing that waits is begun, and an action under way stops where it is
+/// and closes what menu it opened.
 func end() {
+	requests.cancelAll()
 	endViews()
 	let done = DispatchSemaphore(value: 0)
 	work.async { done.signal() }
@@ -104,7 +110,10 @@ func reply(_ id: UInt32, _ body: Data) {
 	defer { requests.end(id) }
 	do {
 		if requests.isCancelled(id) { throw stopped() }
-		let answer = try answer(id, try JSONDecoder().decode(Request.self, from: body))
+		let request = try JSONDecoder().decode(Request.self, from: body)
+		let answer = try answer(id, request)
+		// Locked while it was done or read: what the screen showed is not told any more.
+		if !answersLocked.contains(request.do), screenLocked() { throw lockedMeanwhile() }
 		if let bytes = answer.bytes { output.send(.bytes, id, bytes) }
 		output.send(.answer, id, answer.fields)
 	} catch let failure as Failure {

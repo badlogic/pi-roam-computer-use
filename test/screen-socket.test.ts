@@ -22,6 +22,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { ids, owner, person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { Controlling, type ScreenId, ScreenKind, Watching } from "../contract.ts";
 import { screenPath } from "../own.ts";
+import { encodeFeedback } from "../picture.ts";
 import { Decoder, encode, KIND } from "../protocol.ts";
 import { moveTo, typeText } from "../screen-input.ts";
 import { passForMac, pluginCopy, thisDevice } from "./world.ts";
@@ -107,7 +108,7 @@ async function page(who: { readonly person: PersonId; readonly name: string }) {
 	socket.binaryType = "arraybuffer";
 	const events: Record<string, unknown>[] = [];
 	const answers = new Map<number, Record<string, unknown>>();
-	const page = { signIn: signIn as SignInId, socket, events, pictures: 0, code: 0, ask, input, view };
+	const page = { signIn: signIn as SignInId, socket, events, pictures: 0, code: 0, ask, input, view, drawn };
 	const decoder = new Decoder(({ kind, id, body }) => {
 		if (kind === KIND.video || kind === KIND.still) page.pictures++;
 		else {
@@ -132,9 +133,16 @@ async function page(who: { readonly person: PersonId; readonly name: string }) {
 	function input(x: number): void {
 		socket.send(encode(KIND.input, 0, moveTo({ x, y: 0 })));
 	}
-	async function view(): Promise<void> {
+	/** Asks for the pictures and says that the first is drawn, unless it is not. */
+	async function view(isDrawn = true): Promise<void> {
 		const answer = await ask({ do: "view", codecs: ["h264"], width: 640, height: 360 });
 		assert.equal(answer.codec, "h264", JSON.stringify(answer));
+		if (isDrawn) drawn(1);
+	}
+	/** Says which video picture was drawn last. */
+	function drawn(video: number): void {
+		const feedback = { video, still: 0, needsKey: false, needsSharp: false, width: 640, height: 360 };
+		socket.send(encode(KIND.feedback, 0, encodeFeedback(feedback)));
 	}
 	await until(() => socket.readyState !== WebSocket.CONNECTING, "the socket");
 	return page;
@@ -300,6 +308,24 @@ describe("the person at the computer wins:", () => {
 		assert.deepEqual([answer.failed, answer.code, answer.permission], [true, "not_permitted", "Accessibility"]);
 		assert.equal(opened.code, 0);
 	});
+});
+
+it("takes no input for a view whose first picture is not drawn yet, the next one's neither", async () => {
+	const opened = await page(await owner(server, context));
+	for (const turn of [1, 2]) {
+		await opened.view(false);
+		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
+		const before = (await inputs()).filter((hex) => hex.startsWith("01")).length;
+		assert.equal(before, turn - 1);
+		opened.input(0.5);
+		opened.drawn(0);
+		opened.input(0.5);
+		await opened.ask({ do: "ping" });
+		assert.equal((await inputs()).filter((hex) => hex.startsWith("01")).length, before);
+		opened.drawn(1);
+		opened.input(0.5);
+		await until(async () => (await inputs()).at(-1)?.startsWith("01") === true, "input");
+	}
 });
 
 it("takes a view back that never started once its page is gone", async () => {

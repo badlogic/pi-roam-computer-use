@@ -11,6 +11,7 @@ import {
 	type FacetHost,
 	forbidden,
 	isChordError,
+	type MessageData,
 	type PersonId,
 	type PiRoamPrincipal,
 	type Reference,
@@ -31,8 +32,10 @@ import { ScreenId, ScreenKind, type Watcher } from "./contract.ts";
 import { type Driver, DriverFailure, refusal } from "./driver-process.ts";
 import { messages } from "./messages.ts";
 import { CLOSE_AGAIN, CLOSE_FORBIDDEN, CLOSE_GONE, SCREEN_PATH, ScreenRequest, screenPath } from "./own.ts";
+import { hasDrawn } from "./picture.ts";
 import { computerPlugin } from "./plugin.ts";
 import { Decoder, encode, frameBody, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
+import { SaidError } from "./said-error.ts";
 import { SignInLives } from "./sign-in-lives.ts";
 
 /** A screen's machine: none until chosen. */
@@ -268,6 +271,8 @@ class Viewer {
 	);
 	/** The stream shown now: its driver and id there. `undefined` while none is. */
 	#stream: { readonly driver: Driver; readonly id: number; release(): void } | undefined;
+	/** The page has drawn a picture of it: before that the person can't have aimed at anything in it. */
+	#isSeen = false;
 	/** Rises with each view asked and each end, so an answer that comes late starts nothing. */
 	#turn = 0;
 	/** Rises when control is asked for or given back, likewise. */
@@ -389,7 +394,8 @@ class Viewer {
 		if (!last) throw new Error("input in pieces");
 		const stream = this.#stream;
 		if (stream === undefined || this.#closed) return true;
-		if (kind === KIND.input && !(this.#watcher.controls && this.#now() === "control")) return true;
+		if (kind === KIND.feedback && !this.#isSeen) this.#isSeen = hasDrawn(frameBody(frame));
+		if (kind === KIND.input && !(this.#watcher.controls && this.#isSeen && this.#now() === "control")) return true;
 		stream.driver.forward(readdressed(frame, stream.id));
 		return true;
 	}
@@ -406,8 +412,7 @@ class Viewer {
 		if (checkValue(ScreenRequest, request) !== undefined) return;
 		void this.#do(id, request as ScreenRequest).catch((error: unknown) => {
 			if (this.#closed) return;
-			const fields = error instanceof DriverFailure ? error.fields : { code: "failed", message: messageOf(error) };
-			this.#answer(KIND.failure, id, fields);
+			this.#answer(KIND.failure, id, failureOf(error));
 		});
 	}
 
@@ -442,6 +447,7 @@ class Viewer {
 			this.#ctx,
 		);
 		this.#stream = { driver, id: stream, release };
+		this.#isSeen = false;
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
@@ -516,6 +522,12 @@ class Viewer {
 	#listed: Watcher | undefined;
 }
 
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+/** What a page is told of `error`: the driver's own words, or `said` in words for a person where there are some. */
+function failureOf(error: unknown): object {
+	if (error instanceof DriverFailure) return error.fields;
+	const message = error instanceof Error ? error.message : String(error);
+	if (error instanceof SaidError) return { code: "failed", message, said: error.said };
+	// A refusal of Pi Roam's own carries its words like this.
+	const details = isChordError(error) ? (error.details as { readonly message?: MessageData } | undefined) : undefined;
+	return { code: "failed", message, said: details?.message };
 }

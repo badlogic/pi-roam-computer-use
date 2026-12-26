@@ -253,7 +253,8 @@ func type(_ request: Request) throws -> Answer {
 				"bad_request",
 				"This field takes text only as keys, one after the other: at most \(mostKeys) characters at once. Type it in parts.")
 		}
-		try sendText(text, target) { focused(target).map(takesText) == true }
+		// A form may move the focus on by itself: the rest is not for the next field.
+		try sendText(text, target) { hasFocus(field, target) }
 		var fields: Fields = ["did": "typed"]
 		fields.merge(try arrival(text, in: field, before: before, target)) { _, new in new }
 		return fields

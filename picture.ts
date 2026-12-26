@@ -76,6 +76,11 @@ export function encodeFeedback({
 	return body;
 }
 
+/** Whether feedback `body` says that a video picture was drawn. */
+export function hasDrawn(body: Uint8Array): boolean {
+	return body.length >= 4 && new DataView(body.buffer, body.byteOffset).getUint32(0, true) > 0;
+}
+
 /** Whether `a` and `b` share a pixel. */
 export function overlap(a: Rectangle, b: Rectangle): boolean {
 	return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;

@@ -67,6 +67,7 @@ func picture(of target: Target, _ request: Request) throws -> (fields: Fields, b
 	configuration.scalesToFit = true
 	if part != whole { configuration.sourceRect = part }
 	let take = {
+		if screenLocked() { throw lockedMeanwhile() }
 		let filter = SCContentFilter(desktopIndependentWindow: try capturable(window))
 		return try waitFor {
 			try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
@@ -77,6 +78,7 @@ func picture(of target: Target, _ request: Request) throws -> (fields: Fields, b
 		image = try take()
 	} catch {
 		// What was known of the windows may be old, and another driver's end interrupts this one too: once more.
+		if let failure = error as? Failure, failure.code == "locked" { throw failure }
 		captured = [:]
 		do { image = try take() } catch let failure as Failure { throw failure } catch {
 			throw Failure("failed", "macOS gave no picture of this window: \(error.localizedDescription)")

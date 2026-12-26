@@ -106,14 +106,25 @@ private func usable(_ windows: [Window], of pid: pid_t) -> [Window] {
 	}
 }
 
+/// The running apps: those AppKit lists and every other that has a window. AppKit's own list does not always learn of an app
+/// that started after this process, so it is not trusted alone.
 private func runningApps() -> [NSRunningApplication] {
-	NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited && !$0.isTerminated }
+	let listed = NSWorkspace.shared.runningApplications
+	let known = Set(listed.map(\.processIdentifier))
+	let owners = Set(windowRows(.optionAll).compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+	let others = owners.subtracting(known).sorted().compactMap { NSRunningApplication(processIdentifier: $0) }
+	return (listed + others).filter { $0.activationPolicy != .prohibited && !isGone($0) }
+}
+
+/// Whether `app` has ended: asked of the system, as AppKit may not have heard of it.
+func isGone(_ app: NSRunningApplication) -> Bool {
+	app.isTerminated || kill(app.processIdentifier, 0) != 0 && errno == ESRCH
 }
 
 /// The running apps with a window or a place in the Dock, or the one named, each with its windows.
 func apps(_ request: Request) throws -> Fields {
 	let windows = serverWindows()
-	let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+	let front = frontApp()?.processIdentifier
 	let named = try request.app.map { [try app(named: $0)] }
 	let rows = (named ?? runningApps()).compactMap { app -> Fields? in
 		let pid = app.processIdentifier
@@ -148,7 +159,7 @@ struct Target {
 	var pid: pid_t { app.processIdentifier }
 	var name: String { app.localizedName ?? app.bundleIdentifier ?? String(pid) }
 	/// Someone is using this app now.
-	var inFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+	var inFront: Bool { frontApp()?.processIdentifier == pid }
 }
 
 /// The app and window a request names: without `window`, the one the app itself takes as its main window.

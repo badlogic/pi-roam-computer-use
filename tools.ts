@@ -8,7 +8,6 @@ import {
 	bool,
 	type Context,
 	described,
-	idOf,
 	int,
 	lit,
 	num,
@@ -19,9 +18,6 @@ import {
 	type SessionId,
 	type Static,
 	str,
-	ThingsList,
-	type WorkspaceId,
-	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -148,29 +144,6 @@ export function computerTools(at: ToolsAt): CodeModeTool[] {
 
 const toolName = (verb: Command["do"]) => agentTool(ComputerToolsKind.name, verb);
 
-/** The switch of what an action shows besides what it does: a picture is `screenshot`'s, the changed elements `tree`'s. */
-const SEES = { screenshot: "screenshot", changes: "tree" } as const;
-
-/**
- * Refuses an action that would show what is switched off here, before it does anything: the switches of the nearest tools
- * the session's agents have, which give them the action too.
- */
-async function needSight(session: SessionId, see: keyof typeof SEES, context: Context): Promise<void> {
-	// A session is a workspace, by the same id.
-	const workspace = session as unknown as WorkspaceId;
-	const disabled = await chord(async (ctx) => {
-		const { list } = await ctx.get(ThingsList, { workspace, kind: ComputerToolsKind.name, from: "" });
-		const listed = await list.watch(ctx);
-		const row = listed.value.rows.findLast(({ hidden }) => !hidden);
-		await listed.stop();
-		const thing = row && idOf(ComputerToolsKind, row);
-		if (thing === undefined) return undefined;
-		return withTicks(await ctx.get(ComputerToolsKind.contract, { workspace, thing }), "use")?.disabled.value;
-	}, context);
-	if (disabled !== undefined && !disabled.includes(SEES[see])) return;
-	throw new Error(`computer use: ${SEES[see]} is switched off here, so see: "${see}" is too. Nothing was done.`);
-}
-
 /** Runs `command` on `machine`, else where conversation `api.conversationId` works; its picture as an image block. */
 async function run(
 	{ session, harness }: ToolsAt,
@@ -206,7 +179,6 @@ function actionTool(
 		parameters: obj({ machine: Machine, app: App, window: Window, ...parameters }) as Schema<ActionArguments>,
 		structuredOutputSchema: Done,
 		execute: async ({ machine, ...args }, api, context) => {
-			if (args.see !== undefined) await needSight(at.session, args.see, context);
 			const { fields, image } = await run(at, api, machine, { do: verb, ...args }, context);
 			const done = { ...fields, ...(image && { screenshot: image }) } as Done;
 			const said = JSON.stringify({ ...done, ...(image && { screenshot: "a picture" }) });

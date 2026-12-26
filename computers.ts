@@ -1,5 +1,5 @@
 // The objects that reach a computer for a caller, each asking the machine rule at every call: an agent needs Work on the
-// machine, a person Use, read where they are now, so a role taken back stops the next call.
+// machine, a person Use, read where they are now. What an agent does also ends when a right goes (`agent-rights.ts`).
 
 import { join } from "node:path";
 import {
@@ -25,6 +25,7 @@ import {
 	type MachineKeep,
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
+import { whileAllowed } from "./agent-rights.ts";
 import { ComputerToolsKind } from "./contract.ts";
 import pins from "./driver.json" with { type: "json" };
 import { DriverFiles } from "./driver-file.ts";
@@ -106,16 +107,19 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>, drivers: DriversNo
 			const caller = { kind: "agent", session } as const;
 			return {
 				run: async ({ machine, command }, ctx) => {
-					const at = await reachFor({ things, keep: keep.value }, placeOf(session), machine, caller, ctx);
-					try {
-						const driver = await drivers().driver(at.host, at.name, ctx);
-						const { fields, picture } = await driver.ask(command, ctx);
-						const more = command.do === "status" ? await local(drivers(), at.host, ctx) : {};
-						return { answer: JSON.stringify({ ...fields, ...more }), ...(picture && { picture }) };
-					} catch (error) {
-						ctx.abortSignal?.throwIfAborted();
-						throw refusal(error);
-					}
+					const action = { session, machine, command };
+					return whileAllowed(action, ctx, async (context) => {
+						const at = await reachFor({ things, keep: keep.value }, placeOf(session), machine, caller, context);
+						try {
+							const driver = await drivers().driver(at.host, at.name, context);
+							const { fields, picture } = await driver.ask(command, context);
+							const more = command.do === "status" ? await local(drivers(), at.host, context) : {};
+							return { answer: JSON.stringify({ ...fields, ...more }), ...(picture && { picture }) };
+						} catch (error) {
+							context.abortSignal?.throwIfAborted();
+							throw refusal(error);
+						}
+					});
 				},
 			};
 		},

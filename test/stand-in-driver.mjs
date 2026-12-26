@@ -2,7 +2,7 @@
 
 // A driver for tests, on any system: it speaks the real protocol (`docs/protocol.md`) and operates nothing. What it lacks
 // comes from files beside it: `missing` names a permission not granted. Lines a test adds to `STAND_IN_NEWS` go out as
-// events of the view it shows; a view asked while `STAND_IN_SLOW` is there is never answered.
+// events of the view it shows, `half` a picture's first piece and `rest` what is left of it; a view asked while `STAND_IN_SLOW` is there is never answered.
 
 import { randomFillSync } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
@@ -76,6 +76,21 @@ function note(line) {
 
 const DISPLAY = { display: 1, name: "Built-in Display", width: 640, height: 360, main: true };
 
+/** The recording's first picture, made long enough for two pieces: what follows a key frame's data is ignored. */
+function pieces() {
+	const { body } = recorded().find(({ kind }) => kind === 7);
+	const long = Buffer.concat([body, Buffer.alloc(70_000)]);
+	const head = (length, kind) => {
+		const bytes = Buffer.alloc(9);
+		bytes.writeUInt32LE(length + 5, 0);
+		bytes[4] = kind;
+		bytes.writeUInt32LE(shown, 5);
+		return bytes;
+	};
+	const [first, second] = [long.subarray(0, 65536), long.subarray(65536)];
+	return Buffer.concat([head(first.length, 0x87), first, head(second.length, 7), second]);
+}
+
 /** The view shown last: the one the news is of. */
 let shown = 0;
 const { STAND_IN_NEWS: news } = process.env;
@@ -85,6 +100,11 @@ if (news !== undefined) {
 	watchFile(news, { interval: 10 }, () => {
 		const text = read();
 		for (const line of text.slice(said).split("\n").filter(Boolean)) {
+			// A key frame's pieces, with whatever the test puts between them.
+			if (line === "half" || line === "rest") {
+				process.stdout.write(line === "half" ? pieces().subarray(0, 65545) : pieces().subarray(65545));
+				continue;
+			}
 			send(6, shown, Buffer.from(line));
 			// As the real one: an unlocked screen's pictures come again from a key frame.
 			if (JSON.parse(line).locked === false) for (const { kind, body } of recorded()) send(kind, shown, body);
@@ -96,7 +116,9 @@ if (news !== undefined) {
 function view(id, { codecs, width, height }) {
 	shown = id;
 	note(`view ${codecs.join(",")} ${width > 0 && height > 0}`);
-	send(3, id, json({ codec: "h264", width: 640, height: 360, displays: [DISPLAY] }));
+	const displays = [DISPLAY];
+	if (process.env.STAND_IN_DISPLAYS === "2") displays.push({ ...DISPLAY, display: 2, name: "Studio", main: false });
+	send(3, id, json({ codec: "h264", width: 640, height: 360, displays }));
 	for (const { kind, body } of recorded()) send(kind, id, body);
 }
 
@@ -157,6 +179,11 @@ function answer(id, request) {
 if (process.argv.includes("permissions")) {
 	console.log(JSON.stringify(status()));
 	process.exit(0);
+}
+// Its start takes as long as `STAND_IN_HELD` is there.
+if (process.env.STAND_IN_HELD !== undefined) note("starting");
+while (process.env.STAND_IN_HELD !== undefined && existsSync(process.env.STAND_IN_HELD)) {
+	await new Promise((resolve) => setTimeout(resolve, 5));
 }
 send(
 	1,

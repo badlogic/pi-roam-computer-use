@@ -22,6 +22,9 @@ enum Private {
 	/// The process that gets what is typed: not always the one in front, as an open menu takes the keyboard.
 	static let keyboardProcess = symbol(
 		"SLPSGetKeyFocusProcess", as: (@convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> Int32).self)
+	/// The process in front, as the window server has it now.
+	static let frontProcess = symbol(
+		"SLPSGetFrontProcess", as: (@convention(c) (UnsafeMutableRawPointer) -> Int32).self)
 	static let processOf = symbol(
 		"GetProcessPID", as: (@convention(c) (UnsafeRawPointer, UnsafeMutablePointer<pid_t>) -> Int32).self)
 	/// Tells of a process, among other things by what its code is recognized.
@@ -36,6 +39,7 @@ enum Private {
 			"SLEventPostToPid": postEvent != nil,
 			"CGEventSetWindowLocation": setWindowLocation != nil,
 			"SLPSGetKeyFocusProcess": keyboardProcess != nil,
+			"SLPSGetFrontProcess": frontProcess != nil,
 			"GetProcessPID": processOf != nil,
 			"_AXUIElementGetWindow": windowOf != nil,
 			"responsibility_get_pid_responsible_for_pid": responsible != nil,
@@ -54,12 +58,33 @@ func keyboardOwner() -> pid_t? {
 	return pid
 }
 
+/// When the lock was looked at last on the requests' queue, and what it was.
+private var lookedAtLock = (at: Date.distantPast, isLocked: false)
+
+/// Whether the screen is locked, looked at every 50 ms at most: for a read of thousands of elements.
+func screenLockedLately() -> Bool {
+	if Date().timeIntervalSince(lookedAtLock.at) > 0.05 { lookedAtLock = (Date(), screenLocked()) }
+	return lookedAtLock.isLocked
+}
+
 /// By what macOS recognizes the code process `pid` runs, whatever is at its path by now; nothing for unsigned code.
 func codeOf(_ pid: pid_t) -> Data? {
 	var hash = Data(count: 20)
 	// 5: `CS_OPS_CDHASH`.
 	let status = hash.withUnsafeMutableBytes { Private.codeSigning?(pid, 5, $0.baseAddress!, 20) }
 	return status == 0 ? hash : nil
+}
+
+/// The app in front now. The window server is asked: what AppKit says of it comes later, by way of the main thread.
+func frontApp() -> NSRunningApplication? {
+	var serial: (UInt32, UInt32) = (0, 0)
+	var pid: pid_t = 0
+	if let read = Private.frontProcess, let processOf = Private.processOf, read(&serial) == 0, processOf(&serial, &pid) == 0,
+		let app = NSRunningApplication(processIdentifier: pid)
+	{
+		return app
+	}
+	return NSWorkspace.shared.frontmostApplication
 }
 
 /// The program that holds the permissions, as System Settings lists it: an app by its name, else the file's name.

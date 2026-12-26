@@ -3,14 +3,14 @@
 // the next call, and only an Admin turns a switch.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, afterEach, before, beforeEach, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
-import { person, TEST_MODEL_PROVIDER, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { owner, person, TEST_MODEL_PROVIDER, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { ComputerToolsKind } from "../contract.ts";
-import { agentAt, passForMac, pluginCopy, TOOLS } from "./world.ts";
+import { agentAt, passForMac, pluginCopy, TOOLS, thisDevice } from "./world.ts";
 
 let plugin: string;
 let undo: () => Promise<void>;
@@ -105,7 +105,7 @@ it("shows after an action nothing whose tool is switched off, and does not do th
 	for (const see of ["screenshot", "changes"]) {
 		const refused = await press(see);
 		assert.equal(refused.isError, true);
-		assert.match(refused.text, /switched off here.*Nothing was done/);
+		assert.match(refused.text, /switched off here: nothing was done/);
 	}
 	assert.equal((await agent.script(`return ${TOOLS}press({ app: "Notes", label: "Save" })`)).isError, false);
 	// Pressed twice: what was refused did not happen.
@@ -126,3 +126,68 @@ it("lets only an Admin switch the tools, add, move or remove them", async () => 
 		await assert.rejects(mover.removeThing({ thing: tools }, ctx), { code: "forbidden" });
 	}, context);
 });
+
+describe("an action whose right goes while it is under way", () => {
+	/** Presses `label`, takes the right away with `take` once the driver has it or is being started, and what became of it. */
+	async function pressed(label: string, when: (lines: string[]) => boolean, take: () => Promise<unknown>) {
+		const answer = agent.script(`return ${TOOLS}press({ app: "Notes", label: "${label}" })`);
+		const lines = async () => (await readFile(log, "utf8").catch(() => "")).split("\n");
+		while (!when(await lines())) await new Promise((resolve) => setTimeout(resolve, 5));
+		await take();
+		const { isError, text } = await answer;
+		assert.equal(isError, true, text);
+		return { text, lines: await lines() };
+	}
+	/** Takes Work on This device from the agents of the session. */
+	const noWork = async () => {
+		const machine = await server.host.root(thisDevice, context);
+		const link = await server.client(await owner(server, context), context);
+		await link.root(async (ctx) => {
+			const place = withTicks(await ctx.get(Workspace, { workspace: agent.workspace }), "share")!;
+			const party = { kind: "agent", session: agent.workspace } as never;
+			await place.setRole({ party, role: "none", thing: machine }, ctx);
+		}, context);
+	};
+
+	for (const what of ["the use of the machine", "its switch"] as const) {
+		it(`does not begin where the driver was still starting: ${what}`, async () => {
+			const held = join(dirname(log), "held");
+			await writeFile(held, "");
+			process.env.STAND_IN_HELD = held;
+			try {
+				const tools = await agent.addTools();
+				const starting = (lines: string[]) => lines.includes("starting");
+				const { text, lines } = await pressed("Save", starting, () =>
+					what === "its switch" ? agent.switchTool(tools, "press", false) : noWork(),
+				);
+				assert.match(text, /it stopped where it was/);
+				await rm(held);
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				assert.equal(lines.includes("press Save"), false);
+				assert.doesNotMatch(await readFile(log, "utf8"), /press Save/);
+			} finally {
+				delete process.env.STAND_IN_HELD;
+			}
+		});
+	}
+
+	it("is taken back at the driver when its switch is turned off", async () => {
+		const tools = await agent.addTools();
+		const under = (lines: string[]) => lines.some((line) => line.startsWith("never "));
+		const { text, lines } = await pressed("Never", under, () => agent.switchTool(tools, "press", false));
+		assert.match(text, /press is switched off here: it stopped/);
+		const id = lines.find((line) => line.startsWith("never "))!.slice(6);
+		await until(async () => (await readFile(log, "utf8")).includes(`cancel ${id}`));
+	});
+
+	it("is taken back when the agents may no longer work on the machine", async () => {
+		await agent.addTools();
+		const { lines } = await pressed("Never", (all) => all.some((line) => line.startsWith("never ")), noWork);
+		const id = lines.find((line) => line.startsWith("never "))!.slice(6);
+		await until(async () => (await readFile(log, "utf8")).includes(`cancel ${id}`));
+	});
+});
+
+async function until(done: () => Promise<boolean>): Promise<void> {
+	while (!(await done())) await new Promise((resolve) => setTimeout(resolve, 5));
+}

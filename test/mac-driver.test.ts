@@ -1,12 +1,12 @@
 // The rules of the macOS driver itself, on a Mac where it is built (`scripts/build-driver.sh`); skipped elsewhere. It sees
-// the screen for a moment and touches nothing: what it would do with the mouse and the keyboard it only says
-// (`COMPUTER_USE_DRY_INPUT`), and a file stands for a locked screen (`COMPUTER_USE_LOCKED_FILE`). The parts that need a
-// permission are skipped where the Mac has not given it. `COMPUTER_USE_FIELD_APP` names a running app in the background
-// with a field called "Catcher" that takes text only as keys, and a native menu "Colour" with Red, Green and Blue: then
-// typing and menus are tried too.
+// the screen for a moment. What a viewer would do with the mouse and the keyboard it only says (`COMPUTER_USE_DRY_INPUT`):
+// that the Mac takes it is not shown here. An agent's actions are real, in a window of the test's own behind all others
+// (`mac-fields.swift`); a menu there has the keyboard for a moment. A file stands for a locked screen
+// (`COMPUTER_USE_LOCKED_FILE`): that a real lock is noticed is not shown here either. The parts that need a permission are
+// skipped where the Mac has not given it.
 
 import assert from "node:assert/strict";
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +18,6 @@ import { moveTo, press, pressKey, typeText } from "../screen-input.ts";
 
 const file = fileURLToPath(new URL("../driver/bin/computer-use-driver-macos", import.meta.url));
 const skip = process.platform !== "darwin" || !existsSync(file);
-const fieldApp = process.env.COMPUTER_USE_FIELD_APP;
 
 type Said = { readonly kind: number; readonly fields: Record<string, unknown> };
 
@@ -106,6 +105,7 @@ describe("the macOS driver", { skip }, () => {
 	let may: Record<string, boolean>;
 	let driver: Real;
 	const start = (path?: string) => {
+		driver?.process.kill("SIGKILL");
 		driver = new Real({ COMPUTER_USE_LOCKED_FILE: locked }, path);
 		return driver;
 	};
@@ -149,7 +149,7 @@ describe("the macOS driver", { skip }, () => {
 		assert.equal((await driver.answer(second)).fields.code, "stopped");
 	});
 
-	it("shows nothing of a view taken back at once", async (t) => {
+	it("sends nothing of a view taken back at once, however much is asked of it", async (t) => {
 		if (!may.screenRecording) return t.skip("no Screen Recording here");
 		start();
 		for (const ms of [0, 5, 40, 120]) {
@@ -157,8 +157,14 @@ describe("the macOS driver", { skip }, () => {
 			await rest(ms);
 			driver.tell({ do: "unview", stream: id });
 			await driver.answer(id);
+			// All that is on its way arrives; then a viewer that takes every picture and asks for more gets none.
+			await driver.ask({ do: "ping" });
+			await rest(50);
 			const { pictures } = driver;
-			await rest(300);
+			for (let turn = 0; turn < 20; turn++) {
+				driver.drawn(id);
+				await rest(20);
+			}
 			assert.equal(driver.pictures, pictures);
 		}
 		return undefined;
@@ -196,7 +202,7 @@ describe("the macOS driver", { skip }, () => {
 		}
 	});
 
-	it("shows and does nothing while the screen is locked, and lets go of what was held", async (t) => {
+	it("shows and does nothing while the screen counts as locked, and lets go of what was held", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		start();
 		const id = await driver.view();
@@ -222,7 +228,7 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
-	it("lets go of what is held when it is killed hard", async (t) => {
+	it("has what is held let go by its second process when it is killed hard", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		start();
 		const id = await driver.view();
@@ -232,7 +238,9 @@ describe("the macOS driver", { skip }, () => {
 		await until(() => driver.posted.length === 2, "both down");
 		driver.process.kill("SIGKILL");
 		await until(() => driver.posted.some(({ type }) => type === 4), "the button up");
-		await until(() => driver.posted.at(-1)?.key === 55 || driver.posted.at(-2)?.key === 55, "the key up");
+		const command = () => driver.posted.findLast(({ key }) => key === 55);
+		// Its flags say whether Command is down after it.
+		await until(() => command()?.flags === 0, "the key up");
 		return undefined;
 	});
 
@@ -253,16 +261,118 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
-	it("takes an item of a native menu and never leaves one open, also on another desktop", async (t) => {
-		if (fieldApp === undefined || !may.accessibility) return t.skip("no app was named");
+	describe("in a window of the test's own", () => {
+		let fields: ChildProcess;
+		let app: string;
+		const text = "x".repeat(3000);
+		/** What element `label` holds, as the app says it. */
+		const holds = async (label: string) => {
+			const { fields } = await driver.ask({ do: "tree", app, label, offscreen: true });
+			const found = fields.elements as readonly { readonly label?: string; readonly value?: string }[];
+			return found.find((one) => one.label === label)?.value ?? "";
+		};
+		before(async () => {
+			if (!may.accessibility) return;
+			const built = join(folder, "mac-fields");
+			execFileSync("swiftc", [fileURLToPath(new URL("mac-fields.swift", import.meta.url)), "-o", built]);
+			// The driver runs already, and has looked at the apps before: it sees one that starts later.
+			start();
+			await driver.ask({ do: "apps" });
+			fields = spawn(built, { stdio: ["pipe", "ignore", "inherit"] });
+			app = String(fields.pid);
+			for (let turn = 0; turn < 60; turn++) {
+				const { fields: seen } = await driver.ask({ do: "tree", app });
+				if (seen.elements !== undefined) return;
+				await rest(50);
+			}
+			assert.fail("the driver does not see an app started after it");
+		});
+		after(() => fields?.kill());
+
+		it("types what it says it typed, and stops halfway when it is taken back or the screen is locked", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			assert.equal((await driver.ask({ do: "type", app, label: "Keys", text: "grün" })).fields.arrived, "yes");
+			assert.equal(await holds("Keys"), "grün");
+			let before = 4;
+			for (const [code, stop] of [
+				["stopped", (id: number) => void driver.tell({ do: "cancel", request: id })],
+				["locked", () => writeFile(locked, "")],
+			] as const) {
+				const id = driver.tell({ do: "type", app, label: "Keys", text });
+				await rest(900);
+				await stop(id);
+				const { fields } = await driver.answer(id);
+				assert.equal(fields.code, code, JSON.stringify(fields));
+				const typed = Number(fields.typed);
+				assert.ok(typed > 5 && typed < 1500, String(typed));
+				await rm(locked, { force: true });
+				await rest(300);
+				const { valueLength, value } = await whole("Keys");
+				assert.equal(valueLength ?? value?.length, before + typed);
+				before += typed;
+			}
+			return undefined;
+			/** Element `label` as the tree gives it: a long value by its length. */
+			async function whole(label: string): Promise<{ readonly value?: string; readonly valueLength?: number }> {
+				const { fields } = await driver.ask({ do: "tree", app, label, role: "TextArea" });
+				return (fields.elements as object[])[0]!;
+			}
+		});
+
+		it("types nothing into the next field when the focus moves on by itself", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			const { fields } = await driver.ask({ do: "type", app, label: "Short", text: "y".repeat(200) });
+			assert.equal(fields.code, "no_focus", JSON.stringify(fields));
+			await rest(200);
+			assert.equal(await holds("Short"), "yyyyy");
+			// It is looked every 50 ms: what falls between is all there may be.
+			assert.ok((await holds("Next")).length < 12, await holds("Next"));
+		});
+
+		it("takes an item of a native menu, and leaves none open and the keyboard where it was", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			const press = { do: "press", app, label: "Colour" };
+			assert.equal((await driver.ask(press)).fields.code, "may_disturb");
+			assert.equal(await holds("Colour"), "Red");
+			const { fields } = await driver.ask({ ...press, choose: "Green", mayDisturb: true });
+			const { before, after } = fields.surroundings as Record<string, Record<string, unknown>>;
+			assert.deepEqual([fields.chose, after!.keyboard], ["Green", before!.keyboard]);
+			assert.equal(await holds("Colour"), "Green");
+			assert.equal(((await driver.ask({ ...press, mayDisturb: true })).fields.menu as unknown[]).length, 3);
+			assert.match(String((await driver.ask({ do: "close_menu", app })).fields.did), /no menu is open/);
+			return undefined;
+		});
+
+		it("begins nothing any more once its input ended, and stops what it does", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			const length = (await holds("Next")).length;
+			driver.tell({ do: "type", app, label: "Next", text });
+			driver.tell({ do: "press", app, label: "Colour", choose: "Blue", mayDisturb: true });
+			await rest(900);
+			driver.process.stdin.end();
+			const ended = Date.now();
+			await until(() => driver.process.exitCode === 0, "its end");
+			assert.ok(Date.now() - ended < 1500, `${Date.now() - ended} ms`);
+			start();
+			assert.ok((await holds("Next")).length < length + 500);
+			assert.equal(await holds("Colour"), "Green");
+		});
+	});
+
+	it("lets go of what a viewer holds when its input ends", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		start();
-		const press = { do: "press", app: fieldApp, label: "Colour" };
-		assert.equal((await driver.ask(press)).fields.code, "may_disturb");
-		const { fields } = await driver.ask({ ...press, choose: "Green", mayDisturb: true });
-		const { before, after } = fields.surroundings as Record<string, Record<string, unknown>>;
-		assert.deepEqual([fields.chose, after!.keyboard], ["Green", before!.keyboard]);
-		assert.equal(((await driver.ask({ ...press, mayDisturb: true })).fields.menu as unknown[]).length, 3);
-		assert.match(String((await driver.ask({ do: "close_menu", app: fieldApp })).fields.did), /no menu is open/);
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		driver.send(KIND.input, id, press(0, true, 1, { x: 0.5, y: 0.5 }));
+		await until(() => driver.posted.length === 1, "the button down");
+		driver.process.stdin.end();
+		await until(() => driver.process.exitCode === 0, "its end");
+		assert.equal(driver.posted.at(-1)?.type, 2);
 		return undefined;
 	});
 
@@ -278,22 +388,5 @@ describe("the macOS driver", { skip }, () => {
 		driver = new Real({ COMPUTER_USE_SILENCE: "1" });
 		await driver.ask({ do: "ping" });
 		await until(() => driver.process.exitCode === 0, "its end", 35_000);
-	});
-
-	it("stops typing halfway when it is taken back or the screen is locked, and says how far it came", async (t) => {
-		if (fieldApp === undefined || !may.accessibility) return t.skip("no app to type in was named");
-		start();
-		const text = "x".repeat(3000);
-		const typing = driver.tell({ do: "type", app: fieldApp, label: "Catcher", text });
-		await rest(700);
-		driver.tell({ do: "cancel", request: typing });
-		const taken = await driver.answer(typing);
-		assert.equal(taken.fields.code, "stopped", JSON.stringify(taken.fields));
-		assert.ok(Number(taken.fields.typed) > 5 && Number(taken.fields.typed) < 1000, String(taken.fields.typed));
-		const again = driver.tell({ do: "type", app: fieldApp, label: "Catcher", text });
-		await rest(700);
-		await writeFile(locked, "");
-		assert.equal((await driver.answer(again)).fields.code, "locked");
-		return undefined;
 	});
 });

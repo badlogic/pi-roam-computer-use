@@ -3,6 +3,7 @@
 // locked screen or a glance away. What may no longer be seen is taken off the canvas at once. Once someone at the computer
 // stopped the pictures, none is asked for until the person here says so.
 
+import type { MessageData } from "@earendil-works/pi-roam/v1";
 import type { Display } from "./own.ts";
 import { KIND } from "./protocol.ts";
 import { type Attach, type LinkState, Refused, type Run, ScreenLink } from "./screen-link.ts";
@@ -28,7 +29,10 @@ export type ScreenState = {
 };
 
 /** What stands in the way, `code` as the driver's. */
-export type Problem = { readonly code: string; readonly message: string };
+export type Problem = { readonly code: string; readonly message: string; readonly said?: MessageData };
+
+/** What a refusal says stands in the way. */
+const problemOf = ({ code, message, said }: Refused): Problem => ({ code, message, ...(said && { said }) });
 
 /** A screen just opened. */
 export const OPENING: ScreenState = { link: "connecting", controls: false, displays: [], locked: false };
@@ -100,7 +104,9 @@ export class ScreenSession {
 
 	/** The person asks for the pictures, of display `display` from now on where one is given. */
 	async view(display = this.#state.display): Promise<void> {
-		this.#end();
+		// Nothing of the last view stays: neither its picture, which another display's is easily taken for, nor its lock.
+		this.#blank();
+		this.#change({ locked: false });
 		this.#stoppedThere = false;
 		if (document.hidden) return;
 		const turn = this.#turn;
@@ -123,7 +129,7 @@ export class ScreenSession {
 		} catch (error) {
 			// A lost connection says so itself.
 			if (turn !== this.#turn || !(error instanceof Refused)) return;
-			this.#change({ problem: { code: error.code, message: error.message } });
+			this.#change({ problem: problemOf(error) });
 		}
 	}
 
@@ -138,14 +144,14 @@ export class ScreenSession {
 			if (turn === this.#controlTurn) this.#change({ controls: controls === true });
 		} catch (error) {
 			if (turn !== this.#controlTurn) return;
-			const said = error instanceof Refused ? { controlProblem: { code: error.code, message: error.message } } : {};
+			const said = error instanceof Refused ? { controlProblem: problemOf(error) } : {};
 			this.#change({ controls: false, ...said });
 		}
 	}
 
-	/** Sends what the person did, while they control the screen. */
+	/** Sends what the person did, while they control the screen and see it: before its first picture they aim at nothing. */
 	input(record: Uint8Array): void {
-		if (this.#state.controls) this.#link.send(KIND.input, record);
+		if (this.#state.controls && this.#state.size !== undefined) this.#link.send(KIND.input, record);
 	}
 
 	/** The picture shows larger or smaller now. */
@@ -177,7 +183,10 @@ export class ScreenSession {
 
 	/** The computer's screen was locked, or unlocked: then its pictures come by themselves. */
 	#lock(locked: boolean): void {
-		if (locked) this.#player?.clear();
+		if (locked) {
+			this.#player?.clear();
+			this.#early = [];
+		}
 		this.#change({ locked });
 	}
 
@@ -190,7 +199,7 @@ export class ScreenSession {
 			return;
 		}
 		this.#hidden = setTimeout(() => {
-			this.#end();
+			this.#blank();
 			this.#change({ controls: false });
 			void this.#link.ask({ do: "unview" }).catch(() => {});
 		}, HIDDEN_MS);
@@ -208,6 +217,8 @@ export class ScreenSession {
 	}
 
 	#take(picture: Early): void {
+		// The rest of one that was on its way when the screen was locked.
+		if (this.#state.locked) return;
 		if (this.#player === undefined) this.#early.push(picture);
 		else void this.#player[picture.kind](picture.body);
 	}

@@ -270,9 +270,7 @@ it("shows nothing more once someone at the computer stopped it, until the person
 	);
 	// Another tab and back asks for nothing.
 	for (const hidden of [true, false]) {
-		await b.evaluate(
-			`Object.defineProperty(document, "hidden", { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event("visibilitychange"))`,
-		);
+		await hide(hidden);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 	}
 	assert.equal(await views(), 1);
@@ -298,6 +296,74 @@ it("takes the picture and the control away when the screen is locked, and shows 
 	await b.wait(`document.querySelector("[data-screen-note]") === null`);
 	await watching();
 	assert.deepEqual([await views(), b.errors], [1, []]);
+});
+
+it("shows nothing of a picture that was still coming when the screen was locked", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	const b = page.browser;
+	const line = (text: string) => appendFile(join(folder, "news"), `${text}\n`);
+	// Without a lock such a picture is drawn: its last piece alone makes it one.
+	await line("half");
+	await b.evaluate(`document.querySelector("[data-screen] canvas").width = 0`);
+	await line("rest");
+	await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+	await line("half");
+	await news({ locked: true });
+	await blank();
+	await line("rest");
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	assert.equal(await b.evaluate(`document.querySelector("[data-screen] canvas").width`), 0);
+	assert.match(await b.text("[data-screen-note]"), /locked/);
+});
+
+/** Says to the page that it is hidden, or seen again. */
+const hide = (hidden: boolean) =>
+	page.browser.evaluate(
+		`Object.defineProperty(document, "hidden", { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event("visibilitychange"))`,
+	);
+
+it("forgets a lock with the view it was of, and keeps no picture on a page nobody sees", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	const b = page.browser;
+	await news({ locked: true });
+	await blank();
+	await hide(true);
+	await until(async () => (await log()).includes("unview"), "the view's end");
+	// Unlocked meanwhile: nobody was told.
+	await hide(false);
+	await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+	await b.wait(`document.querySelector("[data-screen-note]") === null`);
+	await hide(true);
+	await blank();
+	assert.deepEqual(b.errors, []);
+});
+
+it("shows nothing of one display while another is asked for, and takes no click for it", BROWSER, async () => {
+	process.env.STAND_IN_SLOW = join(folder, "slow");
+	process.env.STAND_IN_DISPLAYS = "2";
+	try {
+		await openScreen(DESKTOP);
+		await showScreen();
+		await takeControl();
+		const b = page.browser;
+		await writeFile(join(folder, "slow"), "");
+		await b.evaluate(
+			`{ const e = document.querySelector("[data-screen] select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "2"); e.dispatchEvent(new Event("change", { bubbles: true })); }`,
+		);
+		await blank();
+		await until(async () => (await log()).includes("slow view"), "the other display asked for");
+		const before = await inputs();
+		await b.evaluate(
+			`document.querySelector("[data-screen-stage]").dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 50, clientX: 400, clientY: 300 }))`,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		assert.deepEqual(await inputs(), before);
+	} finally {
+		delete process.env.STAND_IN_SLOW;
+		delete process.env.STAND_IN_DISPLAYS;
+	}
 });
 
 it("names the permission control lacks over the picture, and goes on watching", BROWSER, async () => {

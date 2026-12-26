@@ -9,6 +9,7 @@ import {
 	keepConnected,
 	type LoopEnvironment,
 	type LoopLink,
+	type MessageData,
 	type SocketEvents,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
@@ -35,9 +36,12 @@ export type LinkEvents = {
 /** Why the computer refused a request: the driver's failure as it is. */
 export class Refused extends Error {
 	readonly code: string;
-	constructor(fields: { readonly code?: string; readonly message?: string }) {
+	/** Why, in words for a person: where the server had some. */
+	readonly said: MessageData | undefined;
+	constructor(fields: { readonly code?: string; readonly message?: string; readonly said?: MessageData }) {
 		super(fields.message ?? "");
 		this.code = fields.code ?? "failed";
+		this.said = fields.said;
 	}
 }
 
