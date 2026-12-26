@@ -19,7 +19,8 @@ import { SaidError } from "../said-error.ts";
 import { older } from "../systems.ts";
 
 const STAND_IN = fileURLToPath(new URL("stand-in-driver.mjs", import.meta.url));
-const PINS = { macos: { version: "driver-v1", asset: "driver", sha256: "none" } };
+const PIN = { version: "driver-v1", asset: "driver", sha256: "none" };
+const PINS = { macos: PIN, windows: PIN };
 
 let home: string;
 /** The commands the machine was given, and what it says it is. */
@@ -63,19 +64,19 @@ describe("a machine that is no Mac", () => {
 	it("is refused by its name before anything is copied, and asked once per connection", async () => {
 		uname = "Linux";
 		const host = mac();
-		await assert.rejects(drivers.driver(host, "build-box", context), /^Error: build-box is not a Mac$/);
-		await assert.rejects(drivers.driver(host, "build-box", context), /is not a Mac/);
+		await assert.rejects(
+			drivers.driver(host, "build-box", context),
+			/^Error: build-box is neither a Mac nor a Windows PC$/,
+		);
+		await assert.rejects(drivers.driver(host, "build-box", context), /is neither a Mac/);
 		assert.equal(commands.length, 1);
 		uname = "Darwin\n26.4";
 		assert.equal((await drivers.find(mac(), context)).kind, "found");
 	});
 
-	it("is refused with both versions when its macOS is too old, and on Windows without a command", async () => {
+	it("is refused with both versions when its macOS is too old", async () => {
 		uname = "Darwin\n13.6.1";
 		await assert.rejects(drivers.driver(mac(), "old-mac", context), /old-mac runs macOS 13\.6\.1: .* 14\.0 or newer/);
-		commands.length = 0;
-		await assert.rejects(drivers.driver(mac("windows"), "pc", context), /pc runs Windows/);
-		assert.deepEqual(commands, []);
 	});
 });
 

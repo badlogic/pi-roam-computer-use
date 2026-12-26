@@ -24,6 +24,29 @@ jobs:
       - run: scripts/build-driver.sh
       - run: node scripts/check-driver.mjs
 
+  driver-windows:
+    name: The Windows driver builds
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+      - run: npm ci --ignore-scripts
+      - run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --target x86_64-pc-windows-msvc
+        working-directory: driver-windows
+      - run: ./scripts/build-driver-windows.ps1
+      - run: node scripts/check-driver-windows.mjs
+
   plugin:
     name: Check and test
     runs-on: ubuntu-latest

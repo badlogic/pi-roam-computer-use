@@ -196,8 +196,9 @@ async function local(drivers: Drivers, host: MachineHost, context: Context): Pro
 }
 
 function shown(status: DriverStatus, more: { localDriver?: string }) {
-	const { system, osVersion, locked, permissions } = status;
-	return { system, osVersion, locked, permissions: [...permissions], holder: status.holder?.name ?? "", ...more };
+	const { system, osVersion, locked, permissions, problem } = status;
+	const holder = status.holder?.name ?? "";
+	return { system, osVersion, locked, permissions: [...permissions], holder, ...(problem && { problem }), ...more };
 }
 
 /** Session `session` as the workspace it is, by the same id. */

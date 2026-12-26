@@ -86,8 +86,8 @@ export class DriverFailure extends Error {
 	}
 }
 
-/** How long a driver may take to say hello, and to answer. */
-const HELLO_MS = 20_000;
+/** How long a driver may take to say hello, and to answer. A slow PC takes a while to look at the file and start it. */
+const HELLO_MS = 60_000;
 const ANSWER_MS = 45_000;
 
 /** The end of what a driver wrote to its log, for the reason it ended. */

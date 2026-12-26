@@ -47,6 +47,8 @@ export const ComputerCheck = obj({
 	permissions: arr(Permission),
 	/** The program its system's settings list for the permissions; empty where there is none. */
 	holder: str(),
+	/** Why nothing works there now, in the driver's words. */
+	problem: opt(str()),
 	/** A developer's own driver runs in place of the released one: its file. */
 	localDriver: opt(str()),
 });

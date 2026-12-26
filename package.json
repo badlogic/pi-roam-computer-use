@@ -1,7 +1,7 @@
 {
 	"name": "badlogic-mac-cu",
-	"version": "0.2.0",
-	"description": "Computer use: agents work with the apps of a Mac in the background, and people see and control its screen from their Pi.",
+	"version": "0.3.0",
+	"description": "Computer use: agents work with the apps of a Mac or a Windows PC in the background, and people see and control its screen from their Pi.",
 	"keywords": [
 		"pi-roam-plugin"
 	],

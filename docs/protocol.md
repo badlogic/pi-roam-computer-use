@@ -2,7 +2,7 @@
 
 A driver is one program on the computer it operates. The plugin starts it over the machine's own connection and talks to
 it over its standard input and output. This page is what a driver has to do; `driver/wire.swift` is the macOS side,
-`protocol.ts` the plugin's.
+`driver-windows/src/wire.rs` the Windows side, `protocol.ts` the plugin's.
 
 ## Frames
 
@@ -52,9 +52,9 @@ id) and optionally `window` (its number, or a part of its title; left out: the a
 | --- | --- | --- |
 | `ping` | | `{}` |
 | `cancel` | `request` | `{}`; takes the request with that id back: one that waits is not begun, one under way stops where it is. It fails with `stopped` |
-| `status` | | `{ system, osVersion, locked, permissions: [{ id, name, granted }], holder?: { name, path } }` and more a system has to say (`private` on macOS) |
+| `status` | | `{ system, osVersion, locked, permissions: [{ id, name, granted }], holder?: { name, path } }` and more a system has to say: `private` on macOS; on Windows `signedIn`, `session`, `limits` (what can never be seen or operated) and, where there is no desktop to work on, `problem` (why, for a person). Windows asks for no permissions |
 | `permissions` | `settings?` | brings up the system's own prompts for what is missing, with `settings` also its settings page; answers as `status` |
-| `apps` | `app?` | `{ apps: [{ app, bundle, pid, inFront, windows: [{ window, title, at, onScreen }] }] }` |
+| `apps` | `app?` | `{ apps: [{ app, bundle, pid, inFront, windows: [{ window, title, at, onScreen }], administrator? }] }`; `administrator`: Windows keeps the driver away from it |
 | `tree` | `label?`, `role?`, `limit?` (300), `offscreen?` | `{ app, window, elements, more?, scrolledOut?, cut? }` |
 | `screenshot` | `size?` (longest edge, pixels), `region?` | a PNG as bytes, and `{ window, mimeType, width, height, region, pixelsPerPoint }` |
 | `press` | an element, or `menu` (`File > Save`); `contextMenu?` | `{ did, element }` |
@@ -92,6 +92,7 @@ request read or saw is not told once the screen is locked, however late.
 
 | Failure | Means |
 | --- | --- |
+| `no_desktop` | nobody is signed in at the computer's screen, or not the user the connection signs in as; the message says which |
 | `locked` | the screen is locked: only `status`, `permissions` and `ping` answer |
 | `not_permitted` | a permission is missing (`permission`, `holder`) |
 | `no_app`, `no_window`, `no_match`, `gone` | not there (any more) |
@@ -108,7 +109,8 @@ request read or saw is not told once the screen is locked, however late.
 
 `{ do: "view", display?, codecs, width, height }` starts a stream with the request's own id: `codecs` in the viewer's order
 of preference (`"hevc"`, `"h264"`), `width` and `height` what it shows, in pixels. It answers `{ codec, width, height,
-displays: [{ display, name, width, height, main }] }`, `codec` the one taken. `{ do: "unview", stream }` ends it, also
+displays: [{ display, name, width, height, main }], system?, hardware? }`, `codec` the one taken, `system` where the
+keyboard is not a Mac's (`windows`), `hardware` whether the graphics card encodes. `{ do: "unview", stream }` ends it, also
 before it started: nothing is captured then, whatever answers late.
 
 `{ do: "control", stream, on }` gives the viewer the mouse and keyboard, or takes them: `{ controls }`. A viewer has neither
@@ -127,9 +129,10 @@ of every stream that has the control:
 
 - `{ did: n }`: n input messages of this stream are done, or dropped. Moves alone don't count. It comes when the last key of
   a text is out, not when the text came in; until then nobody else gets the keyboard. With `late: true` this one was left
-  out: it had waited for more than a second for what came before it. What goes up is never late, and a late move is left
-  out alone. Whatever this stream sent after a late one goes with it, and nothing of it counts until the plugin sends a
-  release: a word is not typed without the click it was meant to follow.
+  out: it had waited for more than a second for what came before it, or, with `refused: true` too, the computer did not take
+  it. What goes up is never late, and a move is left out alone. Whatever this stream sent after a lost one goes with it,
+  and nothing of it counts until the plugin sends a release: a word is not typed without the click it was meant to follow.
+  Typing that waits for the same viewer's own typing right before it may be done late: it goes to the same place.
 - `{ used }`: someone at the computer uses its own mouse or keyboard, or rests: a second after their last event, and never
   while they hold a button or key. It also comes with every `control` given, before the answer. While it is true nothing of
   any viewer counts, and what they held comes up.
@@ -173,3 +176,17 @@ Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases eve
 everything sharp), u8 zero, u16 width, u16 height the viewer shows now, u32 the kbit/s it may use (0: not known). A viewer
 sends it after each picture and when something in it changes. A driver sends no more than a few pictures ahead of it and
 then the newest, follows the link with its bit rate, and takes a new size with a key frame.
+
+## Windows
+
+The driver is one program (`driver-windows/`). It needs a desktop, and a program started over SSH or by a service has none:
+started there, it says hello, asks the Task Scheduler to start the same file in the desktop of the user it runs as, and
+passes the frames on. The task has no trigger, runs only while that user is signed in, with the user's ordinary rights even
+where the connection has an administrator's, and is deleted as soon as it runs. The two sides meet on two named pipes with
+random names that only that user may open, from that computer only. Either side ends with the other. While there is no desktop
+every request says why (`no_desktop`), and the next one looks again.
+
+A request that takes longer than 40 seconds, because an app doesn't answer, fails with `failed`; the ones after it go on.
+
+Roles are named as on macOS; `cmd` in a key is Ctrl. A window's points are its pixels at 100 % scaling. An app is named by
+its name, its program's file (`notepad.exe`), its package's id or its process id.

@@ -1,0 +1,3 @@
+# The C runtime goes into the file: nothing has to be installed on the computer it runs on.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

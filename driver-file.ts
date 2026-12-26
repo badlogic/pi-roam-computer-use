@@ -3,7 +3,7 @@
 // "latest". For development an environment variable names a local file in its place (`MAC_CU_DRIVER_MACOS`).
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { messages } from "./messages.ts";
 import { SaidError } from "./said-error.ts";
@@ -20,6 +20,9 @@ const DRIVER_MAX = 20 << 20;
 
 /** How long a download may take. */
 const DOWNLOAD_MS = 60_000;
+
+/** How old a download cut off halfway is before it goes: until then it may be another one under way. */
+const CUT_OFF_MS = 24 * 60 * 60_000;
 
 /** A driver ready to be copied: its hash and its bytes. `local`: a file named for development, checked by nobody. */
 export type DriverFile = { readonly sha256: string; readonly bytes: Uint8Array; readonly local?: string };
@@ -67,9 +70,13 @@ export class DriverFiles {
 		}
 	}
 
-	/** Whether file `name` of the folder is a driver pinned now. */
-	#pinned(name: string): boolean {
-		return Object.values(this.#pins).some((pin) => name === fileOf(pin));
+	/** Whether file `name` of the folder is needed: a driver pinned now, or one on its way. */
+	async #needed(name: string): Promise<boolean> {
+		const kept = Object.values(this.#pins).map(fileOf);
+		if (kept.includes(name)) return true;
+		if (!kept.some((file) => name.startsWith(`${file}.`))) return false;
+		const about = await stat(join(this.#folder, name)).catch(() => undefined);
+		return about !== undefined && Date.now() - about.mtimeMs < CUT_OFF_MS;
 	}
 
 	async #load(pin: DriverPin, signal?: AbortSignal): Promise<Uint8Array> {
@@ -94,7 +101,7 @@ export class DriverFiles {
 		await rename(part, kept);
 		// The drivers of versions before, and downloads cut off halfway.
 		for (const name of await readdir(this.#folder)) {
-			if (!this.#pinned(name)) await rm(join(this.#folder, name), { force: true });
+			if (!(await this.#needed(name))) await rm(join(this.#folder, name), { force: true });
 		}
 		return bytes;
 	}

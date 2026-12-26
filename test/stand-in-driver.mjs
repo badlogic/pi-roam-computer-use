@@ -11,9 +11,13 @@ import { crc32, deflateSync } from "node:zlib";
 
 const KEPT = process.env.STAND_IN_MISSING ?? join(process.env.HOME ?? "/tmp", "stand-in-missing");
 
+/** Whether the test keeps `what` away from this driver. */
+function isMissing(what) {
+	return existsSync(KEPT) && readFileSync(KEPT, "utf8").trim() === what;
+}
+
 function status() {
-	const missing = existsSync(KEPT) ? readFileSync(KEPT, "utf8").trim() : "";
-	const permission = (id, name) => ({ id, name, granted: id !== missing });
+	const permission = (id, name) => ({ id, name, granted: !isMissing(id) });
 	return {
 		system: "macos",
 		osVersion: "26.4.0",
@@ -131,7 +135,7 @@ function take(id, body) {
 	did.set(id, (did.get(id) ?? 0) + 1);
 	const isDone = () => {
 		if (process.env.STAND_IN_TYPES !== undefined && existsSync(process.env.STAND_IN_TYPES)) setTimeout(isDone, 5);
-		else send(6, id, json({ did: did.get(id) }));
+		else send(6, id, json({ did: did.get(id), ...(isMissing("input") && { late: true, refused: true }) }));
 	};
 	isDone();
 }
@@ -157,6 +161,11 @@ function answer(id, request) {
 	}
 	if (request.do === "control") {
 		note(`control ${request.on ? "on" : "off"}`);
+		// As on Windows, where no permission is missing.
+		if (request.on && isMissing("administrator")) {
+			const message = "A program run as administrator is in front.";
+			return send(4, id, json({ code: "unsupported", message }));
+		}
 		if (request.on && status().permissions.some(({ id, granted }) => id === "accessibility" && !granted)) {
 			const message = "macOS does not allow this yet.";
 			return send(4, id, json({ code: "not_permitted", message, permission: "Accessibility" }));
@@ -177,7 +186,16 @@ function answer(id, request) {
 		case "permissions":
 			return send(3, id, json(status()));
 		case "apps":
-			return send(3, id, json({ apps: [{ app: "Notes", bundle: "a.b", pid: 1, inFront: true, windows: [] }] }));
+			return send(
+				3,
+				id,
+				json({
+					apps: [
+						{ app: "Notes", bundle: "a.b", pid: 1, inFront: true, windows: [] },
+						{ app: "Admin", bundle: "admin.exe", pid: 2, inFront: false, windows: [], administrator: true },
+					],
+				}),
+			);
 		case "screenshot":
 			send(5, id, picture);
 			return send(3, id, json(shot));

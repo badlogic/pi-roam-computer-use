@@ -151,12 +151,32 @@ export type KeyLike = {
 	readonly altKey: boolean;
 	readonly metaKey: boolean;
 	readonly isComposing: boolean;
+	/** It is a shortcut whatever it would write: with AltGr a browser says Ctrl and Alt too. */
+	readonly isShortcut?: boolean;
 };
 
 export function modifiersOf(event: Pick<KeyLike, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">): number {
 	return (
 		(event.shiftKey ? SHIFT : 0) | (event.ctrlKey ? CTRL : 0) | (event.altKey ? ALT : 0) | (event.metaKey ? CMD : 0)
 	);
+}
+
+/**
+ * A key pressed on a Mac as it is meant on Windows: Command is Control there. The Windows key alone would open the Start
+ * menu whenever a Mac's shortcut ended. With Option a Mac writes another character (`¬` for L): the key's own is meant.
+ */
+export function forWindows(event: KeyLike): KeyLike {
+	const letter = event.metaKey && event.altKey ? /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] : undefined;
+	return {
+		key: event.key === "Meta" ? "Control" : (letter?.toLowerCase() ?? event.key),
+		code: event.code.replace("Meta", "Control"),
+		shiftKey: event.shiftKey,
+		ctrlKey: event.ctrlKey || event.metaKey,
+		altKey: event.altKey,
+		metaKey: false,
+		isComposing: event.isComposing,
+		...(event.metaKey && { isShortcut: true }),
+	};
 }
 
 /**
@@ -170,7 +190,8 @@ export function keyRecord(event: KeyLike, down: boolean, held: number): Uint8Arr
 	if (usage !== undefined) return pressKey(usage, down, modifiers);
 	const isCharacter = [...event.key].length === 1;
 	// With AltGr a browser says Ctrl and Alt: that writes a character (@ on a German keyboard).
-	const writes = (modifiers & CMD) === 0 && ((modifiers & CTRL) === 0 || (modifiers & ALT) !== 0);
+	const writes =
+		event.isShortcut !== true && (modifiers & CMD) === 0 && ((modifiers & CTRL) === 0 || (modifiers & ALT) !== 0);
 	if (!isCharacter || writes || !down) return undefined;
 	return shortcut(modifiers, event.key.toLowerCase());
 }

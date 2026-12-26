@@ -69,7 +69,7 @@ it("works an app of the session's machine from a script, its pictures image bloc
 		image(pressed.screenshot);
 		const refused = await ${TOOLS}press({ app: "Notes", label: "Same" }).catch((error) => error.message);
 		return {
-			system: status.system, local: status.localDriver !== undefined, apps: apps.length, did: pressed.did,
+			system: status.system, local: status.localDriver !== undefined, apps: apps.map((app) => app.administrator === true), did: pressed.did,
 			mime: shot.mimeType, large: atob(shot.data).length > 200_000, refused,
 		};
 	`);
@@ -78,7 +78,7 @@ it("works an app of the session's machine from a script, its pictures image bloc
 	assert.deepEqual(value, {
 		system: "macos",
 		local: true,
-		apps: 1,
+		apps: [false, true],
 		did: "pressed Save in Notes",
 		mime: "image/png",
 		large: true,

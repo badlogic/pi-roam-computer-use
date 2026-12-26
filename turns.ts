@@ -14,9 +14,10 @@ import { type Held, letGo } from "./screen-input.ts";
 
 /**
  * Why input was left out: another holds a button or a key, or is typing; someone uses the computer itself; the computer
- * still typed what the person gave it before; typing needs a click first; what they held came up, as nothing of it was heard.
+ * still typed what the person gave it before, or did not take it; typing needs a click first; what they held came up, as
+ * nothing of it was heard.
  */
-export type Why = "holds" | "types" | "computer" | "late" | "click" | "expired";
+export type Why = "holds" | "types" | "computer" | "late" | "refused" | "click" | "expired";
 
 /** One person's page that controls the computer. */
 export type Seat = {
@@ -118,20 +119,23 @@ export class Turns {
 		this.#next();
 	}
 
-	/** The driver has done something of `seat`'s; `isLate`: left it out, as it came to it only after more than a second. */
-	done(seat: Seat, isLate: boolean): void {
+	/**
+	 * The driver has done something of `seat`'s, or left it out: `late`, as it came to it only after more than a second, or
+	 * `refused` by the computer.
+	 */
+	done(seat: Seat, lost?: "late" | "refused"): void {
 		const hand = this.#hands.get(seat);
 		if (hand === undefined) return;
 		if (hand.isTyping) {
 			hand.typed = Date.now();
 			hand.isTyping = seat.isBusy();
 		}
-		if (isLate) {
+		if (lost !== undefined) {
 			// The driver takes nothing more of theirs until it hears this.
 			hand.buttons.clear();
 			hand.keys.clear();
 			hand.seat.send(letGo());
-			this.#lose(hand, { why: "late", by: "" });
+			this.#lose(hand, { why: lost, by: "" });
 		}
 		this.#next();
 	}

@@ -250,6 +250,8 @@ export type DriverStatus = {
 	readonly permissions: readonly Permission[];
 	/** The program its system's settings list for the permissions. */
 	readonly holder?: { readonly name: string; readonly path: string };
+	/** Why nothing works there now, in words for a person: nobody is signed in at its screen. */
+	readonly problem?: string;
 };
 
 /** One record of a viewer's input (`docs/protocol.md`, "Input"), its bytes as they came. */
