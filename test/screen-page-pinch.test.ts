@@ -12,7 +12,6 @@ import {
 	openScreen,
 	page,
 	pressTrackpad,
-	shot,
 	showScreen,
 	takeControl,
 	touch,

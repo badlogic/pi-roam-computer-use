@@ -4,27 +4,11 @@
 import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, it } from "node:test";
-import {
-	BACKGROUND_CONTEXT as context,
-	ThingsList,
-	Workspace,
-	type WorkspaceId,
-	withTicks,
-} from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import {
-	DESKTOP,
-	ids,
-	type OpenPageOptions,
-	owner,
-	person,
-	TEST_MODEL_PROVIDER,
-	testHarness,
-} from "@earendil-works/pi-roam/v1/testing";
-import { ScreenKind } from "../contract.ts";
-import { encodePoint } from "../own.ts";
+import { DESKTOP, owner, person } from "@earendil-works/pi-roam/v1/testing";
+import { encodePoint, SessionScreens, type TabId } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
 import { press } from "../screen-input.ts";
 import { plainPage } from "./plain-page.ts";
@@ -34,16 +18,15 @@ import {
 	folder,
 	inputs,
 	log,
+	machine,
 	openScreen,
-	openWith,
 	page,
-	plugin,
+	session,
 	shot,
 	showScreen,
 	takeControl,
 	until,
 } from "./screen-page.ts";
-import { thisDevice } from "./world.ts";
 
 it(
 	"names the permission a computer lacks and the program it belongs to, and shows the screen once it is granted",
@@ -52,7 +35,6 @@ it(
 		await writeFile(join(folder, "missing"), "screenRecording");
 		await openScreen(DESKTOP);
 		const b = page.browser;
-		await b.click("[data-screen-machine] button");
 		await b.wait(
 			`document.querySelector("[data-screen-note] [data-computer]")?.textContent.includes("Screen Recording")`,
 		);
@@ -90,89 +72,37 @@ it("asks once for a control that can't be had now, and says why", BROWSER, async
 	assert.deepEqual(b.errors, []);
 });
 
-describe("a session's pane without a screen", () => {
-	/** Opens a session of the owner's beside which "Remote desktop" is open; the session. */
-	async function openPane(as: OpenPageOptions["as"] = (server, ctx) => owner(server, ctx)): Promise<WorkspaceId> {
-		await openWith({ plugins: [plugin, TEST_MODEL_PROVIDER], as, viewport: DESKTOP });
-		const { server } = page;
-		const machine = await server.host.root(thisDevice, context);
-		const harness = await testHarness(
-			server,
-			{ plugins: [plugin], location: { machine, folder: ids.folder(server.home) } },
-			context,
-		);
-		const { person: who } = page.as;
-		await server.host.root(async (ctx) => {
-			const party = { kind: "person", person: who } as const;
-			const link = await server.client(await owner(server, context), context);
-			await link.root(async (mine) => {
-				const place = withTicks(await mine.get(Workspace, { workspace: harness.workspace }), "share");
-				if (who !== (await owner(server, context)).person) await place!.setRole({ party, role: "editor" }, mine);
-			}, ctx);
-		}, context);
+it(
+	"shows someone who may only read what another shows, by itself each time, and nothing to work it with",
+	BROWSER,
+	async () => {
+		await openScreen(DESKTOP, (server, ctx) => person(server, { name: "Vi" }, ctx), { role: "viewer" });
 		const b = page.browser;
-		await page.open(`/at/w/${harness.workspace}`);
-		await b.click('[aria-label^="Add a view"]');
-		await b.wait(
-			`[...document.querySelectorAll('[role="menuitem"]')].some((one) => one.textContent.includes("Remote desktop"))`,
-		);
-		await b.evaluate(
-			`[...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent.includes("Remote desktop")).click()`,
-		);
-		return harness.workspace;
-	}
-
-	it("offers the computers at once, and one press makes the screen and shows it, watching", BROWSER, async () => {
-		const session = await openPane();
-		const b = page.browser;
-		await b.wait(`document.querySelector("[data-screen-choice] [data-screen-machine] button") !== null`);
-		await shot("7-first-screen");
-		const name = await b.text("[data-screen-machine]");
-		await b.click("[data-screen-machine] button");
-		await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
-		assert.equal(await b.evaluate(`document.querySelector("[data-screen-stage]").dataset.controls`), "false");
-		const link = await page.server.client(page.as, context);
+		const show = async () => {
+			const shows = await plainPage({ server: page.server, session, machine }, await owner(page.server, context));
+			await shows.view();
+			return shows;
+		};
+		// Nothing says yet which computer the tab is for: someone else's word is needed first.
+		await b.wait(`document.querySelector("[data-screen-choice]") !== null`);
+		const link = await page.server.client(await owner(page.server, context), context);
 		await link.root(async (ctx) => {
-			const { list } = await ctx.get(ThingsList, { workspace: session, kind: ScreenKind.name, from: "" });
-			const listed = await list.watch(ctx);
-			assert.deepEqual(
-				listed.value.rows.map((row) => name.startsWith(row.name)),
-				[true],
-			);
+			const held = await ctx.get(SessionScreens, { session });
+			await held.show({ tab: "one" as TabId, machine, display: 0, label: "" }, ctx);
 		}, context);
+		await b.wait(`document.body.textContent.includes("Nobody shows this computer here now")`);
+		for (let turn = 0; turn < 2; turn++) {
+			const shows = await show();
+			await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
+			await b.click("[data-screen] canvas");
+			assert.equal(await b.evaluate(`document.querySelector("[data-screen-stage]").dataset.controls`), "false");
+			shows.socket.close();
+			await b.wait(`document.body.textContent.includes("Nobody shows this computer here now")`);
+		}
+		assert.equal((await log()).includes("control on"), false);
 		assert.deepEqual(b.errors, []);
-	});
-
-	it("says who can add one to someone who may not", BROWSER, async () => {
-		await openPane((server, ctx) => person(server, { name: "Ann" }, ctx));
-		const b = page.browser;
-		await b.wait(`document.querySelector("[data-screen-who]") !== null`);
-		const { name } = await owner(page.server, context);
-		assert.match(await b.text("[data-screen-who]"), new RegExp(`Who can add one: .*${name}`));
-		assert.deepEqual(b.errors, []);
-	});
-});
-
-it("is not for an Editor without a role, and ends for a person at once when their right goes", BROWSER, async () => {
-	const screen = await openScreen(DESKTOP);
-	await showScreen();
-	await takeControl();
-	const pi = await page.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-	const ann = await person(page.server, { name: "Ann", in: [pi], role: "editor" }, context);
-	const link = await page.server.client(ann, context);
-	// An Editor has neither right: they are an Admin's.
-	await link.root(async (ctx) => {
-		const held = await ctx.get(ScreenKind.contract, { workspace: pi, thing: screen }).catch(() => undefined);
-		assert.equal(held?.granted.has("watch") ?? false, false);
-	}, context);
-	const own = await page.server.client(page.as, context);
-	// Another machine chosen, or a right gone, ends the socket: here the thing goes.
-	await own.root(async (ctx) => {
-		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;
-		await place.removeThing({ thing: screen }, ctx);
-	}, context);
-	await until(async () => (await log()).includes("unview"), "the stream's end");
-});
+	},
+);
 
 it("leaves no picture on the page of someone whose sign-in ended", BROWSER, async () => {
 	await openScreen(DESKTOP);
@@ -188,16 +118,27 @@ it("leaves no picture on the page of someone whose sign-in ended", BROWSER, asyn
 });
 
 it("shows another person's pointer with their name, and tells what they kept from arriving", BROWSER, async () => {
-	const screen = await openScreen(DESKTOP);
+	await openScreen(DESKTOP);
 	await showScreen();
 	await takeControl();
 	const b = page.browser;
 	const { server } = page;
-	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-	const hers = await plainPage({ server, workspace: pi, screen }, { ...page.as, name: "Ann" });
+	const hers = await plainPage({ server, session, machine }, { ...page.as, name: "Ann" });
 	await hers.view();
 	assert.equal((await hers.ask({ do: "control", on: true })).controls, true);
-	assert.match(await b.text("[data-screen]"), /Also here: .*controls it/);
+	await b.click("[data-screen-more]");
+	await b.wait(
+		`/Also here: Ann \\(controls it\\)/.test(document.querySelector("[data-screen-people]")?.textContent ?? "")`,
+	);
+	await b.evaluate("document.activeElement?.blur()");
+	await b.call("Input.dispatchKeyEvent", {
+		type: "keyDown",
+		key: "Escape",
+		code: "Escape",
+		windowsVirtualKeyCode: 27,
+	});
+	await b.wait(`document.querySelector("[data-screen-people]") === null`);
+	await takeControl();
 	// The person's own pointer shows again: the one in the picture may be hers.
 	await b.wait(`document.querySelector("[data-screen-stage]").dataset.alone === "false"`);
 	hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 32_768, y: 16_384 })));

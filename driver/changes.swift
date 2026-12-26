@@ -122,7 +122,8 @@ struct SoftPlaces {
 		guard let at = places.firstIndex(where: { now.timeIntervalSince($0.at) >= time }) else { return nil }
 		let (whole, since) = places.remove(at: at)
 		// Rows as wide as it is, or a piece of one where it is wide.
-		let rows = max(square, most / Int(whole.width) / square * square)
+		// No more rows than it has: a low one is wide in one piece.
+		let rows = min(max(square, most / Int(whole.width) / square * square), max(square, Int(whole.height)))
 		let columns = max(square, most / rows / square * square)
 		let piece = CGRect(
 			x: whole.minX, y: whole.minY, width: min(whole.width, CGFloat(columns)), height: min(whole.height, CGFloat(rows)))

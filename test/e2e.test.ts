@@ -1,6 +1,6 @@
-// The agents' tools from a script to the driver: nobody has them until a person adds the thing; then a script works the
-// app of the machine the session works on, its screenshot an image block; a switch and a machine they may not work on stop
-// the next call, and only an Admin turns a switch.
+// The agents' tools from a script to the driver, given by the rules of Pi Roam's terminal tools: a script works the app of the
+// machine the session works on, its screenshot an image block; a switch and a machine they may not work on stop the next
+// call.
 
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -46,16 +46,16 @@ afterEach(async () => {
 /** The value a script returned, from its text. */
 const returned = ({ text }: { readonly text: string }) => JSON.parse(text.slice(text.indexOf("{")));
 
-it("gives nobody the tools until a person adds them, and an agent can't add them itself", async () => {
-	assert.match((await agent.script(`return ${TOOLS}status({})`)).text, /not a function|unknown|no tool/i);
-	// Without them an agent sees nothing of the plugin, a tool that makes them neither.
-	const about = async () => (await agent.script(`return JSON.stringify(Object.keys(tools))`)).text;
-	assert.doesNotMatch(await about(), /mac_cu/);
+it("gives an agent the tools as it has the terminal ones, and their switches to nobody below their rung", async () => {
 	const listed = async () => (await agent.script(`return await api("badlogic__mac_cu__tools")`)).text;
-	assert.doesNotMatch(await listed(), /close_menu/);
-	await agent.addTools();
 	assert.match(await listed(), /close_menu/);
-	assert.doesNotMatch(await listed(), /__make|__switch|__config/);
+	assert.equal((await agent.script(`return ${TOOLS}status({})`)).isError, false);
+	// An agent switches its own tools with an Admin's rights alone, a person as an Editor.
+	const tools = await agent.addTools();
+	const change = `return ${TOOLS}switch({ thing: ${JSON.stringify(tools)}, tool: "press", on: false })`;
+	assert.equal((await agent.script(change)).isError, true);
+	await agent.switchTool(tools, "press", false);
+	assert.doesNotMatch(await listed(), /__press/);
 });
 
 it("works an app of the session's machine from a script, its pictures image blocks", async () => {
@@ -113,18 +113,20 @@ it("shows after an action nothing whose tool is switched off, and does not do th
 	assert.equal(pressed.length, 2);
 });
 
-it("lets only an Admin switch the tools, add, move or remove them", async () => {
+it("lets an Editor switch the tools, and a Viewer only see how they are", async () => {
 	const tools = await agent.addTools();
 	const { workspace } = agent;
-	const ann = await person(server, { name: "Ann", in: [workspace], role: "editor" }, context);
-	const link = await server.client(ann, context);
-	await link.root(async (ctx) => {
-		const held = await ctx.get(ComputerToolsKind.contract, { workspace, thing: tools });
-		assert.deepEqual([held.granted.has("read"), held.granted.has("edit")], [true, false]);
-		const place = await ctx.get(Workspace, { workspace });
-		const mover = withTicks(place, "move")!;
-		await assert.rejects(mover.removeThing({ thing: tools }, ctx), { code: "forbidden" });
-	}, context);
+	for (const [role, mayEdit] of [
+		["editor", true],
+		["viewer", false],
+	] as const) {
+		const who = await person(server, { name: role, in: [workspace], role }, context);
+		const link = await server.client(who, context);
+		await link.root(async (ctx) => {
+			const held = await ctx.get(ComputerToolsKind.contract, { workspace, thing: tools });
+			assert.deepEqual([held.granted.has("read"), held.granted.has("edit")], [true, mayEdit]);
+		}, context);
+	}
 });
 
 describe("an action whose right goes while it is under way", () => {

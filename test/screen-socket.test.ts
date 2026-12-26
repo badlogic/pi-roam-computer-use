@@ -15,7 +15,6 @@ import {
 	type Role,
 	type SessionId,
 	type ThingId,
-	until as untilHeld,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
@@ -83,7 +82,9 @@ async function setRole(who: PersonId, role: Role | "none", thing?: ThingId): Pro
 	const link = await server.client(await owner(server, context), context);
 	await link.root(async (ctx) => {
 		const held = withTicks(await ctx.get(Workspace, { workspace: place() }), "share")!;
-		await held.setRole({ party: { kind: "person", person: who }, role, ...(thing && { thing }) }, ctx);
+		const party = { kind: "person", person: who } as const;
+		// "none" takes what they had: the type knows only what gives something.
+		await held.setRole({ party, role: role as Role, ...(thing && { thing }) }, ctx);
 	}, context);
 }
 
@@ -196,27 +197,27 @@ describe("someone who may only read,", () => {
 });
 
 describe("someone who may use the machine in the session", () => {
-	it("opens a tab everyone there sees, and closes it for everyone; who only reads changes nothing", async () => {
+	it("says what a tab shows, and closes the screen for everyone; who only reads does neither", async () => {
 		const [who, reader] = [await ann(), await person(server, { name: "Vi", in: [place()], role: "viewer" }, context)];
-		const tab = "one" as TabId;
+		const tab = { tab: "one" as TabId, machine, display: 0, label: "" };
 		const opened = await page(who);
 		await opened.view();
 		const other = await page(await owner(server, context));
 		await other.view();
-		await screensOf(who, (held, ctx) => held.openTab({ tab, machine, display: 0 }, ctx));
+		await screensOf(who, async (held, ctx) => {
+			assert.deepEqual(await held.computers({}, ctx), [{ machine, system: "macos" }]);
+			await held.show(tab, ctx);
+		});
 		await screensOf(reader, async (held, ctx) => {
-			await untilHeld(held.tabs, ({ rows }) => rows.length === 1, ctx);
-			for (const refused of [
-				held.openTab({ tab: "two" as TabId, machine, display: 0 }, ctx),
-				held.changeTab({ tab, machine, display: 2 }, ctx),
-				held.closeTab({ tab }, ctx),
-			])
-				await assert.rejects(refused, { code: "forbidden" });
+			assert.deepEqual(await held.computers({}, ctx), []);
+			await assert.rejects(held.show({ ...tab, display: 2 }, ctx), { code: "forbidden" });
+			await assert.rejects(held.close({ machine }, ctx), { code: "forbidden" });
 			const listed = await held.tabs.watch(ctx);
-			assert.deepEqual(listed.value.rows, [{ tab, machine, display: 0 }]);
+			assert.deepEqual(listed.value.rows, [tab]);
 			await listed.stop();
 		});
-		await screensOf(who, (held, ctx) => held.closeTab({ tab }, ctx));
+		assert.deepEqual([opened.state.code, other.state.code], [0, 0]);
+		await screensOf(who, (held, ctx) => held.close({ machine }, ctx));
 		await until(() => opened.state.code !== 0 && other.state.code !== 0, "both closed");
 		assert.deepEqual([opened.state.code, other.state.code], [4410, 4410]);
 	});
@@ -477,16 +478,13 @@ describe("several people at one computer", () => {
 		await mine.ask({ do: "ping" });
 		// Longer than anyone rests between two letters: it is still being typed.
 		await new Promise((resolve) => setTimeout(resolve, 800));
-		hers.does(press(0, true, 1, at), press(0, false, 1, at), typeText("p") as Uint8Array);
+		hers.does(press(0, true, 1, at), press(0, false, 1, at));
 		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "the news of it");
-		await rm(join(folder, "types"));
-		await new Promise((resolve) => setTimeout(resolve, 800));
-		hers.does(typeText("assword") as Uint8Array);
-		await until(() => hers.events.filter(({ dropped }) => dropped !== undefined).length === 2, "that this went too");
 		assert.deepEqual(
 			(await inputs()).map((hex) => hex.slice(0, 2)),
 			["02", "02", "05"],
 		);
+		await rm(join(folder, "types"));
 	});
 
 	it("hear that someone uses the computer itself, and that it is theirs again", async () => {
@@ -516,7 +514,7 @@ describe("several people at one computer", () => {
 		assert.equal(mine.state.points[1]![1], undefined);
 	});
 
-	it("watch another display until the driver gives them the control of it, and type there only after a click", async () => {
+	it("watch another display until the driver gives them the control of it", async () => {
 		const [mine] = await two();
 		mine.does(press(0, true, 1, at), press(0, false, 1, at));
 		await until(async () => (await inputs()).length === 2, "a click");
@@ -528,12 +526,9 @@ describe("several people at one computer", () => {
 		await mine.ask({ do: "ping" });
 		await rm(join(folder, "grants"));
 		await until(() => mine.events.some(({ controls }) => controls === true), "the control of it");
-		mine.does(typeText("password") as Uint8Array);
-		await until(() => mine.events.some(({ dropped }) => dropped !== undefined), "that it did not arrive");
-		assert.deepEqual(mine.events.at(-1)!.dropped, { why: "click", by: "" });
 		assert.equal((await inputs()).length, 2);
-		mine.does(press(0, true, 1, at), press(0, false, 1, at), typeText("password") as Uint8Array);
-		await until(async () => (await inputs()).length === 5, "it after a click");
+		mine.does(typeText("word") as Uint8Array);
+		await until(async () => (await inputs()).length === 3, "what they type");
 	});
 
 	it("get the control again however often they change the display before the driver gave it", async () => {

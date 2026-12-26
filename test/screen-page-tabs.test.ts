@@ -39,7 +39,7 @@ const inFront = () =>
 	page.browser.evaluate<string>(`document.querySelector('[role="tab"][aria-selected="true"]').textContent`);
 
 it("opens two computers from the list, one tab each, and closes one for good", BROWSER, async () => {
-	await openScreen(PHONE, undefined, "Windows VM");
+	await openScreen(PHONE, undefined, { second: "Windows VM" });
 	const b = page.browser;
 	const start = `location.replace(location.pathname.split("/-/")[0])`;
 	await b.evaluate(start);

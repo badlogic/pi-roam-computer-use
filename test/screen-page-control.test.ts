@@ -165,7 +165,7 @@ it("says of every mouse button what is true, and what is held for as long as it 
 	assert.deepEqual([await b.evaluate(`document.querySelector("[data-screen-dropped]")`), b.errors], [null, []]);
 });
 
-it("takes a drag that comes in from outside for no press of its own", BROWSER, async () => {
+it("takes a drag that comes in from outside for nothing of the picture's", BROWSER, async () => {
 	await openScreen(DESKTOP);
 	await showScreen();
 	await takeControl();
@@ -174,15 +174,14 @@ it("takes a drag that comes in from outside for no press of its own", BROWSER, a
 	const mouse = (type: string, buttons: number, [left, top]: readonly number[]) =>
 		b.call("Input.dispatchMouseEvent", { type, button: "left", buttons, x: left, y: top, clickCount: 1 });
 	const inside = [x + width / 2, y + height / 2];
-	// The words above the picture: "Controlling".
-	const bar = [x + 40, (await b.box("[data-screen-stage]")).y - 20];
-	await mouse("mousePressed", 1, bar);
+	// Pressed beside it, in the chat: the computer is not used from there on.
+	await mouse("mousePressed", 1, [x - 200, y]);
 	await mouse("mouseMoved", 1, inside);
 	await mouse("mouseMoved", 1, [inside[0]! + 5, inside[1]!]);
 	await mouse("mouseReleased", 0, inside);
-	await until(async () => (await inputs()).length > 0, "the pointer");
+	await until(async () => (await log()).includes("control off"), "the control given back");
 	assert.deepEqual(
-		(await inputs()).filter((hex) => !hex.startsWith("01")),
+		(await inputs()).filter((hex) => hex !== "07"),
 		[],
 	);
 	await mouse("mousePressed", 1, inside);

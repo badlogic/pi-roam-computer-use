@@ -87,7 +87,10 @@ describe("the picture", () => {
 		assert.equal(pinched(base, at(0, 0), at(-10, 0), 1, upright).x, 185);
 		const small = pinched(UNZOOMED, at(0, 0), at(0, 0), 0.5, upright);
 		assert.ok(small.scale < 1 && small.scale > 0.75, String(small.scale));
-		assert.deepEqual(resting(small, upright), UNZOOMED);
+		// Upright it stands higher than the middle: a third of the empty room is above it.
+		const rest = resting(small, upright);
+		assert.deepEqual([rest.scale, rest.x], [1, 0]);
+		assert.ok(Math.abs((640 - 252) / 2 + rest.y - (640 - 252) / 3) < 0.01, String(rest.y));
 		assert.equal(resting({ scale: 99, x: 0, y: 0 }, upright).scale, 8);
 	});
 

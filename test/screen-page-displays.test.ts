@@ -4,8 +4,6 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
 import { DESKTOP } from "@earendil-works/pi-roam/v1/testing";
 import { encodePoint } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
@@ -17,10 +15,12 @@ import {
 	hide,
 	inputs,
 	log,
+	machine,
 	news,
 	openScreen,
 	page,
 	pickDisplay,
+	session,
 	showScreen,
 	takeControl,
 	until,
@@ -40,7 +40,7 @@ it("draws no picture of the display before, however late it comes, and says noth
 			};`,
 		});
 		await b.evaluate("location.reload()");
-		await b.wait(`window.kept !== undefined && document.querySelector("[data-screen-machine] button") !== null`);
+		await b.wait("window.kept !== undefined");
 		await showScreen();
 		await takeControl();
 		const count = await b.evaluate<number>("window.kept.length");
@@ -143,12 +143,11 @@ it("shows nothing of one display while another is asked for, and takes no click 
 it("takes another person's pointer away with the display it was on", BROWSER, async () => {
 	process.env.STAND_IN_DISPLAYS = "2";
 	try {
-		const screen = await openScreen(DESKTOP);
+		await openScreen(DESKTOP);
 		await showScreen();
 		const b = page.browser;
 		const { server } = page;
-		const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-		const hers = await plainPage({ server, workspace: pi, screen }, { ...page.as, name: "Ann" });
+		const hers = await plainPage({ server, session, machine }, { ...page.as, name: "Ann" });
 		await hers.view();
 		hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 32_768, y: 16_384 })));
 		await b.wait(`document.querySelector("[data-screen-cursor]") !== null`);

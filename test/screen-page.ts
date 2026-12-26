@@ -10,7 +10,15 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type Role,
+	type SessionId,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { Machine, type MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
 	ids,
 	type OpenedPage,
@@ -21,6 +29,7 @@ import {
 	testHarness,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
+import { SessionScreens, type TabId } from "../own.ts";
 import { makeComputer, secondComputerPlugin } from "./second-computer.ts";
 import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
@@ -66,25 +75,37 @@ export async function openWith(options: OpenPageOptions): Promise<void> {
 
 /** The session the page is on. */
 export let session: SessionId;
+/** The machine it is on: This device. */
+export let machine: MachineId;
 let harness: Awaited<ReturnType<typeof testHarness>> | undefined;
 
 /**
  * Opens the page of `as` (its owner, unless another) at `viewport` on a session's remote desktop; `second`: with another
- * computer of that name.
+ * computer of that name; `role`: theirs in the session.
  */
 export async function openScreen(
 	viewport: Viewport,
 	as: OpenPageOptions["as"] = (server, ctx) => owner(server, ctx),
-	second?: string,
+	{ second, role }: { readonly second?: string; readonly role?: Role } = {},
 ) {
 	const more = second === undefined ? [] : [await secondComputerPlugin()];
 	await openWith({ plugins: [plugin, TEST_MODEL_PROVIDER, ...more], as, viewport });
 	const { server } = page;
 	if (second !== undefined) await makeComputer(server, second, context);
-	const machine = await server.host.root(thisDevice, context);
+	const device = await server.host.root(thisDevice, context);
+	machine = ids.thing(device, Machine);
 	const location = { machine, folder: ids.folder(server.home) };
 	harness = await testHarness(server, { plugins: [plugin], location }, context);
 	session = harness.session;
+	if (role !== undefined) {
+		const link = await server.client(await owner(server, context), context);
+		const { person } = page.as;
+		await link.root(async (ctx) => {
+			// A session is a workspace, by the same id.
+			const place = await ctx.get(Workspace, { workspace: session as unknown as WorkspaceId });
+			await withTicks(place, "share")!.setRole({ party: { kind: "person", person }, role }, ctx);
+		}, context);
+	}
 	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.desktop/one`);
 }
 
@@ -173,11 +194,16 @@ export const watching = () =>
 
 export const views = async () => (await log()).filter((line) => line.startsWith("view ")).length;
 
-/** Chooses display `display`. */
-export const pickDisplay = (display: string) =>
-	page.browser.evaluate(
-		`{ const e = document.querySelector("[data-screen] select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "${display}"); e.dispatchEvent(new Event("change", { bubbles: true })); }`,
+/** Shows display `display` in the tab, as its choice in the sheet does. */
+export async function pickDisplay(display: string): Promise<void> {
+	const link = await page.server.client(page.as, context);
+	const isMain = display === "1";
+	const shows = { machine, display: isMain ? 0 : Number(display), label: isMain ? "" : display };
+	await link.root(
+		async (ctx) => (await ctx.get(SessionScreens, { session })).show({ tab: "one" as TabId, ...shows }, ctx),
+		context,
 	);
+}
 
 /** Says to the page that it is hidden, or seen again. */
 export const hide = (hidden: boolean) =>

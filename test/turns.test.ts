@@ -172,19 +172,13 @@ describe("what waits", () => {
 		assert.deepEqual([done, told], [["ann down", "ann up"], ["bob: holds ann"]]);
 	});
 
-	it("is left out where its page lets go of everything: it lost the focus", () => {
+	it("is left out where its page lets go of everything, as when it lost the focus; what comes after counts", () => {
 		turns.input(ann, down);
 		turns.input(bob, down);
 		turns.input(bob, letGo());
 		turns.input(ann, up);
 		turns.input(bob, text("password"));
-		assert.deepEqual(
-			[done, told],
-			[
-				["ann down", "ann up"],
-				["bob: holds ann", "bob: click"],
-			],
-		);
+		assert.deepEqual([done, told], [["ann down", "ann up", "bob password"], ["bob: holds ann"]]);
 	});
 
 	it("is no more than a hand does in a second, and a press goes with its end", () => {
@@ -198,79 +192,35 @@ describe("what waits", () => {
 });
 
 describe("typing", () => {
-	it("goes nowhere after a click that was left out: a password never lands in the field another types in", () => {
+	it("goes to the computer whoever clicked last, and before anyone did: it is typed where the focus is there", () => {
+		for (const input of [text("word"), tab, shortcut(8, "v")]) turns.input(ann, input);
+		assert.deepEqual([done.length, told], [3, []]);
+		finish(ann);
+		later(TYPING_MS);
+		clicked(bob);
+		turns.input(ann, text("word"));
+		assert.deepEqual([done, told], [["ann word"], []]);
+	});
+
+	it("goes on after something of theirs was left out: only that is gone", () => {
 		clicked(ann);
 		isSlow = true;
 		turns.input(ann, text("ann's words"));
 		turns.input(bob, down);
 		turns.input(bob, up);
-		turns.input(bob, text("p"));
 		later(WAIT_MS);
+		assert.deepEqual([done, told], [["ann ann's words"], ["bob: types ann"]]);
 		finish(ann);
 		later(TYPING_MS);
-		for (const letter of "assword") turns.input(bob, text(letter));
-		turns.input(bob, pressKey(0x28, true, 0));
-		later(10_000);
-		turns.input(bob, text("password"));
-		assert.deepEqual(done, ["ann ann's words"]);
-		assert.deepEqual([told[0], told.at(-1)], ["bob: types ann", "bob: click"]);
-		turns.input(bob, down);
-		turns.input(bob, up);
-		turns.input(bob, text("password"));
-		assert.deepEqual(done.slice(1), ["bob down", "bob up", "bob password"]);
-	});
-
-	it("goes nowhere before the first click either: that may have been lost on the way to the control", () => {
-		for (const input of [text("word"), tab, shortcut(8, "v")]) turns.input(ann, input);
-		assert.deepEqual([done, new Set(told)], [[], new Set(["ann: click"])]);
-		// What goes to no field needs none.
-		turns.input(ann, shift);
-		assert.deepEqual(done, ["ann shift"]);
-	});
-
-	it("is only for whoever clicked last: the other's click took the place it would go to", () => {
-		clicked(ann);
-		clicked(bob);
-		turns.input(ann, text("word"));
 		turns.input(bob, text("word"));
-		assert.deepEqual([done, told], [["bob word"], ["ann: click"]]);
-	});
-
-	it("needs a click again when the computer did not take the last one: it may be another window's", () => {
-		isSlow = true;
-		turns.input(ann, down);
-		undone.set("ann", 0);
-		turns.done(ann, "refused");
-		turns.input(ann, up);
-		turns.input(ann, text("word"));
-		assert.deepEqual(
-			[done, told],
-			[
-				["ann down", "ann let go"],
-				["ann: refused", "ann: click"],
-			],
-		);
-	});
-
-	it("needs a click again when the computer came to something of theirs too late", () => {
-		clicked(ann);
-		isSlow = true;
-		turns.input(ann, text("a long paste"));
-		turns.input(ann, down);
-		undone.set("ann", 0);
-		turns.done(ann, "late");
-		turns.input(ann, text("word"));
-		assert.deepEqual(
-			[done, told],
-			[
-				["ann a long paste", "ann down", "ann let go"],
-				["ann: late", "ann: click"],
-			],
-		);
-		// The driver waits for that word, also where nothing is held any more.
-		done = [];
-		turns.done(ann, "late");
-		assert.deepEqual(done, ["ann let go"]);
+		assert.deepEqual([done.at(-1), told.length], ["bob word", 1]);
+		// The same where the computer did not take it, or came to it too late.
+		for (const lost of ["refused", "late"] as const) {
+			undone.set("bob", 0);
+			turns.done(bob, lost);
+			turns.input(bob, text("more"));
+			assert.deepEqual([done.at(-1), told.at(-1)], ["bob more", `bob: ${lost}`]);
+		}
 	});
 });
 
@@ -338,9 +288,6 @@ describe("whoever is at the computer", () => {
 		later(60_000);
 		assert.deepEqual([done.length, told.length], [2, 2]);
 		turns.used(false);
-		// They may have clicked somewhere: everyone's typing needs a click again.
-		turns.input(ann, text("word"));
-		assert.equal(done.length, 2);
 		turns.input(ann, down);
 		turns.input(ann, up);
 		turns.input(bob, down);
