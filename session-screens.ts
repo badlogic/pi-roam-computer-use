@@ -55,14 +55,15 @@ export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: O
 			/** What `machine` runs: as known, else looked at for a moment. */
 			const systemOf = async (machine: MachineId, ctx: Ctx) => {
 				const known = await store.system({ machine }, ctx);
-				if (known !== null) return known;
+				if (known !== null && known !== "none") return known;
 				const { context, cancel } = withCancel(ctx);
 				const timer = setTimeout(() => cancel(new Error("no answer")), LOOK_MS);
 				try {
 					const { host } = await reachFor({ things, keep: keep.value }, workspace, machine, caller, context);
 					const found = await drivers().find(host, context);
 					const system = found.kind === "found" ? found.system.name : "none";
-					await store.remember({ machine, system }, ctx);
+					// One without a driver may be another after an update: that is looked at each time.
+					if (system !== "none") await store.remember({ machine, system }, ctx);
 					return system;
 				} catch {
 					// Off, or slower than anyone waits: it is asked again the next time.

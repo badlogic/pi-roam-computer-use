@@ -77,8 +77,11 @@ export const OPENING: ScreenState = {
 /** How long a hidden page keeps its pictures: a glance at another tab starts nothing over. */
 const HIDDEN_MS = 3000;
 
-/** How long the first picture may take before it is asked for again: a computer's capture sometimes never starts. */
-const PATIENCE_MS = 5000;
+/**
+ * How long the first picture may take before it is asked for again, and how much longer after each time, up to the most:
+ * a computer's capture sometimes never starts, and the driver's own attempts take 8 s; over a slow line it comes late.
+ */
+const PATIENCE_MS = { first: 10_000, more: 5000, most: 30_000 };
 
 /** How soon pictures that ended or were refused are asked for again: soon, then ever later, up to the last. */
 const AGAIN_MS = [500, 2000, 5000, 10_000];
@@ -246,7 +249,7 @@ export class ScreenSession {
 		this.#state = state;
 		this.#change(display === undefined ? {} : { display });
 		this.#view = { kind: "asked", early: [] };
-		this.#askAgain(PATIENCE_MS);
+		this.#askAgain(Math.min(PATIENCE_MS.first + PATIENCE_MS.more * this.#state.tries, PATIENCE_MS.most));
 		const codecs = await decodableCodecs();
 		// Asked for another one meanwhile: this one, asked last, would take its place on the server.
 		if (turn !== this.#turn) return;

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1]
+
+### Fixed
+
+- A first picture has 10 seconds before it is asked for again, and longer each time: over a slow line it never came, and a
+  driver that macOS no longer answers did not get to start anew.
+- A computer whose system was too old once is looked at again, so it is in the list after its update.
+
 ## [0.4.0]
 
 The repository is called `pi-roam-computer-use` now; the old address leads there. Inside, the plugin stays `badlogic.mac-cu`.
