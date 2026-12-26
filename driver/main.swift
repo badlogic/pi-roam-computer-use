@@ -106,7 +106,7 @@ private func atOnce(_ id: UInt32, _ request: Request) -> Bool {
 /// far the request came.
 private func told(_ failure: Failure, _ body: Data) -> Failure {
 	let verb = (try? JSONDecoder().decode(Request.self, from: body))?.do ?? ""
-	guard !answersLocked.contains(verb), failure.code != "bad_request", screenLocked() else { return failure }
+	guard !answersLocked.contains(verb), screenLocked() else { return failure }
 	let locked = lockedMeanwhile()
 	return Failure(locked.code, locked.message, failure.more.filter { $0.key == "typed" })
 }

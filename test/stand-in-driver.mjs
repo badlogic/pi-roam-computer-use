@@ -2,7 +2,7 @@
 
 // A driver for tests, on any system: it speaks the real protocol (`docs/protocol.md`) and operates nothing. What it lacks
 // comes from files beside it: `missing` names a permission not granted. Lines a test adds to `STAND_IN_NEWS` go out as
-// events of the view it shows, `half` a picture's first piece and `rest` what is left of it; a view asked while `STAND_IN_SLOW` is there is never answered, one asked while `STAND_IN_MUTE` is gets no picture.
+// events of the view it shows, `half` a picture's first piece and `rest` what is left of it; a view asked while `STAND_IN_SLOW` is there is never answered, one asked while `STAND_IN_MUTE` is gets no picture, one while `STAND_IN_LOCKS` is finds the screen just locked.
 
 import { randomFillSync } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
@@ -125,6 +125,10 @@ function answer(id, request) {
 	if (request.do === "view") {
 		if (seen.permissions.some(({ granted }) => !granted))
 			return send(4, id, json({ code: "not_permitted", message: "macOS does not allow this yet." }));
+		if (process.env.STAND_IN_LOCKS !== undefined && existsSync(process.env.STAND_IN_LOCKS)) {
+			send(6, id, json({ locked: true }));
+			return send(4, id, json({ code: "locked", message: "The screen is locked." }));
+		}
 		if (process.env.STAND_IN_SLOW !== undefined && existsSync(process.env.STAND_IN_SLOW)) return note("slow view");
 		return view(id, request);
 	}

@@ -127,6 +127,8 @@ export class ScreenSession {
 		this.#change(display === undefined ? {} : { display });
 		this.#view = { kind: "asked", early: [] };
 		const codecs = await decodableCodecs();
+		// Asked for another one meanwhile: this one, asked last, would take its place on the server.
+		if (turn !== this.#turn) return;
 		if (codecs.size === 0) return this.#change({ problem: { code: "no_codecs", message: "" } });
 		try {
 			const which = display === undefined ? {} : { display };
@@ -137,12 +139,15 @@ export class ScreenSession {
 				...which,
 			});
 			if (turn !== this.#turn) return;
+			// Locked while it was asked for: it is over, and says when the screen is unlocked.
+			if (this.#state.locked) return this.#end();
 			this.#play(Number(answer.view), codecs.get(answer.codec as Codec)!);
 			this.#change({ displays: answer.displays as Display[] });
 		} catch (error) {
 			// A lost connection says so itself.
 			if (turn !== this.#turn || !(error instanceof Refused)) return;
-			this.#change({ problem: problemOf(error) });
+			// Of a view that never was nobody hears an unlock either: the person asks again.
+			this.#change({ locked: false, problem: problemOf(error) });
 		}
 	}
 
@@ -197,9 +202,13 @@ export class ScreenSession {
 
 	/** The computer's screen was locked: its view is over. Unlocked, another one is asked for. */
 	#lock(locked: boolean): void {
-		if (locked) this.#blank();
+		const isAsked = this.#view.kind === "asked";
+		// The answer to one asked for is still to come.
+		if (locked && !isAsked) this.#blank();
 		this.#change({ locked });
-		if (!locked) this.#seen();
+		if (locked) return;
+		if (isAsked) void this.view();
+		else this.#seen();
 	}
 
 	/** The page is seen, or the link is there: the pictures are asked for where that is still to do. */

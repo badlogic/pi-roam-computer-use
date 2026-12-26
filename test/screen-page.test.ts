@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, beforeEach, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
@@ -338,7 +338,7 @@ it("draws no picture of the display before, however late it comes, and says noth
 		await takeControl();
 		const count = await b.evaluate<number>("window.kept.length");
 		await writeFile(join(folder, "mute"), "");
-		await pickDisplay();
+		await pickDisplay("2");
 		await until(async () => (await views()) === 2, "the other display asked for");
 		await blank();
 		const before = (await log()).length;
@@ -360,10 +360,10 @@ it("draws no picture of the display before, however late it comes, and says noth
 	}
 });
 
-/** Chooses the second display. */
-const pickDisplay = () =>
+/** Chooses display `display`. */
+const pickDisplay = (display: string) =>
 	page.browser.evaluate(
-		`{ const e = document.querySelector("[data-screen] select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "2"); e.dispatchEvent(new Event("change", { bubbles: true })); }`,
+		`{ const e = document.querySelector("[data-screen] select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "${display}"); e.dispatchEvent(new Event("change", { bubbles: true })); }`,
 	);
 
 /** Says to the page that it is hidden, or seen again. */
@@ -389,6 +389,72 @@ it("forgets a lock with the view it was of, and keeps no picture on a page nobod
 	assert.deepEqual(b.errors, []);
 });
 
+describe("of two displays asked for in a hurry the last one counts, though the first is ready later:", () => {
+	/** Shows the second display, then the first again, the browser slow to say what it decodes for the second. */
+	async function hurried(): Promise<void> {
+		await openScreen(DESKTOP);
+		await showScreen();
+		const b = page.browser;
+		await b.evaluate(`{
+			const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+			let slow = true;
+			VideoDecoder.isConfigSupported = async (config) => {
+				if (slow) { slow = false; await new Promise((resolve) => setTimeout(resolve, 600)); window.late = true; }
+				return real(config);
+			};
+		}`);
+		await pickDisplay("2");
+		await pickDisplay("1");
+		await b.wait("window.late === true");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+	}
+	const two = (name: string, then: () => Promise<void>) =>
+		it(name, BROWSER, async () => {
+			process.env.STAND_IN_DISPLAYS = "2";
+			try {
+				await hurried();
+				await then();
+				assert.equal(await views(), 2);
+			} finally {
+				delete process.env.STAND_IN_DISPLAYS;
+			}
+		});
+
+	two("a lock is heard", async () => {
+		await news({ locked: true });
+		await blank();
+		assert.match(await page.browser.text("[data-screen-note]"), /locked/);
+	});
+
+	two("Stop at the computer is heard, and holds when the tab is seen again", async () => {
+		await news({ stopped: "The user stopped the stream", byPerson: true });
+		await page.browser.wait(`document.querySelector('[data-screen-note="stopped_there"]') !== null`);
+		await hide(true);
+		await new Promise((resolve) => setTimeout(resolve, 3300));
+		await hide(false);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await blank();
+	});
+});
+
+it("offers to try again when the screen was locked just as it was asked for", BROWSER, async () => {
+	process.env.STAND_IN_LOCKS = join(folder, "locks");
+	try {
+		await writeFile(join(folder, "locks"), "");
+		await openScreen(DESKTOP);
+		const b = page.browser;
+		await b.click("[data-screen-machine] button");
+		await b.wait(`document.querySelector('[data-screen-note="locked"] button') !== null`);
+		await rm(join(folder, "locks"));
+		await b.click(`[data-screen-note="locked"] button`);
+		await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+		assert.deepEqual(b.errors, []);
+	} finally {
+		delete process.env.STAND_IN_LOCKS;
+	}
+});
+
 it("shows nothing of one display while another is asked for, and takes no click for it", BROWSER, async () => {
 	process.env.STAND_IN_SLOW = join(folder, "slow");
 	process.env.STAND_IN_DISPLAYS = "2";
@@ -398,7 +464,7 @@ it("shows nothing of one display while another is asked for, and takes no click 
 		await takeControl();
 		const b = page.browser;
 		await writeFile(join(folder, "slow"), "");
-		await pickDisplay();
+		await pickDisplay("2");
 		await blank();
 		await until(async () => (await log()).includes("slow view"), "the other display asked for");
 		const before = await inputs();

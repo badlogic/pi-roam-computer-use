@@ -348,6 +348,17 @@ describe("the macOS driver", { skip }, () => {
 				if (fields.code !== "ambiguous") assert.deepEqual([fields.code, fields.candidates], ["locked", undefined]);
 				await rm(locked);
 			}
+			// A place outside is refused with the window's title and place: not then.
+			const outside = { do: "click", app, x: 90_000, y: 5, mayDisturb: true };
+			assert.notEqual((await driver.ask(outside)).fields.window, undefined);
+			for (let ms = 0; ms < 30; ms += 3) {
+				const id = driver.tell(outside);
+				await rest(ms);
+				await writeFile(locked, "");
+				const { fields } = await driver.answer(id);
+				if (fields.code !== "bad_request") assert.deepEqual([fields.code, fields.window], ["locked", undefined]);
+				await rm(locked);
+			}
 			return undefined;
 		});
 
