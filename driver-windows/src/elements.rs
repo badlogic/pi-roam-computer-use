@@ -170,8 +170,10 @@ fn numbers(array: *mut SAFEARRAY) -> Vec<i32> {
 			let (first, last) = (SafeArrayGetLBound(array, 1)?, SafeArrayGetUBound(array, 1)?);
 			let mut data = std::ptr::null_mut();
 			SafeArrayAccessData(array, &mut data)?;
-			let count = (last - first + 1).max(0) as usize;
-			let numbers = std::slice::from_raw_parts(data.cast::<i32>(), count).to_vec();
+			let count = if data.is_null() { 0 } else { last - first + 1 };
+			let numbers = (0..count.max(0) as usize)
+				.map(|at| *data.cast::<i32>().add(at))
+				.collect();
 			SafeArrayUnaccessData(array)?;
 			Ok(numbers)
 		};

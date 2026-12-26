@@ -1,7 +1,6 @@
 //! The actions: each on one app and window, by element where it names one, and guarded (`guard.rs`). An element's own
 //! patterns come first: they need neither the focus nor the window in front. Messages are for what has no pattern.
 
-use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -482,7 +481,9 @@ pub fn type_text(reader: &mut Reader, request: &Request) -> Result<Answer, Failu
 	let item = field(reader, request, &target)?;
 	guarded(reader, &target, request, |reader| {
 		let did = if request.replace {
-			set_value(reader, &target, &item, text)?.then_some(("replaced", "yes"))
+			let set = set_value(reader, &target, &item, text)?.then_some("yes");
+			set.or_else(|| changed(reader, &target, &item))
+				.map(|arrived| ("replaced", arrived))
 		} else {
 			insert(reader, &target, &item, text)?
 		};
@@ -510,6 +511,12 @@ fn set_value(reader: &Reader, target: &Target, item: &Element, text: &str) -> Re
 	go_on(target)?;
 	let set = unsafe { value.SetValue(&BSTR::from(text)) }.is_ok();
 	Ok(set && (item.is("password") || wait_value(reader, target, item, |now| same_text(now, text))))
+}
+
+/// `changed` where a field holds something else than before though not the text it got: it writes it in its own way.
+fn changed(reader: &Reader, target: &Target, item: &Element) -> Option<&'static str> {
+	let now = reader.single(&item.element, &target.window)?;
+	(now.value != item.value).then_some("changed")
 }
 
 /// Whether two texts are the same but for how a field ends its lines.
@@ -546,7 +553,7 @@ fn text_window(item: &Element) -> Option<HWND> {
 	(!item.handle.is_invalid() && class.contains("edit") && !is_chromium(item.handle)).then_some(item.handle)
 }
 
-/// What was done with a text, and whether it is there: `yes` or `unknown`.
+/// What was done with a text, and whether it is there: `yes`, `changed` or `unknown`.
 type Typed = (&'static str, &'static str);
 
 /// Puts `text` where a field's caret is; answers what was done and whether the text is there.
@@ -557,7 +564,8 @@ fn insert(reader: &mut Reader, target: &Target, item: &Element, text: &str) -> R
 		if unseen {
 			Some("unknown")
 		} else {
-			wait_value(reader, target, item, there).then_some("yes")
+			let there = wait_value(reader, target, item, there).then_some("yes");
+			there.or_else(|| changed(reader, target, item))
 		}
 	};
 	if let Some(window) = text_window(item) {
@@ -584,17 +592,18 @@ fn insert(reader: &mut Reader, target: &Target, item: &Element, text: &str) -> R
 		};
 		return Ok(Some((did, if unseen { "unknown" } else { "yes" })));
 	}
+	// Never a second time.
+	if let Some(arrived) = changed(reader, target, item) {
+		return Ok(Some(("typed", arrived)));
+	}
 	// What is left takes characters, if anything, as messages, where it has the focus.
 	if !is_chromium(target.window.handle) {
 		return Ok(None);
 	}
 	focus_in_page(reader, target, item)?;
-	let asked = Cell::new(0);
 	let still = || {
 		go_on(target)?;
-		// Asking a page takes a moment: every few characters.
-		asked.set(asked.get() + 1);
-		if asked.get() % 8 == 1 && !has_focus(reader, target, item) {
+		if !has_focus(reader, target, item) {
 			Err(failure("no_focus", "the field lost the focus: typing stopped there"))
 		} else {
 			Ok(())
@@ -722,6 +731,15 @@ fn key_window(reader: &Reader, target: &Target, named: Option<&Element>) -> Resu
 	if let Some(item) = named {
 		if messages::is_in(top, item.handle) {
 			return Ok(item.handle);
+		}
+		// Its list takes the key, for whatever is chosen there.
+		let now = reader.single(&item.element, &target.window);
+		if !now.is_some_and(|now| now.is("focused") || now.role == "Row" && now.is("selected")) {
+			let message = format!(
+				"{} is not chosen: a key would act on something else. Choose it first: press it, or send up and down without naming it.",
+				item.words()
+			);
+			return Err(failure("no_focus", message));
 		}
 		let point = screen_point(target, middle(item, target));
 		return messages::window_at(top, point)

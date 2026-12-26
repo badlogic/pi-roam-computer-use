@@ -49,8 +49,8 @@ pub fn settle(most: Duration) {
 /// This computer.
 #[derive(Default)]
 struct Computer {
-	/// Where the pointer was sent last: Windows moves it a moment later.
-	pointer: Cell<Option<POINT>>,
+	/// Where the pointer was sent last, and when: Windows moves it a moment later.
+	pointer: Cell<Option<(POINT, Instant)>>,
 }
 
 impl World for Computer {
@@ -66,31 +66,40 @@ impl World for Computer {
 		desktop_shown()
 	}
 
-	/// Windows drops input for a program run as administrator, and does not always say so.
+	/// Windows drops input for a program run as administrator, and everything while one is in front, and does not always
+	/// say so.
 	fn takes(&self, act: &Act) -> bool {
-		let to = match act {
-			Act::Move { .. } | Act::Follow => return true,
+		let at = match act {
+			Act::Follow => return true,
 			Act::Press(Held::Button(_), _) | Act::Wheel { .. } => {
-				let at = self.pointer.get().unwrap_or_else(|| {
-					let mut at = POINT::default();
-					let _ = unsafe { GetCursorPos(&mut at) };
-					at
-				});
-				unsafe { WindowFromPoint(at) }
+				let sent = self.pointer.get().filter(|(_, sent)| sent.elapsed() < MOVES);
+				Some(sent.map_or_else(pointer, |(at, _)| at))
 			}
-			Act::Press(Held::Key(_), _) | Act::Character(_) => unsafe { GetForegroundWindow() },
+			Act::Move { .. } | Act::Press(Held::Key(_), _) | Act::Character(_) => None,
 		};
-		// Between two windows in front there is none for a moment.
-		to.is_invalid() || !elevated_above(owner(to).0)
+		let under = at.map(|at| unsafe { WindowFromPoint(at) });
+		!person::is_administrator_in_front()
+			&& under.is_none_or(|window| window.is_invalid() || !elevated_above(owner(window).0))
+	}
+
+	fn is_theirs(&self, what: Held) -> bool {
+		person::holds_key(match what {
+			Held::Button(button) => [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON][usize::from(button.min(2))].0,
+			Held::Key(code) => {
+				let code = u32::from(code & 0xff) | if code & 0x100 == 0 { 0 } else { 0xe000 };
+				unsafe { MapVirtualKeyW(code, MAPVK_VSC_TO_VK) as u16 }
+			}
+		})
 	}
 
 	fn perform(&self, act: &Act, area: &Area) -> bool {
 		if let Act::Move { x, y } = act {
 			let (x, y) = pixel(*x, *y, *area);
-			self.pointer.set(Some(POINT {
+			let at = POINT {
 				x: x.round() as i32,
 				y: y.round() as i32,
-			}));
+			};
+			self.pointer.set(Some((at, Instant::now())));
 		}
 		perform(act, area)
 	}
@@ -111,6 +120,15 @@ impl World for Computer {
 	}
 }
 
+/// How long Windows may take to move the pointer to where it was sent: after that somebody else may have moved it.
+const MOVES: Duration = Duration::from_millis(100);
+
+fn pointer() -> POINT {
+	let mut at = POINT::default();
+	let _ = unsafe { GetCursorPos(&mut at) };
+	at
+}
+
 /// Does `act`; answers whether Windows took all of it.
 fn perform(act: &Act, area: &Area) -> bool {
 	let events = match act {
@@ -127,6 +145,7 @@ fn perform(act: &Act, area: &Area) -> bool {
 		_ => vec![event(act, area)],
 	};
 	let took = unsafe { SendInput(&events, size_of::<INPUT>() as i32) } as usize;
+	person::sent();
 	if took % 2 == 1 && matches!(act, Act::Character(_)) {
 		// Cut off between down and up: that one still comes up.
 		unsafe { SendInput(&events[took..=took], size_of::<INPUT>() as i32) };
@@ -137,7 +156,8 @@ fn perform(act: &Act, area: &Area) -> bool {
 /// Waits until the window that is typed in has come to its next message, so has done what it was given before. Newer apps
 /// lose letters, and mistake one for another, when more come than they follow.
 fn follow() {
-	const MOST: u32 = 500;
+	// Both together less than what the person at the computer is waited for: a click of theirs is noticed after it.
+	const MOST: u32 = 400;
 	unsafe {
 		let mut about = GUITHREADINFO {
 			cbSize: size_of::<GUITHREADINFO>() as u32,
@@ -283,12 +303,14 @@ impl Releaser {
 		let Some((_, tell)) = &mut self.second else {
 			return false;
 		};
+		// More than a keyboard has are nobody's.
+		let held = &held[..held.len().min(255)];
 		let codes = held.iter().flat_map(|what| match what {
 			Held::Button(button) => [0, *button, 0],
 			Held::Key(code) => [1, code.to_le_bytes()[0], code.to_le_bytes()[1]],
 		});
 		let codes: Vec<u8> = codes.collect();
-		let heard = tell.write_all(&[&[codes.len() as u8 / 3], &codes[..]].concat()).is_ok();
+		let heard = tell.write_all(&[&[held.len() as u8], &codes[..]].concat()).is_ok();
 		self.told = held.to_vec();
 		heard
 	}

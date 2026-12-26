@@ -1,7 +1,8 @@
 //! The person at this computer while others control it from afar: from the start of the driver to its end it notices each
 //! event of the mouse, the keyboard and a touch screen that this driver did not make. It keeps when the last one came, and
 //! of keys and buttons which are down until they come up; neither leaves this process. While they use the computer nobody
-//! else's input counts.
+//! else's input counts. While a program run as administrator is in front Windows tells no ordinary program of its events:
+//! then only that there was one, and when.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
@@ -10,17 +11,21 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-	GetAsyncKeyState, VIRTUAL_KEY, VK_CAPITAL, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+	GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_CAPITAL, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+	VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::Input::{
 	GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_HEADER, RID_INPUT, RIDEV_INPUTSINK,
 	RIM_TYPEKEYBOARD, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-	CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, RI_KEY_BREAK, RegisterClassW,
-	WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WNDCLASSW,
+	CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, HWND_MESSAGE, MSG,
+	RI_KEY_BREAK, RegisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WNDCLASSW,
 };
 use windows::core::{Result, w};
+
+use crate::apps::owner;
+use crate::session::elevated_above;
 
 /// On every event this driver makes. What carries no such mark is the person's: Windows names no device for a program's
 /// events, but neither does it for those of some touchpads.
@@ -28,6 +33,9 @@ pub const OWN: usize = 0x6d61_6363;
 
 /// When the person last did something, in milliseconds since Windows started; 0 while nothing was seen.
 static LAST: AtomicU64 = AtomicU64::new(0);
+
+/// When this driver last sent something, likewise.
+static SENT: AtomicU64 = AtomicU64::new(0);
 
 /// The keys and buttons they hold.
 static DOWN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
@@ -61,6 +69,9 @@ pub fn is_noticed() -> bool {
 
 /// Whether the person uses the computer now: until a second after their last event, and while they hold a button or key.
 pub fn uses() -> bool {
+	if idle() >= RESTS && is_administrator_in_front() {
+		notice_unseen();
+	}
 	if idle() >= RESTS && holds() {
 		used_now();
 	}
@@ -73,6 +84,44 @@ pub fn idle() -> Duration {
 		0 => Duration::MAX,
 		last => Duration::from_millis(unsafe { GetTickCount64() }.saturating_sub(last)),
 	}
+}
+
+/// Notes that this driver sent something: it counts as the last input of all, too.
+pub fn sent() {
+	SENT.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
+}
+
+/// Takes the last input of all for the person's, unless this driver sent something about then.
+fn notice_unseen() {
+	let mut last = LASTINPUTINFO {
+		cbSize: size_of::<LASTINPUTINFO>() as u32,
+		..Default::default()
+	};
+	if unsafe { GetLastInputInfo(&mut last) }.as_bool() {
+		let at = whole_time(unsafe { GetTickCount64() }, last.dwTime);
+		if at > SENT.load(Ordering::Relaxed) + ABOUT {
+			LAST.fetch_max(at, Ordering::Relaxed);
+		}
+	}
+}
+
+/// How long after this driver sent something Windows may still count it.
+const ABOUT: u64 = 200;
+
+/// The whole of a time a moment before `now` of which only the lower half is told.
+fn whole_time(now: u64, part: u32) -> u64 {
+	now - u64::from((now as u32).wrapping_sub(part))
+}
+
+/// Whether a program run as administrator is in front: it gets the keyboard, and Windows drops what others send meanwhile.
+pub fn is_administrator_in_front() -> bool {
+	let front = unsafe { GetForegroundWindow() };
+	!front.is_invalid() && elevated_above(owner(front).0)
+}
+
+/// Whether they hold `key` now: a modifier on either side.
+pub fn holds_key(key: u16) -> bool {
+	DOWN.lock().unwrap().contains(&key)
 }
 
 fn used_now() {
@@ -212,6 +261,13 @@ fn buttons(flags: u16) -> Vec<(u16, bool)> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_time_told_by_half_is_the_last_one_before_now() {
+		assert_eq!(whole_time(0x1_0000_0010, 0x8), 0x1_0000_0008);
+		assert_eq!(whole_time(0x1_0000_0010, 0xffff_fff0), 0xffff_fff0);
+		assert_eq!(whole_time(5, 5), 5);
+	}
 
 	#[test]
 	fn what_the_person_holds_is_known_whoever_controls_the_computer() {
