@@ -64,8 +64,9 @@ func displays() -> [Fields] {
 func startView(_ id: UInt32, _ request: Request) throws -> Fields {
 	try needScreenRecording()
 	if screenLocked() { throw Failure("locked", "The screen is locked. Someone at this Mac has to unlock it.") }
-	guard let name = (request.codecs ?? []).first(where: { codecs[$0] != nil }), let codec = codecs[name] else {
-		throw Failure("bad_request", "no codec this driver encodes: \(codecs.keys.sorted().joined(separator: ", "))")
+	let asked = (request.codecs ?? []).filter { codecs[$0] != nil }
+	guard let name = asked.first(where: { hasEncoder(codecs[$0]!.type) }), let codec = codecs[name] else {
+		throw Failure("bad_request", "this Mac's hardware encodes none of these codecs: \(asked.joined(separator: ", "))")
 	}
 	let (filter, area) = try source(request)
 	let view = View(id, filter, area, codec.format, codec.type) { try source(request).0 }
@@ -77,6 +78,26 @@ func startView(_ id: UInt32, _ request: Request) throws -> Fields {
 		throw error
 	}
 	return ["codec": name, "width": view.width, "height": view.height, "displays": displays()]
+}
+
+/// Whether this Mac's hardware encodes video of `type`.
+private func hasEncoder(_ type: CMVideoCodecType) -> Bool {
+	newEncoder(type, width: 640, height: 360).map { VTCompressionSessionInvalidate($0) } != nil
+}
+
+/// A hardware encoder. Intel Macs' know no low latency mode: theirs are fast enough without.
+private func newEncoder(_ type: CMVideoCodecType, width: Int, height: Int) -> VTCompressionSession? {
+	for lowLatency in [true, false] {
+		var made: VTCompressionSession?
+		var specification: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
+		if lowLatency { specification[kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = true }
+		let status = VTCompressionSessionCreate(
+			allocator: nil, width: Int32(width), height: Int32(height), codecType: type,
+			encoderSpecification: specification as CFDictionary, imageBufferAttributes: nil, compressedDataAllocator: nil,
+			outputCallback: nil, refcon: nil, compressionSessionOut: &made)
+		if status == noErr, let made { return made }
+	}
+	return nil
 }
 
 /// The `unview` request.
@@ -231,16 +252,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 
 	private func makeEncoder() throws {
 		if let encoder { VTCompressionSessionInvalidate(encoder) }
-		var made: VTCompressionSession?
-		let specification: [CFString: Any] = [
-			kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true,
-			kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true,
-		]
-		let status = VTCompressionSessionCreate(
-			allocator: nil, width: Int32(width), height: Int32(height), codecType: type,
-			encoderSpecification: specification as CFDictionary, imageBufferAttributes: nil, compressedDataAllocator: nil,
-			outputCallback: nil, refcon: nil, compressionSessionOut: &made)
-		guard status == noErr, let made else { throw Failure("failed", "no hardware video encoder (\(status))") }
+		guard let made = newEncoder(type, width: width, height: height) else {
+			throw Failure("failed", "this Mac has no hardware encoder for the video")
+		}
 		let properties: [CFString: Any] = [
 			kVTCompressionPropertyKey_RealTime: true,
 			kVTCompressionPropertyKey_AllowFrameReordering: false,
@@ -280,20 +294,19 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		encode()
 	}
 
-	/// macOS ends the captures of every driver when one of them ends, as they share a name: such a stream starts over. One
-	/// that a person stopped in macOS's own menu does not.
+	/// macOS ends the captures of every driver when one of them ends, as they share a name, and sometimes one by itself:
+	/// the stream starts over. One that a person stopped in macOS's own menu does not.
 	func stream(_ stream: SCStream, didStopWithError error: Error) {
-		let code = (error as? SCStreamError)?.code
-		guard code == .failedApplicationConnectionInterrupted || code == .failedApplicationConnectionInvalid else {
-			output.send(.event, id, ["stopped": error.localizedDescription])
+		if (error as? SCStreamError)?.code == .userStopped {
+			output.send(.event, id, ["stopped": error.localizedDescription, "byPerson": true])
 			return stop()
 		}
 		DispatchQueue.global(qos: .userInitiated).async { [self] in startOver(error) }
 	}
 
 	private func startOver(_ why: Error) {
-		for _ in 0..<5 {
-			usleep(300_000)
+		for turn in 1...3 {
+			usleep(useconds_t(turn) * 300_000)
 			if queue.sync(execute: { stopped }) { return }
 			do {
 				let found = try findAgain()
@@ -306,7 +319,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			} catch { continue }
 		}
 		output.send(.event, id, ["stopped": why.localizedDescription])
-		stop()
+		// macOS answers a new process where it no longer answers this one: the plugin starts one at the next use.
+		usleep(200_000)
+		end()
 	}
 
 	/// Sends the newest picture as video, unless the viewer is behind or has it already.

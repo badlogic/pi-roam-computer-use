@@ -1,5 +1,6 @@
-# Releases the macOS driver: a pushed tag driver-v<n> is built, checked and published with its SHA-256. The plugin takes it
-# only once driver.json names the tag and that hash (README.md, "Release a driver").
+# The macOS driver's download, for Macs without Xcode; no release of the plugin. A pushed tag driver-v<n> is built, checked
+# and published with its SHA-256. The plugin takes it only once driver.json names the tag and that hash (README.md, "A new
+# driver").
 name: Driver
 
 on:
@@ -10,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  download:
     runs-on: macos-15
     timeout-minutes: 20
     permissions:
@@ -30,6 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd driver/bin
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes "SHA-256: $(cut -d ' ' -f 1 computer-use-driver-macos.sha256)" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "The macOS driver, $GITHUB_REF_NAME" \
+            --notes "What the plugin downloads by itself; not a release of the plugin. SHA-256: $(cut -d ' ' -f 1 computer-use-driver-macos.sha256)" \
             computer-use-driver-macos computer-use-driver-macos.sha256

@@ -95,7 +95,7 @@ with `choose` its item is taken, without it the items come back as `menu: [{ ite
 `{ do: "view", display?, codecs, width, height }` starts a stream with the request's own id: `codecs` in the viewer's order
 of preference (`"hevc"`, `"h264"`), `width` and `height` what it shows, in pixels. It answers `{ codec, width, height,
 displays: [{ display, name, width, height, main }] }`, `codec` the one taken. `{ do: "unview", stream }` ends it. Events:
-`{ stopped: why }` when the driver ended it, `{ locked }` when the screen was locked or unlocked. Nothing is done to a
+`{ stopped: why, byPerson? }` when the driver ended it (`byPerson`: someone at the computer did, so nobody asks again), `{ locked }` when the screen was locked or unlocked. Nothing is done to a
 locked screen.
 
 **Video and stills** start with a header, then the picture:

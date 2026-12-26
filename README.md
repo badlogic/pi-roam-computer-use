@@ -1,5 +1,7 @@
 # Computer use
 
+An experiment: it works for its author, may break with any macOS update, and lives on GitHub only.
+
 Two things for a Mac that is one of your Pi's machines:
 
 - **Agents work with its apps in the background.** They read a window, press its buttons, type into its fields and take
@@ -18,7 +20,7 @@ pi-roam plugin install git:github.com/badlogic/pi-roam-mac-cu
 
 or **Add plugin** on the Plugins page with `git:github.com/badlogic/pi-roam-mac-cu`. It needs Pi Roam 1.11 or newer.
 Nothing is installed on the Mac by hand: it has to be a machine of your Pi (This device, a Radius machine or an SSH host).
-At the first use the Pi's server downloads the driver from this repository's releases, checks it, and puts it on the Mac.
+At the first use the Pi's server downloads the driver from this repository, checks it, and puts it on the Mac.
 
 Then add what you want, as an Admin of a place (a project, or Global for all of them):
 
@@ -155,13 +157,14 @@ The driver is Swift, in `driver/`; [docs/protocol.md](docs/protocol.md) says how
 Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
 build, start Pi with `MAC_CU_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
 
-### Release a driver
+### A new driver
 
-The plugin runs exactly the driver `driver.json` names, by version and SHA-256.
+The driver is built on GitHub and downloaded from there, as most Macs can't build it. The plugin runs exactly the one
+`driver.json` names, by version and SHA-256.
 
 1. Raise `driverVersion` in `driver/wire.swift` (`driver-v2`) and commit.
 2. `git tag driver-v2 && git push origin driver-v2`: the Driver workflow builds, checks and publishes it.
-3. Put the tag and the SHA-256 from the release into `driver.json`, and commit.
+3. Put the tag and the SHA-256 it shows into `driver.json`, and commit.
 
 ## License
 

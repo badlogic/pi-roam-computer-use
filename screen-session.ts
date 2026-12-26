@@ -29,6 +29,9 @@ export const OPENING: ScreenState = { link: "connecting", controls: false, displ
 /** How long a hidden page keeps its pictures: a glance at another tab starts nothing over. */
 const HIDDEN_MS = 3000;
 
+/** Pictures that end twice within this time are not asked for again without the person. */
+const AGAIN_MS = 30_000;
+
 /** A picture that came before the answer naming its codec. */
 type Early = { readonly kind: "video" | "still"; readonly body: Uint8Array<ArrayBuffer> };
 
@@ -43,6 +46,7 @@ export class ScreenSession {
 	#player: ScreenPlayer | undefined;
 	#early: Early[] = [];
 	#hidden: ReturnType<typeof setTimeout> | undefined;
+	#askedAgain = 0;
 	/** Rises with each view asked: only the newest gets a player. */
 	#turn = 0;
 
@@ -58,11 +62,9 @@ export class ScreenSession {
 			},
 			onVideo: (body) => this.#take({ kind: "video", body }),
 			onStill: (body) => this.#take({ kind: "still", body }),
-			onEvent: ({ stopped, locked }) => {
+			onEvent: ({ stopped, byPerson, locked }) => {
 				if (locked !== undefined) this.#change({ locked });
-				if (stopped === undefined) return;
-				this.#end();
-				this.#change({ problem: { code: "stopped", message: stopped } });
+				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
 			},
 		});
 	}
@@ -122,6 +124,21 @@ export class ScreenSession {
 	resized(): void {
 		const { width, height } = this.#shown();
 		this.#player?.show(width, height);
+	}
+
+	/** The pictures ended: asked for again by itself, but not twice in a row nor when someone at the computer ended them. */
+	#stopped(why: string, byPerson: boolean): void {
+		this.#end();
+		const turn = this.#turn;
+		const now = Date.now();
+		if (byPerson || now - this.#askedAgain < AGAIN_MS) {
+			this.#change({ problem: { code: "stopped", message: why } });
+			return;
+		}
+		this.#askedAgain = now;
+		setTimeout(() => {
+			if (turn === this.#turn) void this.view();
+		}, 500);
 	}
 
 	readonly #seen = (): void => {

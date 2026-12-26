@@ -13,7 +13,7 @@ export type LinkEvents = {
 	onState(state: LinkState): void;
 	onVideo(body: Uint8Array<ArrayBuffer>): void;
 	onStill(body: Uint8Array<ArrayBuffer>): void;
-	onEvent(event: { readonly stopped?: string; readonly locked?: boolean }): void;
+	onEvent(event: { readonly stopped?: string; readonly byPerson?: boolean; readonly locked?: boolean }): void;
 };
 
 /** Why the computer refused a request: the driver's failure as it is. */

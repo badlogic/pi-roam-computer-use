@@ -12,9 +12,21 @@ func waitFor<T>(_ work: @escaping () async throws -> T) throws -> T {
 	}
 	if done.wait(timeout: .now() + 5) == .timedOut {
 		task.cancel()
+		captureHangs()
 		throw Failure("failed", "no picture from macOS within 5 s")
 	}
+	unanswered = 0
 	return try result.get()
+}
+
+/// How often in a row macOS's capture gave no answer.
+private var unanswered = 0
+
+/// After other drivers ended, macOS's capture may never answer this process again, and answers a new one at once: so the
+/// second time the driver ends, and the plugin starts another at the next use.
+private func captureHangs() {
+	unanswered += 1
+	if unanswered >= 2 { DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { end() } }
 }
 
 /// The windows macOS lets capture, kept between pictures: asking for all of them takes most of a picture's time.
