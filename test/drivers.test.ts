@@ -148,7 +148,7 @@ describe("the driver", () => {
 	it("says why it can't start: another protocol, or not a driver at all", async () => {
 		process.env.STAND_IN_PROTOCOL = "9";
 		try {
-			await assert.rejects(drivers.driver(mac(), "mac", context), /speaks protocol 9, this plugin 1/);
+			await assert.rejects(drivers.driver(mac(), "mac", context), /speaks protocol 9, this plugin 2/);
 		} finally {
 			delete process.env.STAND_IN_PROTOCOL;
 		}
@@ -247,7 +247,7 @@ describe("a request nobody waits for any more", () => {
 	async function silent(answerMs?: number) {
 		const asked: { readonly id: number; readonly request: Record<string, unknown> }[] = [];
 		const driver = await Driver.start(async ({ onStdout }: ProgramOutput) => {
-			setImmediate(() => onStdout(encode(KIND.hello, 0, new TextEncoder().encode('{"protocol":1,"version":"v"}'))));
+			setImmediate(() => onStdout(encode(KIND.hello, 0, new TextEncoder().encode('{"protocol":2,"version":"v"}'))));
 			return {
 				write: (frame) => {
 					const id = new DataView(frame.buffer, frame.byteOffset).getUint32(5, true);

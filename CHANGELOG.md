@@ -6,13 +6,13 @@
 
 - Several people see and control a screen at the same time. Each sees the others' pointers with their names. A drag, a held
   key and typing are one person's until they are done; what another does meanwhile waits for a second, then it is left out
-  and they are told. After a click that was left out their typing is too, until they click again.
+  and they are told. Typing counts for whoever clicked last.
 - Whoever is at the Mac has it: while they use its own mouse or keyboard, and for a second after, nothing from afar counts.
 
 ### Changed
 
 - An agent's action waits for a drag in the same window, and is refused when it goes on.
-- Up to 20,000 characters can be pasted into a screen at once. More is refused as a whole, and said so.
+- Up to 20,000 bytes of text can be pasted into a screen at once. More is refused as a whole, and said so.
 - Controlling a screen needs a driver that notices the person at the Mac: where macOS does not allow that, it is refused.
 - `ScreenKind` no longer says who watches a screen: `watchers`, and the type `Watcher`, are gone.
 

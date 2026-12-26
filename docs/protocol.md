@@ -24,7 +24,7 @@ all for ten minutes: a plugin with a use for it sends `ping` every two.
 
 | Kind | From | Body |
 | --- | --- | --- |
-| 1 hello | driver, id 0, first and once | JSON `{ protocol: 1, version: "driver-v1", system: "macos", pid }` |
+| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v2", system: "macos", pid }` |
 | 2 request | plugin | JSON `{ do, … }`; the plugin chooses the id |
 | 3 answer | driver | JSON, the answer to the request with that id |
 | 4 failure | driver | JSON `{ code, message, … }`, instead of an answer |
@@ -113,7 +113,8 @@ before it started: nothing is captured then, whatever answers late.
 
 `{ do: "control", stream, on }` gives the viewer the mouse and keyboard, or takes them: `{ controls }`. A viewer has neither
 until then, and what it sends is dropped. Given back they are gone at once: what is held comes up, and what was sent and not
-done yet is dropped. It fails with `not_permitted` or `locked`.
+done yet is dropped. It fails with `not_permitted`, `locked`, or `failed` where the driver can't let go of what is held or
+can't notice the person at the computer.
 
 Events: `{ stopped: why, byPerson? }`: the stream is over. `byPerson`: someone at the computer ended it, which ends every
 stream, and nobody asks again by itself. `{ locked: true }`: the screen was locked, and the stream is over but for one thing:
@@ -125,7 +126,8 @@ after the other, each whole. Whose turn it is with a drag or the keyboard is the
 of every stream that has the control:
 
 - `{ did: n }`: n input messages of this stream are done, or dropped. Moves alone don't count. It comes when the last key of
-  a text is out, not when the text came in; until then nobody else gets the keyboard.
+  a text is out, not when the text came in; until then nobody else gets the keyboard. With `late: true` this one was left
+  out: it had waited for more than a second for what came before it. What goes up is never late.
 - `{ used }`: someone at the computer uses its own mouse or keyboard, or rests: a second after their last event, and never
   while they hold a button or key. It also comes with every `control` given, before the answer. While it is true nothing of
   any viewer counts, and what they held comes up.
@@ -159,7 +161,7 @@ H.264 and HEVC are Annex B, with the parameter sets in every key frame; no frame
 | 2 button | u8 button (0 left, 1 right, 2 middle), u8 down, u8 click count, u16 x, u16 y |
 | 3 scroll | i16 dx, i16 dy (points, down and right positive), u16 x, u16 y |
 | 4 key | u8 down, u16 USB HID usage (page 7), u8 modifiers |
-| 5 text | u16 length, UTF-8 |
+| 5 text | u16 length, at most 20,000, UTF-8 |
 | 6 shortcut | u8 modifiers, u8 length, one character as UTF-8: the driver finds its key on the computer's own layout |
 | 7 release | every button and key that is down; alone in its message it goes before all that waits, which is dropped |
 

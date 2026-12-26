@@ -1,6 +1,8 @@
 // What a viewer does with a screen, as the driver's input records (`docs/protocol.md`, "Input"): the pointer over the
 // picture, the wheel, keys by their place on the keyboard, text as it is. Pure but for the events it is given.
 
+import { TEXT_BYTES } from "./protocol.ts";
+
 /** A point of the picture, from 0 to 1 each way. */
 export type Spot = { readonly x: number; readonly y: number };
 
@@ -65,17 +67,11 @@ export function pressKey(usage: number, down: boolean, modifiers: number): Uint8
 	});
 }
 
-/**
- * The longest text at once, in bytes: one record, so that nothing of someone else's comes in between. The computer takes
- * seconds to type it, and the others wait meanwhile.
- */
-const TEXT_MAX = 20_000;
-
 /** Types `text` in one piece; none for no text; "too long" for more than fits, of which nothing is typed. */
 export function typeText(text: string): Uint8Array<ArrayBuffer> | "too long" | undefined {
 	const bytes = new TextEncoder().encode(text.replaceAll("\r\n", "\n"));
 	if (bytes.length === 0) return undefined;
-	if (bytes.length > TEXT_MAX) return "too long";
+	if (bytes.length > TEXT_BYTES) return "too long";
 	const body = record(3 + bytes.length, (view) => {
 		view.setUint8(0, 5);
 		view.setUint16(1, bytes.length, true);
@@ -96,6 +92,26 @@ export function shortcut(modifiers: number, character: string): Uint8Array<Array
 	return body;
 }
 
+/** What a person holds down: the mouse's buttons, and keys by their usage. */
+export type Held = { readonly buttons: ReadonlySet<number>; readonly keys: ReadonlySet<number> };
+
+/** `held` as its message's body: the buttons as bits, then each key. */
+export function encodeHeld({ buttons, keys }: Held): Uint8Array<ArrayBuffer> {
+	const mask = [...buttons].reduce((bits, button) => bits | (1 << button), 0);
+	return record(1 + keys.size * 2, (view) => {
+		view.setUint8(0, mask);
+		for (const [at, key] of [...keys].entries()) view.setUint16(1 + at * 2, key, true);
+	});
+}
+
+/** What message `body` says is held. */
+export function parseHeld(body: Uint8Array): Held {
+	const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+	const mask = body[0] ?? 0;
+	const keys = Array.from({ length: Math.max(0, body.length - 1) >> 1 }, (_, at) => view.getUint16(1 + at * 2, true));
+	return { buttons: new Set([0, 1, 2].filter((button) => (mask & (1 << button)) !== 0)), keys: new Set(keys) };
+}
+
 /** Lets go of every button and key. */
 export const letGo = (): Uint8Array<ArrayBuffer> => Uint8Array.of(7);
 
@@ -105,7 +121,6 @@ export const KEY_USAGES: Readonly<Record<string, number>> = {
 	Escape: 0x29,
 	Backspace: 0x2a,
 	Tab: 0x2b,
-	CapsLock: 0x39,
 	...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`F${index + 1}`, 0x3a + index])),
 	Home: 0x4a,
 	PageUp: 0x4b,

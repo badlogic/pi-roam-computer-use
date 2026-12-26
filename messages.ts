@@ -54,8 +54,9 @@ export const messages = computerPlugin.messages({
 		droppedTypes: (name: string) => `${name} is typing, so what you just did was left out.`,
 		droppedComputer: (_name: string) =>
 			"Someone at the computer is using it, so what you just did was left out. It is yours again a second after they stop.",
-		droppedBefore: (_name: string) =>
-			"What you did before this was left out, so your typing was too: it would land in the wrong place. Click there again.",
+		droppedLate: (_name: string) => "The computer was still typing, so what you just did was left out.",
+		droppedClick: (_name: string) =>
+			"Click first where your typing should go: a click before may not have got through. What you typed was left out.",
 		droppedExpired: (_name: string) => "What you held came up: nothing was heard of it for a while.",
 		droppedLong: (_name: string) => "That text is too long to type at once, so none of it was. Paste it in parts.",
 		screenLocked: "The screen is locked. Someone at the computer has to unlock it.",
@@ -139,8 +140,9 @@ export const messages = computerPlugin.messages({
 		droppedTypes: (name: string) => `${name} tippt gerade, deshalb kam das eben nicht an.`,
 		droppedComputer: (_name: string) =>
 			"Jemand am Computer benutzt ihn gerade, deshalb kam das eben nicht an. Eine Sekunde danach gehört er wieder dir.",
-		droppedBefore: (_name: string) =>
-			"Was du davor getan hast, kam nicht an, deshalb auch dein Tippen nicht: es würde an der falschen Stelle landen. Klicke nochmal dorthin.",
+		droppedLate: (_name: string) => "Der Computer hat noch getippt, deshalb kam das eben nicht an.",
+		droppedClick: (_name: string) =>
+			"Klicke zuerst dorthin, wo du tippen willst: ein Klick davor kam vielleicht nicht an. Was du getippt hast, wurde weggelassen.",
 		droppedExpired: (_name: string) =>
 			"Was du gehalten hast, wurde losgelassen: es kam eine Weile nichts mehr davon.",
 		droppedLong: (_name: string) =>

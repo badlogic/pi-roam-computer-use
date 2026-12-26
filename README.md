@@ -103,7 +103,7 @@ It opens watching. **Control** gives you its mouse and keyboard, for real: the p
 whatever is in front there. **Stop** gives them back; a lost connection does too, and whatever you held down is let go.
 
 - Text arrives as you write it, umlauts and emoji too, pasted text as well. A shortcut goes by its letter, on the Mac's own
-  keyboard layout. Up to 20,000 characters go at once. Shortcuts your browser keeps for itself (cmd+W, cmd+T) don't reach the Mac.
+  keyboard layout. Up to 20,000 bytes go at once, about as many letters. Shortcuts your browser keeps for itself (cmd+W, cmd+T) don't reach the Mac.
 - On a phone: tap to click, tap and hold the second tap to drag, press long for a right click, two fingers to scroll, spread
   them to zoom, one finger to move the zoomed picture. The row below has Esc, Tab, arrows, ⌘ ⌃ ⌥ ⇧ and the keyboard.
 - Watching and controlling are two rights. An Admin has both. Anyone else gets them in **Share** on the screen, under "More
@@ -112,14 +112,15 @@ whatever is in front there. **Stop** gives them back; a lost connection does too
   who else is there.
 - **Several people at once**: whoever may control the screen does, nobody takes it from another. You see where the others
   point, with their names. The Mac has one pointer and one keyboard, so a drag, a held key and typing are one person's until
-  they are done; what you do meanwhile waits for a second, then it is left out and the page says so. If that was a click,
-  your typing after it is left out too, until you click again: it would land in the other's field. Everyone who has this
-  Mac's screen open is together, also from another place, and sees the others' names.
+  they are done; what you do meanwhile waits for a second, then it is left out and the page says so. Typing goes
+  where the last click on the Mac went, so it counts only for whoever made that one: click first where you want to type.
+  Everyone who has this Mac's screen open is together, also from another place, and sees the others' names.
 - **Whoever is at the Mac has the last word.** macOS shows its own recording sign there all the while: stop the sharing in
   it, and nobody sees or controls the screen until someone asks for it again. Their own mouse and keyboard come first too:
   while they use them, and for a second after, nothing from afar counts. For that the driver sees every mouse and key event
-  of that Mac, from the first **Control** until it ends. It uses when each came and whose it is, and keeps and sends nothing
-  of them. A locked screen is neither shown nor controlled; unlocked, the picture comes back, the control has to be taken
+  of that Mac, from the first **Control** until it ends. It remembers when the last one came that was not its own, and asks
+  macOS whether any button or key is down. Which one, or what is typed, it neither keeps nor sends: only that the Mac is
+  being used. A locked screen is neither shown nor controlled; unlocked, the picture comes back, the control has to be taken
   anew.
 
 <img src="docs/2-phone.png" width="260" alt="The screen on a phone, zoomed in">

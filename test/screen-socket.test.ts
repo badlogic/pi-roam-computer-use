@@ -352,19 +352,20 @@ describe("several people at one computer", () => {
 
 	it("wait for each other's drag, and what waited too long is dropped and said so", async () => {
 		const [mine, hers] = await two();
+		const click = [press(1, true, 1, at), press(1, false, 1, at)];
 		mine.does(press(0, true, 1, at));
 		await mine.ask({ do: "ping" });
-		hers.does(typeText("no") as Uint8Array);
+		hers.does(...click);
 		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "the news of it");
 		assert.deepEqual(hers.events.at(-1)!.dropped, { by: (await owner(server, context)).name, why: "holds" });
-		// Ends the drag in time: what she did meanwhile arrives after it.
-		hers.does(typeText("yes") as Uint8Array);
+		// The drag ends in time: what she does meanwhile arrives after it.
+		hers.does(...click);
 		await hers.ask({ do: "ping" });
 		mine.does(press(0, false, 1, at));
-		await until(async () => (await inputs()).length === 3, "her text");
+		await until(async () => (await inputs()).length === 4, "her click");
 		assert.deepEqual(
-			(await inputs()).map((hex) => hex.slice(0, 2)),
-			["02", "02", "05"],
+			(await inputs()).map((hex) => hex.slice(0, 6)),
+			["020001", "020000", "020101", "020100"],
 		);
 	});
 
@@ -381,6 +382,8 @@ describe("several people at one computer", () => {
 
 	it("wait until the computer has typed another's long text, and are told when it takes too long", async () => {
 		const [mine, hers] = await two();
+		mine.does(press(0, true, 1, at), press(0, false, 1, at));
+		await until(async () => (await inputs()).length === 2, "my click");
 		await writeFile(join(folder, "types"), "");
 		mine.does(typeText("a long text") as Uint8Array);
 		await mine.ask({ do: "ping" });
@@ -394,7 +397,7 @@ describe("several people at one computer", () => {
 		await until(() => hers.events.filter(({ dropped }) => dropped !== undefined).length === 2, "that this went too");
 		assert.deepEqual(
 			(await inputs()).map((hex) => hex.slice(0, 2)),
-			["05"],
+			["02", "02", "05"],
 		);
 	});
 
@@ -425,19 +428,23 @@ describe("several people at one computer", () => {
 		assert.equal(mine.state.points[1]![1], undefined);
 	});
 
-	it("act on another display only once the driver gave them the control of that view too", async () => {
+	it("watch another display until the driver gives them the control of it, and type there only after a click", async () => {
 		const [mine] = await two();
+		mine.does(press(0, true, 1, at), press(0, false, 1, at));
+		await until(async () => (await inputs()).length === 2, "a click");
 		await writeFile(join(folder, "grants"), "");
 		await mine.view();
-		mine.does(press(0, true, 1, at));
+		assert.equal((await log()).includes("control off"), true);
+		// Whatever a page sends before: it is nothing the person may rely on.
+		mine.does(press(0, true, 1, at), press(0, false, 1, at));
 		await mine.ask({ do: "ping" });
-		assert.deepEqual(await inputs(), []);
 		await rm(join(folder, "grants"));
-		await until(async () => {
-			mine.does(press(1, true, 1, at));
-			await mine.ask({ do: "ping" });
-			return (await inputs()).length > 0;
-		}, "a click");
-		assert.match((await inputs())[0]!, /^0201/);
+		await until(() => mine.events.some(({ controls }) => controls === true), "the control of it");
+		mine.does(typeText("password") as Uint8Array);
+		await until(() => mine.events.some(({ dropped }) => dropped !== undefined), "that it did not arrive");
+		assert.deepEqual(mine.events.at(-1)!.dropped, { why: "click", by: "" });
+		assert.equal((await inputs()).length, 2);
+		mine.does(press(0, true, 1, at), press(0, false, 1, at), typeText("password") as Uint8Array);
+		await until(async () => (await inputs()).length === 5, "it after a click");
 	});
 });

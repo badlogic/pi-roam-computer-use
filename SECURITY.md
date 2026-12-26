@@ -18,7 +18,8 @@ someone can do that they should not, how, and with which version of the plugin a
   action under way stops when either comes. Ending the recording in macOS's own menu ends every view and its control, and
   none starts again by itself.
 - **The driver sees that Mac's own mouse and keys only to stay out of their way**, from the first time someone controls the
-  screen until it ends. It uses when an event came and whether it is its own; what was typed is neither kept nor sent.
+  screen until it ends. It remembers when the last one came that was not its own, and asks macOS whether any button or key
+  is down. Which one, or what is typed, is neither kept nor sent.
 
 A way around one of these is a vulnerability.
 

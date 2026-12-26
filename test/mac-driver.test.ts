@@ -258,6 +258,27 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
+	it("leaves out what waited for a long text for more than a second, but lets go of what is held", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		driver.send(KIND.input, id, press(0, true, 1, { x: 0.5, y: 0.5 }));
+		driver.send(KIND.input, id, typeText("x".repeat(10_000)) as Uint8Array);
+		driver.send(KIND.input, id, press(1, true, 1, { x: 0.5, y: 0.5 }));
+		driver.send(KIND.input, id, press(0, false, 1, { x: 0.5, y: 0.5 }));
+		const news = () => driver.events.filter(({ did }) => did !== undefined);
+		await until(() => news().length === 4, "all of it", 20_000);
+		assert.deepEqual(news(), [{ did: 1 }, { did: 2 }, { did: 3, late: true }, { did: 4 }]);
+		// Left went down and up, right never did.
+		assert.deepEqual([driver.posted[0]!.type, driver.posted.at(-1)!.type], [1, 2]);
+		assert.equal(
+			driver.posted.some(({ type }) => type === 3),
+			false,
+		);
+		return undefined;
+	});
+
 	it("gives nobody the control where the person at the Mac would go unnoticed, and goes on showing the screen", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		driver = new Real({ COMPUTER_USE_BLIND: "1" });

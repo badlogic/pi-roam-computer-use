@@ -4,7 +4,7 @@
 import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
 
 /** The protocol's version, in a driver's first message. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 /** The kinds of messages. */
 export const KIND = {
@@ -20,6 +20,8 @@ export const KIND = {
 	feedback: 10,
 	/** Where someone points in the picture: between pages and the server only, no driver hears of it. */
 	point: 11,
+	/** What a page's person holds down, again and again while they do: likewise. */
+	holding: 12,
 } as const;
 
 /** In a frame's kind: more of the message follows. */
@@ -285,10 +287,12 @@ function recordOf(bytes: Uint8Array): InputRecord {
 	return { type: TYPES[number!]!, bytes };
 }
 
-/** The keys a driver knows, as USB HID usages: letters to the arrows without print screen and its like, Enter of the keypad,
- * the key left of 1, and the modifiers. */
+/**
+ * The keys a driver knows, as USB HID usages: letters to the arrows without print screen and its like, Enter of the keypad,
+ * the key left of 1, and the modifiers. Not Caps Lock, which is on or off and not held: letters come as they are written.
+ */
 const KEYS: ReadonlySet<number> = new Set([
-	...Array.from({ length: 0x46 - 0x04 }, (_, at) => 0x04 + at).filter((code) => code !== 0x32),
+	...Array.from({ length: 0x46 - 0x04 }, (_, at) => 0x04 + at).filter((code) => code !== 0x32 && code !== 0x39),
 	...Array.from({ length: 0x53 - 0x4a }, (_, at) => 0x4a + at),
 	...[0x58, 0x64],
 	...Array.from({ length: 8 }, (_, at) => 0xe0 + at),
@@ -308,6 +312,12 @@ const TYPES: Readonly<Record<number, "move" | "scroll" | "text" | "shortcut" | "
 	7: "release",
 };
 
+/**
+ * The longest text in one record. The computer takes seconds to type it, and everyone else waits meanwhile; in more than
+ * one record someone else's could come in between.
+ */
+export const TEXT_BYTES = 20_000;
+
 /** How long the record at `at` is; none for one that is unknown or cut off. */
 function lengthOf(view: DataView, at: number): number | undefined {
 	const left = view.byteLength - at;
@@ -320,7 +330,8 @@ function lengthOf(view: DataView, at: number): number | undefined {
 		case 3:
 			return 9;
 		case 5:
-			return left < 3 ? undefined : 3 + view.getUint16(at + 1, true);
+			if (left < 3 || view.getUint16(at + 1, true) > TEXT_BYTES) return undefined;
+			return 3 + view.getUint16(at + 1, true);
 		case 6:
 			return left < 3 ? undefined : 3 + view.getUint8(at + 2);
 		case 7:

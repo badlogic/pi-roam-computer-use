@@ -3,7 +3,18 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CMD, CTRL, type KeyLike, keyRecord, moveTo, press, scrollBy, typeText } from "../screen-input.ts";
+import {
+	CMD,
+	CTRL,
+	encodeHeld,
+	type KeyLike,
+	keyRecord,
+	moveTo,
+	parseHeld,
+	press,
+	scrollBy,
+	typeText,
+} from "../screen-input.ts";
 
 const hex = (bytes: Uint8Array | undefined) => (bytes === undefined ? undefined : Buffer.from(bytes).toString("hex"));
 const key = (part: Partial<KeyLike>): KeyLike => ({
@@ -57,4 +68,10 @@ it("text goes in one piece or not at all", () => {
 	assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(record.subarray(3)), text.replaceAll("\r\n", "\n"));
 	assert.equal(typeText("x".repeat(20_001)), "too long");
 	assert.equal(typeText(""), undefined);
+});
+
+it("what is held comes back as it was said", () => {
+	const held = { buttons: new Set([0, 2]), keys: new Set([0xe1, 0x4f]) };
+	assert.deepEqual(parseHeld(encodeHeld(held)), held);
+	assert.deepEqual(parseHeld(new Uint8Array(0)), { buttons: new Set(), keys: new Set() });
 });

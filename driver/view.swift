@@ -220,7 +220,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		queue = DispatchQueue(label: "view \(id)", qos: .userInteractive)
 		super.init()
 		hands.onLost = { output.send(.event, id, ["controls": false]) }
-		hands.onDone = { output.send(.event, id, ["did": $0]) }
+		hands.onDone = { output.send(.event, id, $1 ? ["did": $0, "late": true] : ["did": $0]) }
 	}
 
 	func start(width: Int, height: Int) throws {

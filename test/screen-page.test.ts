@@ -536,6 +536,34 @@ it("leaves no picture on the page of someone whose sign-in ended", BROWSER, asyn
 	await page.browser.wait(`(document.querySelector("[data-screen] canvas")?.width ?? 0) === 0`);
 });
 
+it("says of every mouse button what is true, and what is held for as long as it is", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	await takeControl();
+	const b = page.browser;
+	const { x, y, width, height } = await b.box("[data-screen] canvas");
+	const at = { x: x + width / 2, y: y + height / 2, clickCount: 1 };
+	const mouse = (type: string, button: string, buttons: number) =>
+		b.call("Input.dispatchMouseEvent", { type, button, buttons, ...at });
+	const pressed = async () => (await inputs()).filter((hex) => hex.startsWith("02")).map((hex) => hex.slice(2, 6));
+	// A second button comes and goes as a move, to the browser: both go down, and both come up.
+	await mouse("mousePressed", "left", 1);
+	await mouse("mousePressed", "right", 3);
+	await mouse("mouseReleased", "left", 2);
+	await mouse("mouseReleased", "right", 0);
+	await until(async () => (await pressed()).length === 4, "both buttons");
+	assert.deepEqual(await pressed(), ["0001", "0101", "0000", "0100"]);
+	// Longer than anything counts that nothing is heard of; and no pointer moves for it.
+	await mouse("mousePressed", "left", 1);
+	await until(async () => (await pressed()).length === 5, "the button down");
+	const before = await inputs();
+	await new Promise((resolve) => setTimeout(resolve, 4500));
+	assert.deepEqual(await inputs(), before);
+	await mouse("mouseReleased", "left", 0);
+	await until(async () => (await pressed()).length === 6, "the button up");
+	assert.deepEqual([await b.evaluate(`document.querySelector("[data-screen-dropped]")`), b.errors], [null, []]);
+});
+
 it("takes another person's pointer away with the display it was on", BROWSER, async () => {
 	process.env.STAND_IN_DISPLAYS = "2";
 	try {

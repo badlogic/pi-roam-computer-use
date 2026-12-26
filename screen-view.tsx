@@ -37,7 +37,8 @@ const DROPPED = {
 	holds: "droppedHolds",
 	types: "droppedTypes",
 	computer: "droppedComputer",
-	before: "droppedBefore",
+	late: "droppedLate",
+	click: "droppedClick",
 	expired: "droppedExpired",
 	long: "droppedLong",
 } as const;

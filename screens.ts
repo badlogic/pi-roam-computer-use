@@ -47,7 +47,7 @@ import { hasDrawn } from "./picture.ts";
 import { computerPlugin } from "./plugin.ts";
 import { Decoder, encode, frameBody, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
 import { SaidError } from "./said-error.ts";
-import { letGo } from "./screen-input.ts";
+import { parseHeld } from "./screen-input.ts";
 import { SignInLives } from "./sign-in-lives.ts";
 import { type Seat, Turns, type Why } from "./turns.ts";
 
@@ -280,8 +280,6 @@ type View = {
 	readonly id: number;
 	/** Input counts once a picture of it is drawn: before that the person can't have aimed at anything in it. */
 	stands: "waits" | "drawn" | "over";
-	/** The driver gave this view the mouse and keyboard. */
-	controls: boolean;
 	/** How many inputs went to the driver, and how many it has done: a move alone does not count. */
 	sent: number;
 	did: number;
@@ -348,12 +346,9 @@ class Viewer implements Member, Seat {
 		return this.#watcher.controls;
 	}
 
-	/** Whether the person controls the view shown now, also by the driver's word, and has seen a picture of it. */
+	/** Whether the person controls the view shown now, and has seen a picture of it. */
 	may(): boolean {
-		const stream = this.#stream;
-		return (
-			this.#watcher.controls && stream?.controls === true && stream.stands === "drawn" && this.#now() === "control"
-		);
+		return this.#watcher.controls && this.#stream?.stands === "drawn" && this.#now() === "control";
 	}
 
 	/** Gives the driver this person's `input`, when it is their turn. */
@@ -453,7 +448,6 @@ class Viewer implements Member, Seat {
 		await stream.driver.ask({ do: "control", stream: stream.id, on: true }, this.#ctx);
 		// Given back, withdrawn or another view meanwhile.
 		if (turn !== this.#controlTurn || stream !== this.#stream || this.#now() !== "control") return false;
-		stream.controls = true;
 		this.#setControls(true);
 		return true;
 	}
@@ -481,7 +475,7 @@ class Viewer implements Member, Seat {
 	 */
 	#fromPage(frame: Uint8Array): boolean {
 		const { kind, id, last } = frameHead(frame);
-		if (kind !== KIND.input && kind !== KIND.feedback && kind !== KIND.point) return false;
+		if (kind !== KIND.input && kind !== KIND.feedback && kind !== KIND.point && kind !== KIND.holding) return false;
 		// Every page shares the driver: none may leave it waiting for the rest of something.
 		if (!last) throw new Error("input in pieces");
 		const stream = this.#stream;
@@ -491,6 +485,7 @@ class Viewer implements Member, Seat {
 			if (hasDrawn(body)) stream.stands = "drawn";
 			stream.driver.forward(readdressed(frame, stream.id));
 		} else if (kind === KIND.point) this.#computer.people.points(this.#id, parsePoint(body));
+		else if (kind === KIND.holding) this.#computer.turns.holding(this, parseHeld(body));
 		else if (this.may()) this.#computer.turns.input(this, body);
 		return true;
 	}
@@ -528,6 +523,9 @@ class Viewer implements Member, Seat {
 	}
 
 	async #view(id: number, request: ScreenRequest): Promise<void> {
+		// Another view is controlled only once the driver gave its control: until then the page watches.
+		const controlled = this.#watcher.controls;
+		this.#giveBack();
 		this.#endStream();
 		const turn = this.#turn;
 		const { drivers, things, keep } = this.#rooms;
@@ -542,7 +540,7 @@ class Viewer implements Member, Seat {
 			{ onFrame: (frame) => this.#frame(frame, number), onEnd: (why) => this.#ended(why) },
 			this.#ctx,
 		);
-		this.#stream = { number, driver, id: stream, stands: "waits", controls: false, sent: 0, did: 0, release };
+		this.#stream = { number, driver, id: stream, stands: "waits", sent: 0, did: 0, release };
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
@@ -552,15 +550,9 @@ class Viewer implements Member, Seat {
 			if (turn === this.#turn) this.#endStream();
 			throw error;
 		}
-		if (this.#watcher.controls) await this.#goOnControlling();
-	}
-
-	/** Another display is shown to someone who controls the screen: they control it there too, or are told they do not. */
-	async #goOnControlling(): Promise<void> {
-		if (await this.#control().catch(() => false)) return;
-		if (this.#closed || !this.#watcher.controls) return;
-		this.#giveBack();
-		this.#answer(KIND.event, 0, { controls: false });
+		if (controlled && (await this.#control().catch(() => false))) {
+			this.#answer(KIND.event, 0, { controls: true });
+		}
 	}
 
 	/** Passes a frame of view `number` on under that number. Its news count here too. */
@@ -582,11 +574,12 @@ class Viewer implements Member, Seat {
 			readonly locked?: boolean;
 			readonly controls?: boolean;
 			readonly did?: number;
+			readonly late?: boolean;
 			readonly used?: boolean;
 		};
 		if (news.did !== undefined) {
 			if (this.#stream !== undefined) this.#stream.did = news.did;
-			this.#computer.turns.done(this);
+			this.#computer.turns.done(this, news.late === true);
 			return false;
 		}
 		if (news.used !== undefined) {
@@ -611,8 +604,6 @@ class Viewer implements Member, Seat {
 
 	#endStream(): void {
 		this.#turn++;
-		// Another display is another view: what is held comes up in this one, and the person points nowhere in it any more.
-		if (this.#watcher.controls) this.#computer.turns.input(this, letGo());
 		this.#computer.people.points(this.#id, undefined);
 		const stream = this.#stream;
 		this.#stream = undefined;

@@ -8,7 +8,7 @@
 import Foundation
 
 /// The protocol's version, in the first message: `PROTOCOL` in `protocol.ts` is the plugin's.
-let protocolVersion = 1
+let protocolVersion = 2
 
 /// The driver's version, the tag of its release: a new one for every change of the driver.
 let driverVersion = "driver-v2"

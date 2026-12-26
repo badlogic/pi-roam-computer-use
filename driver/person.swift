@@ -1,6 +1,8 @@
 // The person at this Mac while others control it from afar: their own mouse and keyboard are noticed, and while they use
 // them nobody else's count. The driver looks at every mouse and key event from the first control until it ends, and takes
-// two things from each: when it came and whose it is. The driver's own events carry a mark; what comes without it is theirs.
+// one thing from it: whether it is its own, which carry a mark, or theirs. It remembers when their last one came, and while
+// they use the Mac it asks macOS whether any button or key is down. Which, or what was typed, it neither keeps nor sends.
+import Carbon
 import Cocoa
 
 /// On every event the driver makes, for an app or for the screen.
@@ -15,9 +17,6 @@ private let restsAfter: TimeInterval = 1
 final class PersonHere {
 	private let lock = NSLock()
 	private var last = Date.distantPast
-	/// What they hold down now: they use the Mac for as long as they do.
-	private var buttons: Set<UInt32> = []
-	private var keys: Set<CGKeyCode> = []
 	private var isUsing = false
 	private var tap: CFMachPort?
 	private var looks: Timer?
@@ -42,6 +41,8 @@ final class PersonHere {
 			}, userInfo: nil)
 		guard let made, let source = CFMachPortCreateRunLoopSource(nil, made, 0) else { return false }
 		locked { tap = made }
+		// Whoever holds something already has it from the start.
+		if isAnythingDown() { uses() }
 		let runs = DispatchSemaphore(value: 0)
 		Thread.detachNewThread { [self] in
 			CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
@@ -53,32 +54,28 @@ final class PersonHere {
 		return isOn(made)
 	}
 
-	/// Whether `tap` works: macOS switches off one that was slow, and it is switched on again.
+	/// Whether `tap` works: macOS switches off one that was slow, and it is switched on again. What came in between was not
+	/// seen, so it counts as theirs.
 	private func isOn(_ tap: CFMachPort) -> Bool {
-		if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
+		if CGEvent.tapIsEnabled(tap: tap) { return true }
+		CGEvent.tapEnable(tap: tap, enable: true)
+		uses()
 		return CGEvent.tapIsEnabled(tap: tap)
 	}
 
-	private func noticed(_ type: CGEventType, _ event: CGEvent) {
-		if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { return look() }
-		guard event.getIntegerValueField(.eventSourceUserData) != ownMark else { return }
-		let button = UInt32(truncatingIfNeeded: event.getIntegerValueField(.mouseEventButtonNumber))
-		let key = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+	/// They use the Mac now.
+	private func uses() {
 		let begins = locked { () -> Bool in
 			last = Date()
-			switch type {
-			case .leftMouseDown, .rightMouseDown, .otherMouseDown: buttons.insert(button)
-			case .leftMouseUp, .rightMouseUp, .otherMouseUp: buttons.remove(button)
-			case .keyDown: keys.insert(key)
-			case .keyUp: keys.remove(key)
-			// A modifier says only what is down after it: looked at below.
-			case .flagsChanged: keys.insert(key)
-			default: break
-			}
 			defer { isUsing = true }
 			return !isUsing
 		}
 		if begins { tellViews(true) }
+	}
+
+	private func noticed(_ type: CGEventType, _ event: CGEvent) {
+		if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { return look() }
+		if event.getIntegerValueField(.eventSourceUserData) != ownMark { uses() }
 	}
 
 	/// Looks whether they still hold what they held, and whether they rest.
@@ -86,13 +83,8 @@ final class PersonHere {
 		if let tap, !isOn(tap) { return closeHands() }
 		let ends = locked { () -> Bool in
 			guard isUsing else { return false }
-			// An up may have gone unseen: what the Mac itself says counts.
-			let state = CGEventSourceStateID.hidSystemState
-			buttons = buttons.filter {
-				CGMouseButton(rawValue: $0).map { CGEventSource.buttonState(state, button: $0) } ?? false
-			}
-			keys = keys.filter { CGEventSource.keyState(state, key: $0) }
-			if !buttons.isEmpty || !keys.isEmpty { last = Date() }
+			// Nobody else holds anything while they use it: what is down is theirs.
+			if isAnythingDown() { last = Date() }
 			guard Date().timeIntervalSince(last) > restsAfter else { return false }
 			isUsing = false
 			return true
@@ -108,6 +100,14 @@ final class PersonHere {
 }
 
 let here = PersonHere()
+
+/// Whether a mouse button or a key is down. Caps Lock does not count: macOS says that it is down while it is on.
+private func isAnythingDown() -> Bool {
+	let state = CGEventSourceStateID.hidSystemState
+	let buttons: [CGMouseButton] = [.left, .right, .center]
+	return buttons.contains { CGEventSource.buttonState(state, button: $0) }
+		|| (0..<CGKeyCode(128)).contains { $0 != CGKeyCode(kVK_CapsLock) && CGEventSource.keyState(state, key: $0) }
+}
 
 /// Tells whoever controls this Mac whether its own mouse and keyboard are used; then what they hold comes up.
 private func tellViews(_ isUsed: Bool) {

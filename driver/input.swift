@@ -14,6 +14,9 @@ private enum Input: UInt8 {
 	case release = 7
 }
 
+/// How long input may wait for what the driver does before it.
+private let latest: TimeInterval = 1
+
 /// A viewer's hands: what they hold. They do something only while they are open: once the viewer took control, and never on
 /// a locked screen. Closing them is at once, whatever they were given and have not done yet is dropped.
 final class Hands {
@@ -38,7 +41,7 @@ final class Hands {
 	var onLost: () -> Void = {}
 	/// How many messages of input are done or dropped, and who hears of each. A move alone does not count.
 	private var done = 0
-	var onDone: (Int) -> Void = { _ in }
+	var onDone: (_ count: Int, _ isLate: Bool) -> Void = { _, _ in }
 	/// The round of what is being done now.
 	private var doing = 0
 
@@ -89,15 +92,28 @@ final class Hands {
 		// Before all that waits.
 		if body.count == 1, body.first == Input.release.rawValue { release() }
 		let given = inGate { isOpen ? round : nil }
+		let came = Date()
 		queue.async { [self] in
-			if let given {
+			// What had to wait for a long text is not done on a screen its viewer never saw; what goes up goes up all the same.
+			let isLate = Date().timeIntervalSince(came) > latest && !goesUp(body)
+			if let given, !isLate {
 				doing = given
 				var at = 0
 				while at < body.count, goesOn, let next = one(body, at) { at = next }
 			}
 			if body.first == Input.move.rawValue { return }
 			done += 1
-			onDone(done)
+			onDone(done, isLate)
+		}
+	}
+
+	/// Whether `body` lets go of something.
+	private func goesUp(_ body: Data) -> Bool {
+		switch body.first.flatMap(Input.init) {
+		case .release: return true
+		case .button: return body.count > 2 && body[body.startIndex + 2] == 0
+		case .key: return body.count > 1 && body[body.startIndex + 1] == 0
+		default: return false
 		}
 	}
 

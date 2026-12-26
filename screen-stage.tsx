@@ -36,6 +36,13 @@ export type HeldKeys = { readonly value: number; clear(): void };
 const DOUBLE_MS = 400;
 const DOUBLE_PX = 5;
 
+/** The mouse's buttons, by the browser's bit of each (`PointerEvent.buttons`). */
+const BUTTONS: readonly (readonly [bit: number, button: MouseButton])[] = [
+	[1, 0],
+	[2, 1],
+	[4, 2],
+];
+
 /** How long the others see where a finger touched. */
 const TOUCHED_MS = 3000;
 
@@ -153,6 +160,8 @@ export function ScreenStage({
 	);
 	const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const pointed = useRef<ReturnType<typeof setTimeout>>(undefined);
+	/** The mouse's buttons as they were said last, as the browser's bits. */
+	const buttonsDown = useRef(0);
 	const lastDown = useRef({ at: { x: 0, y: 0 }, time: 0, clicks: 0, button: 0 });
 
 	const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -168,22 +177,35 @@ export function ScreenStage({
 		}
 		event.preventDefault();
 		field.current?.focus({ preventScroll: true });
-		const button = buttonOf(event.button);
-		if (button === undefined) return;
 		const { current: last } = lastDown;
 		const again =
 			event.timeStamp - last.time < DOUBLE_MS &&
-			button === last.button &&
+			event.button === last.button &&
 			Math.hypot(at.x - last.at.x, at.y - last.at.y) < DOUBLE_PX;
 		const clicks = again ? Math.min(last.clicks + 1, 3) : 1;
-		lastDown.current = { at, time: event.timeStamp, clicks, button };
-		input(press(button, true, clicks, spot(at)));
+		lastDown.current = { at, time: event.timeStamp, clicks, button: event.button };
+		pressed(event);
+	};
+	/**
+	 * Presses and lets go what `event` says of the mouse's buttons. A second button down or up while another is held comes as
+	 * a move, so only all of them together are true.
+	 */
+	const pressed = ({ buttons, clientX, clientY }: { buttons: number; clientX: number; clientY: number }) => {
+		for (const [bit, button] of BUTTONS) {
+			const down = (buttons & bit) !== 0;
+			if (down === ((buttonsDown.current & bit) !== 0)) continue;
+			input(press(button, down, lastDown.current.clicks, spot({ x: clientX, y: clientY })));
+		}
+		buttonsDown.current = buttons;
 	};
 	const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
 		point(spot(at));
 		if (event.pointerType === "touch") gestures.move(event.pointerId, at);
-		else if (controls) input(moveTo(spot(at)));
+		else {
+			pressed(event);
+			if (controls) input(moveTo(spot(at)));
+		}
 	};
 	const pointerUp = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
@@ -193,8 +215,7 @@ export function ScreenStage({
 			gestures.up(event.pointerId, at, event.timeStamp);
 			return;
 		}
-		const button = buttonOf(event.button);
-		if (button !== undefined) input(press(button, false, lastDown.current.clicks, spot(at)));
+		pressed(event);
 	};
 	// React's own wheel listener can't keep the page from scrolling.
 	const wheel = useEffectEvent((event: WheelEvent) => {
@@ -255,6 +276,7 @@ export function ScreenStage({
 			onPointerCancel={() => {
 				clearTimeout(resting.current);
 				gestures.cancel();
+				buttonsDown.current = 0;
 				input(letGo());
 			}}
 			onPointerDown={pointerDown}
@@ -286,8 +308,14 @@ export function ScreenStage({
 				autoCorrect="off"
 				className={styles.typed}
 				defaultValue={FILLER}
-				// Off the screen a held key would never come up.
-				onBlur={() => input(letGo())}
+				onBlur={(event) => {
+					const { currentTarget: typed } = event;
+					// A second mouse button takes the focus from the field: it comes back, and nothing is let go for that.
+					if (buttonsDown.current !== 0 && document.hasFocus())
+						setTimeout(() => typed.focus({ preventScroll: true }));
+					// Off the screen a held key would never come up.
+					else input(letGo());
+				}}
 				onCompositionEnd={(event) => {
 					type(event.data);
 					event.currentTarget.value = FILLER;
@@ -302,11 +330,6 @@ export function ScreenStage({
 			/>
 		</div>
 	);
-}
-
-/** The protocol's number of a browser's mouse button; none for more than three. */
-function buttonOf(button: number): MouseButton | undefined {
-	return ([0, 2, 1] as const)[button];
 }
 
 function keyOf(event: globalThis.KeyboardEvent): KeyLike {

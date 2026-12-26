@@ -213,7 +213,7 @@ send(
 	1,
 	0,
 	json({
-		protocol: Number(process.env.STAND_IN_PROTOCOL ?? 1),
+		protocol: Number(process.env.STAND_IN_PROTOCOL ?? 2),
 		version: "driver-v1",
 		system: "macos",
 		pid: process.pid,

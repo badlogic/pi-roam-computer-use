@@ -7,7 +7,7 @@ import type { MessageData } from "@earendil-works/pi-roam/v1";
 import { type Display, encodePoint, type Point } from "./own.ts";
 import type { Person } from "./people.ts";
 import { KIND } from "./protocol.ts";
-import { along, letGo, type Spot, typeText } from "./screen-input.ts";
+import { along, encodeHeld, letGo, type Spot, typeText } from "./screen-input.ts";
 import { type Attach, type LinkState, Refused, type Run, ScreenLink } from "./screen-link.ts";
 import { type Codec, decodableCodecs, ScreenPlayer } from "./screen-player.ts";
 import type { Why } from "./turns.ts";
@@ -50,10 +50,10 @@ const HIDDEN_MS = 3000;
 /** Pictures that end twice within this time are not asked for again without the person. */
 const AGAIN_MS = 30_000;
 
-/** How long it stands that something was dropped. */
-const DROPPED_MS = 2500;
+/** How long it stands that something was left out: the one that says what to do longer. */
+const DROPPED_MS = { short: 2500, long: 5000 };
 
-/** How often a page says where its person points, at most; and that what they hold is held. */
+/** How often a page says where its person points, at most; and what they hold, while they do. */
 const POINT_MS = 50;
 const HOLDING_MS = 1000;
 
@@ -94,9 +94,8 @@ export class ScreenSession {
 	#pointing: { readonly at: Spot | undefined } | undefined;
 	#pointTimer: ReturnType<typeof setTimeout> | undefined;
 	#dropped: ReturnType<typeof setTimeout> | undefined;
-	/** The buttons and keys the person holds here, the last move they made, and the timer that repeats it meanwhile. */
-	readonly #held = new Set<string>();
-	#lastMove: Uint8Array | undefined;
+	/** The buttons and keys the person holds, and the timer that says so again and again. */
+	readonly #held = { buttons: new Set<number>(), keys: new Set<number>() };
 	#holding: ReturnType<typeof setInterval> | undefined;
 	/** Rises with each asking for control and each loss of it, likewise. */
 	#controlTurn = 0;
@@ -126,7 +125,8 @@ export class ScreenSession {
 				if (people !== undefined) this.#change({ people });
 				if (dropped !== undefined) this.#droppedFor(dropped);
 				if (this.#view.kind === "shown" && view !== 0 && view !== this.#view.number) return;
-				if (locked === true || controls === false) this.#change({ controls: false });
+				// Taken away, or given for another view by the server.
+				if (controls !== undefined || locked === true) this.#change({ controls: controls === true });
 				if (locked !== undefined) this.#lock(locked);
 				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
 			},
@@ -152,7 +152,8 @@ export class ScreenSession {
 	async view(display = this.#state.display): Promise<void> {
 		// Nothing of the last view stays: neither its picture, which another display's is easily taken for, nor its lock.
 		this.#blank();
-		this.#change({ locked: false });
+		// Who controlled the last view is given the control of this one, and watches until then.
+		this.#change({ locked: false, controls: false });
 		this.#stoppedThere = false;
 		if (document.hidden) return;
 		const turn = this.#turn;
@@ -215,16 +216,17 @@ export class ScreenSession {
 		else if (record !== undefined) this.input(record);
 	}
 
-	/** Notes what `record` holds or lets go. While anything is held its last move is said again: it counts no longer else. */
+	/** Notes what `record` presses or lets go. While anything is held the server hears it again and again: else it comes up. */
 	#hold(record: Uint8Array): void {
-		const [type, second, third] = record;
-		if (type === 1) this.#lastMove = record;
-		if (type === 7) this.#held.clear();
-		if (type === 2) this.#held[third === 0 ? "delete" : "add"](`button ${second}`);
-		if (type === 4) this.#held[second === 0 ? "delete" : "add"](`key ${third}`);
+		const [type, second, third, fourth] = record;
+		if (type === 7) for (const held of Object.values(this.#held)) held.clear();
+		if (type === 2) this.#held.buttons[third === 0 ? "delete" : "add"](second!);
+		if (type === 4) this.#held.keys[second === 0 ? "delete" : "add"](third! | (fourth! << 8));
 		clearInterval(this.#holding);
-		if (this.#held.size > 0)
-			this.#holding = setInterval(() => this.#lastMove && this.input(this.#lastMove), HOLDING_MS);
+		if (this.#held.buttons.size + this.#held.keys.size === 0) return;
+		this.#holding = setInterval(() => {
+			if (this.#view.kind === "shown") this.#link.send(KIND.holding, encodeHeld(this.#held), this.#view.number);
+		}, HOLDING_MS);
 	}
 
 	/** Tells the others where the person points; nowhere: `undefined`. */
@@ -269,11 +271,14 @@ export class ScreenSession {
 		if (dropped.why === "expired" || dropped.why === "computer") this.#hold(letGo());
 		clearTimeout(this.#dropped);
 		this.#change({ dropped });
-		this.#dropped = setTimeout(() => {
-			const { dropped: _over, ...state } = this.#state;
-			this.#state = state;
-			this.#change({});
-		}, DROPPED_MS);
+		this.#dropped = setTimeout(
+			() => {
+				const { dropped: _over, ...state } = this.#state;
+				this.#state = state;
+				this.#change({});
+			},
+			DROPPED_MS[dropped.why === "click" ? "long" : "short"],
+		);
 	}
 
 	/** The picture shows larger or smaller now. */
@@ -356,7 +361,6 @@ export class ScreenSession {
 	/** Ends the pictures and takes the last one off the page, and the others' pointers with it: they were in that one. */
 	#blank(): void {
 		this.#end();
-		this.#hold(letGo());
 		this.#points = new Map();
 		this.#canvas.width = 0;
 		const { size: _gone, ...state } = this.#state;
@@ -371,7 +375,10 @@ export class ScreenSession {
 	}
 
 	#change(part: Partial<ScreenState>): void {
-		if (part.controls === false) this.#controlTurn++;
+		if (part.controls === false) {
+			this.#controlTurn++;
+			this.#hold(letGo());
+		}
 		this.#state = { ...this.#state, ...part };
 		this.#onChange(this.#state);
 	}
