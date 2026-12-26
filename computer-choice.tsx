@@ -22,6 +22,8 @@ export type Computer = {
 	readonly isOffline: boolean;
 	/** Someone shows it in this session already. */
 	readonly isOpen: boolean;
+	/** One of this page's tabs shows it: it is there already. */
+	readonly isOpenHere: boolean;
 };
 
 const SYSTEMS = { macos: "macOS", windows: "Windows" } as const;
@@ -43,15 +45,21 @@ export function ComputerChoice({
 	return (
 		<div className={styles.choice} data-screen-choice="">
 			{computers.length === 0 ? <RowNote>{t("noScreens")}</RowNote> : <RowHeading>{t("chooseTitle")}</RowHeading>}
+			{computers.length > 0 && computers.every(({ isOpenHere }) => isOpenHere) ? (
+				<RowNote>{t("allOpen")}</RowNote>
+			) : null}
 			<RowList>
-				{computers.map(({ machine, name, system, isOffline, isOpen }) => (
+				{computers.map(({ machine, name, system, isOffline, isOpen, isOpenHere }) => (
 					<ChoiceRow
 						Icon={ComputerIcon}
 						data={{ "data-screen-machine": machine }}
-						description={[SYSTEMS[system], isOffline ? t("offline") : isOpen ? t("openHere") : ""]
+						description={[
+							SYSTEMS[system],
+							isOffline ? t("offline") : isOpenHere ? t("openTab") : isOpen ? t("openHere") : "",
+						]
 							.filter((word) => word !== "")
 							.join(" · ")}
-						disabled={isOffline}
+						disabled={isOffline || isOpenHere}
 						key={machine}
 						name={name}
 						onChoose={() => onPick(machine)}

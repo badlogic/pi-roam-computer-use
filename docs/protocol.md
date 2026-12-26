@@ -133,6 +133,12 @@ of every stream that has the control:
   it. What goes up is never late, and a move is left out alone. Whatever this stream sent after a lost one goes with it,
   and nothing of it counts until the plugin sends a release: a word is not typed without the click it was meant to follow.
   Typing that waits for the same viewer's own typing right before it may be done late: it goes to the same place.
+- `{ ignored: "no_control", message }`: input came though nobody controls the view: it goes nowhere. Said once until control is
+  given.
+- `{ caret: [x, y] }`: where the text cursor is, as places in input: to who controls the view, where the app in front says it.
+- `{ pointer: [x, y], shape }`: the computer's own pointer is there now, or looks different; to every viewer. `shape`: `arrow`,
+  `text`, `hand`, or where a window can be made larger `ew`, `ns`, `nwse`, `nesw`. It is in the picture too: a viewer whose
+  fingers move a pointer of its own draws that one by this.
 - `{ used }`: someone at the computer uses its own mouse or keyboard, or rests: a second after their last event, and never
   while they hold a button or key. It also comes with every `control` given, before the answer. While it is true nothing of
   any viewer counts, and what they held comes up.

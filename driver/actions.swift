@@ -356,7 +356,7 @@ private func needInside(_ item: Element, _ target: Target) throws {
 
 private func needOnScreen(_ target: Target) throws {
 	if !target.window.onScreen {
-		throw Failure("not_on_screen", "this window is minimized or on another desktop: clicks do not reach it")
+		throw Failure("not_on_screen", "This window is minimized, or on another desktop than the one shown: a click at a place can't reach it. press and type by element still work where the app names them; else someone has to bring the window to the desktop in front.")
 	}
 }
 

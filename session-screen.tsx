@@ -18,10 +18,10 @@ import {
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
-import { type SidePartProps, type SideTabNameProps, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
+import type { SidePartProps, SideTabNameProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { type Computer, ComputerChoice } from "./computer-choice.tsx";
-import { DesktopTab, noteTab, tabShowing } from "./desktop-tab.ts";
+import { noteTab, tabShowing } from "./desktop-tab.ts";
 import { messages } from "./messages.ts";
 import { type ScreenTab, SessionScreens, TabId } from "./own.ts";
 import { OpenScreen } from "./screen-view.tsx";
@@ -91,7 +91,6 @@ function Pane({
 	const shown =
 		screens.kind === "ready" ? screens.held.data.tabs.rows.find((row) => row.tab === tab)?.machine : undefined;
 	useEffect(() => (shown === undefined ? undefined : noteTab(tab, session, shown)), [tab, session, shown]);
-	const side = useSessionSide();
 	/** Closed for everyone: it is not there again by itself for who may use it. */
 	const [isClosed, setClosed] = useState(false);
 	if (screens.kind === "unavailable" || machines.kind === "unavailable") return <NotAvailable />;
@@ -120,12 +119,7 @@ function Pane({
 				error={error}
 				isLeft={isClosed}
 				look={() => overlap((ctx) => plain.computers({}, ctx))}
-				onPick={(machine) => {
-					// One that is open already comes to the front.
-					const other = tabShowing(machine, session, tab);
-					if (other !== undefined && side !== undefined) side.open(DesktopTab, other);
-					else show({ machine, display: 0, label: "" });
-				}}
+				onPick={(machine) => show({ machine, display: 0, label: "" })}
 				isOpenHere={(machine) => tabShowing(machine, session, tab) !== undefined}
 				open={open}
 				rows={rows}
@@ -198,7 +192,16 @@ function NewTab({
 		const row = rows.find((one) => one.machine === machine);
 		if (row === undefined || system === null || system === "none") return [];
 		const isOffline = row.status === "unavailable";
-		return [{ machine, name: row.name, system, isOffline, isOpen: open.includes(machine) }];
+		return [
+			{
+				machine,
+				name: row.name,
+				system,
+				isOffline,
+				isOpen: open.includes(machine),
+				isOpenHere: isOpenHere(machine),
+			},
+		];
 	});
 	// The one the session works on first.
 	computers?.sort((a, b) => Number(b.machine === own) - Number(a.machine === own));

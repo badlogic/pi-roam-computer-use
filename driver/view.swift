@@ -149,8 +149,8 @@ private func newEncoder(_ type: CMVideoCodecType, width: Int, height: Int) -> VT
 
 /// The display a request wants to see, and where that is on the screen, in points.
 private func source(_ request: Request) throws -> (SCContentFilter, CGRect) {
-	let content = try waitFor {
-		try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+	let content = try insisting {
+		try waitFor { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
 	}
 	let wanted = request.display.map(CGDirectDisplayID.init) ?? CGMainDisplayID()
 	guard let display = content.displays.first(where: { $0.displayID == wanted }) else {
@@ -159,6 +159,9 @@ private func source(_ request: Request) throws -> (SCContentFilter, CGRect) {
 	return (SCContentFilter(display: display, excludingWindows: []), CGDisplayBounds(wanted))
 }
 
+/// How long a capture that began may take to its first picture, and how often it begins anew without one.
+private let firstPicture: TimeInterval = 1.5
+private let mostBeginnings = 4
 /// How long a rectangle is quiet before it is sent sharp.
 private let quiet: TimeInterval = 0.25
 /// The largest still, in pixels: a picture of the computer's shows whole in many of them, and nothing waits long for one.
@@ -169,6 +172,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	let area: CGRect
 	let hands: Hands
 	private let caret: CaretWatch
+	private let pointer: PointerWatch
 	private(set) var width = 0
 	private(set) var height = 0
 	private let id: UInt32
@@ -198,6 +202,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var round = 0
 	private var timer: DispatchSourceTimer?
 	private var stopped = false
+	/// Since when the capture runs that has given no picture yet, and how often it began anew for that in a row.
+	private var started: Date?
+	private var beginnings = 0
 
 	fileprivate init(
 		_ id: UInt32, _ filter: SCContentFilter, _ area: CGRect, _ format: Format, _ type: CMVideoCodecType,
@@ -209,6 +216,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		self.area = area
 		hands = Hands(over: area)
 		caret = CaretWatch(over: area)
+		pointer = PointerWatch(over: area)
 		self.format = format
 		self.type = type
 		queue = DispatchQueue(label: "view \(id)", qos: .userInteractive)
@@ -227,15 +235,17 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			size(width, height)
 			try makeEncoder()
 		}
-		try capture()
+		try insisting { try capture() }
 		queue.async { [self] in
 			guard !stopped else { return }
 			let timer = DispatchSource.makeTimerSource(queue: queue)
 			timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
 			timer.setEventHandler { [weak self] in
 				self?.lookAtLock()
+				self?.lookAtStart()
 				self?.sharpen()
 				self?.lookAtCaret()
+				self?.lookAtPointer()
 			}
 			timer.resume()
 			self.timer = timer
@@ -253,10 +263,28 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			return stream
 		}
 		guard let stream else { return }
-		try waitFor { [self] in
-			try await stream.startCapture()
-			if !isWanted(stream) { try? await stream.stopCapture() }
+		do {
+			try waitFor { [self] in
+				try await stream.startCapture()
+				if !isWanted(stream) { try? await stream.stopCapture() }
+			}
+		} catch {
+			// It may start late after all: nobody wants it then.
+			queue.sync { if self.stream === stream { self.stream = nil } }
+			stream.stopCapture { _ in }
+			throw error
 		}
+		queue.sync { if self.stream === stream { started = Date() } }
+	}
+
+	/// A capture that began gives its first picture at once. Sometimes none comes, while other programs capture too: then it
+	/// begins anew.
+	private func lookAtStart() {
+		guard let since = started, latest == nil, !stopped, !locked, Date().timeIntervalSince(since) > firstPicture else {
+			return
+		}
+		started = nil
+		DispatchQueue.global(qos: .userInitiated).async { [self] in captureAgain("macOS gives no picture of the screen") }
 	}
 
 	private func isWanted(_ stream: SCStream) -> Bool { queue.sync { self.stream === stream } }
@@ -300,6 +328,12 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			dropCapture()
 			output.send(.event, id, ["locked": true])
 		}
+	}
+
+	/// Tells where the pointer is and what it looks like: it is in the picture too, but later.
+	private func lookAtPointer() {
+		guard !stopped, !locked, latest != nil, let news = pointer.look() else { return }
+		output.send(.event, id, news)
 	}
 
 	/// Tells who controls the screen where the text cursor is, as places in input are told.
@@ -394,6 +428,8 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		if let before = latest { dirty = differing(picture, before.picture, in: dirty) }
 		if screenLocked() { return locks() }
 		latest = (picture, machMicroseconds(about[.displayTime] as? UInt64))
+		started = nil
+		beginnings = 0
 		changed = joined(changed + dirty)
 		encode()
 	}
@@ -413,16 +449,23 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 
 	/// Captures anew, tried three times; `why` is what the viewer hears when it does not come back.
 	private func captureAgain(_ why: String) {
-		for turn in 1...3 {
+		let isHopeless = queue.sync { () -> Bool in
+			beginnings += 1
+			return beginnings > mostBeginnings
+		}
+		for turn in 1...3 where !isHopeless {
 			do {
 				let found = try findAgain()
 				queue.sync {
+					stream?.stopCapture { _ in }
 					stream = nil
+					started = nil
 					filter = found
 					latest = nil
 					wantsKey = true
 				}
-				return try capture()
+				try insisting { try capture() }
+				return
 			} catch { usleep(useconds_t(turn) * 300_000) }
 			if queue.sync(execute: { stopped || locked }) { return }
 		}

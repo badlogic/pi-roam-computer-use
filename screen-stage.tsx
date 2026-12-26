@@ -60,6 +60,9 @@ const FILLER = "\u200b";
  * whether they control it or not, `resized` that it shows larger. `over` lies on the picture and moves with it, given how
  * much it is zoomed.
  */
+/** So long after the person moved it their pointer is where they put it, whatever the computer says. */
+const OWN_MS = 800;
+
 /** How often it is looked again whether a finger that trembled holds still now. */
 const LOOK_MS = 50;
 
@@ -68,6 +71,8 @@ export type StageHandle = {
 	/** Fills the height with it, or shows all of it again. */
 	fit(): void;
 	isFitted(): boolean;
+	/** The computer's own pointer is at `at` now, and looks like `shape`. */
+	moved(at: Spot, shape: string): void;
 	/** Presses the left button where the pointer is, or lets it go. */
 	hold(isDown: boolean): void;
 };
@@ -127,6 +132,9 @@ export function ScreenStage({
 	const picture = useRef<HTMLDivElement>(null);
 	/** Where the person's pointer is, by the last they did here; drawn while fingers move it. */
 	const pointer = useRef<Spot>({ x: 0.5, y: 0.5 });
+	const ownMove = useRef(Number.NEGATIVE_INFINITY);
+	const drawnPointer = useRef<HTMLDivElement>(null);
+	const fingersDown = useRef(new Set<number>());
 	/** Where they clicked last: what they type goes there. */
 	const clicked = useRef<Spot>(undefined);
 	// A larger zoom shows more of the picture's pixels: the computer sends them, once it rests.
@@ -161,6 +169,13 @@ export function ScreenStage({
 		() => ({
 			fit: () => zoomed.fit(clicked.current ?? pointer.current),
 			isFitted: () => zoomed.isFitted,
+			moved: (at, shape) => {
+				if (drawnPointer.current !== null) drawnPointer.current.dataset.shape = shape;
+				// What it says of the person's own moves comes late: only another's count.
+				if (fingersDown.current.size > 0 || performance.now() - ownMove.current < OWN_MS) return;
+				pointer.current = at;
+				if (drawnPointer.current?.hidden === false) drawPointer(drawnPointer.current, at);
+			},
 			hold: (isDown) => {
 				if (isDown) use();
 				input(press(0, isDown, 1, pointer.current));
@@ -212,10 +227,10 @@ export function ScreenStage({
 		}
 	};
 	const [holds, setHolds] = useState(false);
-	const drawnPointer = useRef<HTMLDivElement>(null);
 	/** Puts the person's pointer at `at`, there and here. */
 	const pointTo = (at: Spot) => {
 		pointer.current = at;
+		ownMove.current = performance.now();
 		drawPointer(drawnPointer.current, at);
 		const box = canvas.current!.getBoundingClientRect();
 		near({ x: box.left + at.x * box.width, y: box.top + at.y * box.height });
@@ -281,7 +296,6 @@ export function ScreenStage({
 	const [pad] = useState(() => new Trackpad((what) => doPadAct.current(what)));
 	/** Whether the fingers down now are the trackpad's: decided by the first, whatever changes meanwhile. */
 	const onPad = useRef(false);
-	const fingersDown = useRef(new Set<number>());
 	/** The last thing on the picture was a finger, not a mouse; on a phone it will be one. */
 	const [byFinger, setByFinger] = useState(() => matchMedia("(pointer: coarse)").matches);
 	const showsPointer = mayUse && isTrackpad && byFinger;

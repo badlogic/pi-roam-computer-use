@@ -118,16 +118,14 @@ it("is one tab however often it is pressed, comes back with the page, and is gon
 	await showScreen();
 	assert.deepEqual(await titles(), ["Chat", "This device"]);
 
-	// The same computer again leads to its tab.
+	// The same computer again: it has its tab, and the list says so.
 	await add();
-	await b.wait(`document.querySelector("[data-screen-choice] [data-screen-machine]") !== null`);
-	await b.evaluate(
-		`(document.querySelector("[data-screen-machine] button") ?? document.querySelector("[data-screen-machine]")).click()`,
-	);
-	await until(
-		async () => (await b.evaluate(`document.querySelectorAll('[role="tab"]')[1].ariaSelected`)) === "true",
-		"the first tab in front",
-	);
+	assert.deepEqual(await choice(), ["This device"]);
+	const list = await b.text("[data-screen-choice]");
+	assert.match(list, /Every computer has its tab already.*open in a tab/s);
+	await pick("This device");
+	await rest(300);
+	assert.equal(await inFront(), "Remote desktop");
 
 	const close = `document.querySelector("[data-coding-chip-close]")`;
 	while ((await titles()).length > 1) {

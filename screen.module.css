@@ -121,6 +121,26 @@
 .own[data-holds="true"] {
 	transform: scale(calc(1.3 / var(--zoom, 1)));
 }
+.edge {
+	display: none;
+	position: absolute;
+	inset: -12px auto auto -12px;
+}
+.own:is([data-shape="ew"], [data-shape="ns"], [data-shape="nwse"], [data-shape="nesw"]) > svg {
+	display: none;
+}
+.own:is([data-shape="ew"], [data-shape="ns"], [data-shape="nwse"], [data-shape="nesw"]) > .edge {
+	display: block;
+}
+.own[data-shape="ns"] > .edge {
+	rotate: 90deg;
+}
+.own[data-shape="nwse"] > .edge {
+	rotate: 45deg;
+}
+.own[data-shape="nesw"] > .edge {
+	rotate: -45deg;
+}
 .own path {
 	fill: #fff;
 	stroke: #111;

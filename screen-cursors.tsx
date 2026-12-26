@@ -53,6 +53,10 @@ export function OwnPointer({
 			<svg aria-hidden="true" height="24" viewBox="0 0 14 20" width="17">
 				<path d="M1 1v15l4-3.6L7.6 19l2.6-1.1L7.6 11.6H13z" />
 			</svg>
+			{/* Over a window's edge: which way that goes. */}
+			<svg aria-hidden="true" className={styles.edge} height="24" viewBox="0 0 24 24" width="24">
+				<path d="M2 12l5.5-5v3.2h9V7L22 12l-5.500 5v-3.200h-9V17z" />
+			</svg>
 		</div>
 	);
 }

@@ -134,6 +134,7 @@ export function OpenScreen({
 			},
 			() => kept(),
 			first(),
+			(at, shape) => stage.current?.moved(at, shape),
 		);
 		session.current = opened;
 		opened.start();

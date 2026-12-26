@@ -2,6 +2,25 @@
 import Cocoa
 import ScreenCaptureKit
 
+/// macOS's capture gave no answer in time: it is asked again, as it answers the next one while others capture too.
+struct NoAnswer: Error {}
+
+/// How long macOS's capture gets for one answer, and how often it is asked.
+private let patience = 2
+private let attempts = 3
+
+/// Does `work`, which asks macOS's capture, and again when no answer comes; after the last one that failed the driver may
+/// have to end (`captureHangs`).
+func insisting<T>(_ work: () throws -> T) throws -> T {
+	for _ in 1..<attempts {
+		do { return try work() } catch is NoAnswer { if requests.stops { throw stopped() } }
+	}
+	do { return try work() } catch is NoAnswer {
+		captureHangs()
+		throw Failure("failed", "no picture from macOS within \(patience * attempts) s, asked \(attempts) times")
+	}
+}
+
 /// Runs `work` and waits for it: requests run one after the other.
 func waitFor<T>(_ work: @escaping () async throws -> T) throws -> T {
 	let done = DispatchSemaphore(value: 0)
@@ -10,10 +29,9 @@ func waitFor<T>(_ work: @escaping () async throws -> T) throws -> T {
 		do { result = .success(try await work()) } catch { result = .failure(error) }
 		done.signal()
 	}
-	if done.wait(timeout: .now() + 5) == .timedOut {
+	if done.wait(timeout: .now() + .seconds(patience)) == .timedOut {
 		task.cancel()
-		captureHangs()
-		throw Failure("failed", "no picture from macOS within 5 s")
+		throw NoAnswer()
 	}
 	unanswered = 0
 	return try result.get()
@@ -34,8 +52,8 @@ private var captured: [CGWindowID: SCWindow] = [:]
 
 func capturable(_ window: Window) throws -> SCWindow {
 	if let known = captured[window.id], known.frame.size == window.frame.size { return known }
-	let content = try waitFor {
-		try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+	let content = try insisting {
+		try waitFor { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
 	}
 	captured = Dictionary(content.windows.map { ($0.windowID, $0) }) { first, _ in first }
 	guard let found = captured[window.id] else { throw Failure("no_window", "macOS gives no picture of this window") }
@@ -65,12 +83,17 @@ func picture(of target: Target, _ request: Request) throws -> (fields: Fields, b
 	configuration.showsCursor = false
 	configuration.ignoreShadowsSingleWindow = true
 	configuration.scalesToFit = true
-	if part != whole { configuration.sourceRect = part }
 	let take = {
 		if screenLocked() { throw lockedMeanwhile() }
 		let filter = SCContentFilter(desktopIndependentWindow: try capturable(window))
-		return try waitFor {
-			try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+		// A window that belongs to another, as a list of suggestions, is given with that one around it: its own part of that.
+		let given = filter.contentRect
+		let inset = CGPoint(x: window.frame.minX - given.minX, y: window.frame.minY - given.minY)
+		let isInside = given.width > window.frame.width + 1 || given.height > window.frame.height + 1
+		if isInside { configuration.sourceRect = part.offsetBy(dx: inset.x, dy: inset.y) }
+		else if part != whole { configuration.sourceRect = part }
+		return try insisting {
+			try waitFor { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) }
 		}
 	}
 	let image: CGImage

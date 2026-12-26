@@ -124,6 +124,7 @@ export class ScreenSession {
 	#hidden: ReturnType<typeof setTimeout> | undefined;
 	#isFront = true;
 	readonly #onAway: () => void;
+	readonly #onPointer: (at: Spot, shape: string) => void;
 	#again: ReturnType<typeof setTimeout> | undefined;
 	/** Someone at the computer stopped the pictures: only the person here asks for them again. */
 	#stoppedThere = false;
@@ -154,7 +155,10 @@ export class ScreenSession {
 		/** Before its picture goes because nobody looks at it: the last moment to keep one. */
 		onAway: () => void = () => {},
 		display?: number,
+		/** The computer's own pointer is there now, and looks like that. */
+		onPointer: (at: Spot, shape: string) => void = () => {},
 	) {
+		this.#onPointer = onPointer;
 		this.#onAway = onAway;
 		if (display !== undefined) this.#state = { ...this.#state, display };
 		this.#canvas = canvas;
@@ -172,13 +176,16 @@ export class ScreenSession {
 			onVideo: (view, body) => this.#take({ view, kind: "video", body }),
 			onStill: (view, body) => this.#take({ view, kind: "still", body }),
 			onPoint: (person, at) => this.#pointed(person, at),
-			onEvent: (view, { stopped, byPerson, locked, controls, people, dropped, caret }) => {
+			onEvent: (view, { stopped, byPerson, locked, controls, people, dropped, caret, pointer, shape }) => {
 				if (people !== undefined) this.#change({ people });
 				if (dropped !== undefined) this.#droppedFor(dropped);
 				if (this.#view.kind === "shown" && view !== 0 && view !== this.#view.number) return;
 				// Taken away, or given for another view by the server.
 				if (controls !== undefined || locked === true) this.#change({ controls: controls === true });
 				if (locked !== undefined) this.#lock(locked);
+				if (pointer !== undefined) {
+					this.#onPointer({ x: pointer[0] / 65_535, y: pointer[1] / 65_535 }, shape ?? "arrow");
+				}
 				if (caret !== undefined) this.#change({ caret: { x: caret[0] / 65_535, y: caret[1] / 65_535 } });
 				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
 			},
