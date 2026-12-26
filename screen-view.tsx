@@ -105,6 +105,8 @@ export function OpenScreen({
 	const isTyping = useKeyboardUp(isTouch);
 	/** The left button is held down by the button for it: for a drag without holding still first. */
 	const [isHeld, setHeld] = useState(false);
+	/** Whether it was down there at the last news: once it came up, by whatever, the button for it is out too. */
+	const before = useRef(false);
 	const kept = useEffectEvent(() => keepPicture(canvas.current, last.current));
 	const first = useEffectEvent(() => display);
 	const runOf = useEffectEvent(() => overlap);
@@ -123,12 +125,10 @@ export function OpenScreen({
 			shown,
 			(next) => {
 				setState(next);
+				const was = before.current;
+				before.current = next.holds === true;
 				if (next.link === "closed") closed();
-				if (
-					(!next.controls && !next.taking) ||
-					next.dropped?.why === "expired" ||
-					next.dropped?.why === "computer"
-				) {
+				if ((!next.controls && !next.taking) || next.dropped !== undefined || (was && next.holds !== true)) {
 					setHeld(false);
 				}
 			},

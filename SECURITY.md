@@ -24,6 +24,9 @@ someone can do that they should not, how, and with which version of the plugin a
   button or key is down. On Windows from the driver's start to its end, so also while only agents use it: it remembers when the
   last one came, and which keys and buttons are down until they come up. While a program run as administrator is in front
   Windows tells it only that something was used, and when. What is typed is neither kept nor sent.
+- **What it asks macOS besides.** For an agent's action: when mouse and keyboard were last used, and whether a mouse button is
+  down. While someone controls the screen: where the text cursor is in the app in front, its place alone, so a phone can keep
+  it in sight.
 
 A way around one of these is a vulnerability.
 

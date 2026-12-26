@@ -250,6 +250,10 @@ tried: a real PC, any graphics card's encoder, a view that comes back once the s
 size, several displays, scaling other than 100 %, a touchpad, a touch screen, a left-handed mouse, a keyboard layout other
 than US English, Remote Desktop, Windows 10 (the driver starts from version 2004 on), Windows on ARM.
 
+**The Windows driver is a version behind the Mac's.** On a phone the place you type in is not kept in sight over the keyboard,
+the pointer shows no window's edge and begins in the middle, agents don't hear whether a click changed the picture, and over
+a long line scrolling is less smooth.
+
 What is left on the PC: the driver, one file in `%LOCALAPPDATA%\Pi\badlogic.mac-cu\`, ended and replaced as on a Mac.
 
 ## What is left on the Mac

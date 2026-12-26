@@ -60,6 +60,7 @@ export class OpenScreens {
 
 	/** A page has pictures now, or no longer (`Shower.shows`). */
 	changed(): void {
+		for (const page of [...this.#pages.keys()]) page.look();
 		for (const changed of this.#watchers) changed();
 	}
 

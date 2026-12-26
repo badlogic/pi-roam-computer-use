@@ -156,17 +156,31 @@ describe("someone who may only read,", () => {
 	async function asked(watching: PlainPage) {
 		const before = (await log()).length;
 		const answer = await watching.ask({ do: "view", codecs: ["h264"], width: 640, height: 360 });
-		return [answer.failed, (await log()).length - before, watching.state.code];
+		// What it hears late of the others' pictures, as their end, is none of theirs.
+		const heard = (await log()).slice(before).filter((line) => /^(slow )?view|^control/.test(line));
+		return [answer.failed, heard, watching.state.code];
 	}
+
+	it("has no pictures any more once whoever showed them looks away", async () => {
+		const shows = await page(await owner(server, context));
+		await shows.view();
+		const watching = await page(await ann("viewer"));
+		await watching.view();
+		await until(() => watching.state.pictures > 3, "the pictures");
+		await shows.ask({ do: "unview" });
+		const ended = async () => (await log()).filter((line) => line === "unview").length;
+		await until(async () => (await ended()) === 2, "the end of theirs too");
+		assert.deepEqual(await asked(watching), [true, [], 0]);
+	});
 
 	it("starts no pictures the person at the computer stopped, or that nobody asked for", async () => {
 		const shows = await page(await owner(server, context));
 		const watching = await page(await ann("viewer"));
-		assert.deepEqual(await asked(watching), [true, 0, 0]);
+		assert.deepEqual(await asked(watching), [true, [], 0]);
 		await shows.view();
 		await news({ stopped: "The user stopped the stream", byPerson: true });
 		await until(() => shows.events.some(({ byPerson }) => byPerson === true), "the news of it");
-		assert.deepEqual(await asked(watching), [true, 0, 0]);
+		assert.deepEqual(await asked(watching), [true, [], 0]);
 		await shows.view();
 		await watching.view();
 		await until(() => watching.state.pictures > 3, "the pictures");

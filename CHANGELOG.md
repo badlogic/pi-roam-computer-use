@@ -23,14 +23,16 @@ The repository is called `pi-roam-computer-use` now; the old address leads there
 - On a phone: hold still for a moment to drag, or use the pin that holds the mouse button; the finger that stays after a
   pinch moves the picture; the place you type in stays in sight over the keyboard; the pointer begins where the computer's
   is, and shows where a window can be made larger.
+- Of these, the text cursor's place and the pointer's place and shape need the Mac's driver; Windows' follows.
 - Pictures that do not come are asked for again, and the page says why.
-- For agents: a click where the app names nothing says whether the picture changed, a window can be named by its number as a
+- For agents, on a Mac: a click where the app names nothing says whether the picture changed, a window can be named by its number as a
   number, and an app that comes to the front by itself is sent back.
 
 ### Fixed
 
 - A shortcut from a phone could leave Command or Shift held down on the Mac, which then kept everyone out.
 - A capture that macOS does not start begins anew. A list of suggestions is pictured by itself, at its own size.
+- Who may only read has no pictures any more once whoever showed them looks away.
 - Only someone who may use the computer brings back pictures that the person there stopped.
 
 ## [0.3.2]

@@ -8,7 +8,7 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/badlogic/pi-roam-mac-cu.git"
+		"url": "git+https://github.com/badlogic/pi-roam-computer-use.git"
 	},
 	"type": "module",
 	"exports": {

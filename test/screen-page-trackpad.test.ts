@@ -134,6 +134,27 @@ describe("a trackpad on a phone", () => {
 		},
 	);
 
+	for (const [name, end] of [
+		["a tap", "touchEnd"],
+		["a finger the phone takes away", "touchCancel"],
+	] as const)
+		it(`shows the pin held only while the button is down there: ${name}`, BROWSER, async () => {
+			await openScreen(PHONE);
+			await showScreen();
+			await takeControl(true);
+			const b = page.browser;
+			const stage = await b.box("[data-screen-stage]");
+			const at = { x: stage.x + 120, y: stage.y + 400 };
+			await b.click("[data-screen-hold]");
+			await until(async () => (await buttons()).at(-1) === "000101", "the button down");
+			await touch("touchStart", at);
+			if (end === "touchCancel") await touch("touchMove", { x: at.x + 20, y: at.y });
+			await touch(end);
+			await until(async () => (await inputs()).some((hex) => hex === "07" || hex.startsWith("020000")), "it up");
+			await b.wait(`document.querySelector("[data-screen-hold]").getAttribute("aria-pressed") === "false"`);
+			assert.deepEqual(b.errors, []);
+		});
+
 	it("drags with the button held by the pin beside the picture, until that is pressed again", BROWSER, async () => {
 		await openScreen(PHONE);
 		await showScreen();

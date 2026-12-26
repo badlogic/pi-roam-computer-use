@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { DESKTOP, owner, person } from "@earendil-works/pi-roam/v1/testing";
 import { encodePoint, SessionScreens, type TabId } from "../own.ts";
@@ -157,4 +158,34 @@ it("shows another person's pointer with their name, and tells what they kept fro
 	await b.wait(`document.querySelector("[data-screen-cursor]") === null`);
 	await b.wait(`document.querySelector("[data-screen-stage]").dataset.alone === "true"`);
 	assert.deepEqual(b.errors, []);
+});
+
+it("leaves a tab at its computer when someone comes who may not use that one", BROWSER, async () => {
+	await openScreen(DESKTOP, (server, ctx) => person(server, { name: "Ann" }, ctx), {
+		second: "Windows VM",
+		role: "editor",
+	});
+	const { server } = page;
+	const link = await server.client(await owner(server, context), context);
+	const workspace = session as unknown as WorkspaceId;
+	const two = "two" as TabId;
+	const second = await link.root(async (ctx) => {
+		const machines = await (await ctx.get(Machines, { workspace })).machines.watch(ctx);
+		const other = machines.value.rows.find((row) => row.machine !== machine)!.machine;
+		await machines.stop();
+		await (await ctx.get(SessionScreens, { session })).show({ tab: two, machine: other, display: 0, label: "" }, ctx);
+		const place = withTicks(await ctx.get(Workspace, { workspace }), "share")!;
+		await place.setRole({ party: { kind: "person", person: page.as.person }, role: "none", thing: other }, ctx);
+		return other;
+	}, context);
+	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.desktop/two`);
+	await page.browser.wait(`document.querySelector("[data-screen-choice] [data-screen-machine]") !== null`);
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	const rows = await link.root(async (ctx) => {
+		const tabs = await (await ctx.get(SessionScreens, { session })).tabs.watch(ctx);
+		const { rows } = tabs.value;
+		await tabs.stop();
+		return rows;
+	}, context);
+	assert.equal(rows.find(({ tab }) => tab === two)?.machine, second);
 });

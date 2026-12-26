@@ -379,6 +379,10 @@ class Viewer implements Member, Seat, Shower {
 			this.#rooms.screens.note(this, right === "control");
 			// Who only reads sees what others show.
 			if (right === "read" && !this.#rooms.screens.isOpen(this.session, this.machine)) this.closed();
+			else if (right === "read" && this.shows && !this.#rooms.screens.isShown(this.session, this.machine)) {
+				this.#endStream();
+				this.#answer(KIND.event, 0, { stopped: "nobody shows it now" });
+			}
 		}
 		clearTimeout(this.#doubt);
 		this.#doubt = undefined;

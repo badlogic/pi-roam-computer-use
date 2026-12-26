@@ -40,6 +40,8 @@ export type ScreenState = {
 	readonly controlProblem?: Problem;
 	/** Who else has this computer's screen open. */
 	readonly people: readonly Person[];
+	/** The left button is down there, of what this page did. */
+	readonly holds?: boolean;
 	/** Something the person just did was left out: why, and for whom where someone else was in the way. */
 	readonly dropped?: { readonly why: Why | "long" | "slow"; readonly by: string };
 };
@@ -335,6 +337,11 @@ export class ScreenSession {
 		if (type === 7) for (const held of Object.values(this.#held)) held.clear();
 		if (type === 2) this.#held.buttons[third === 0 ? "delete" : "add"](second!);
 		if (type === 4) this.#held.keys[second === 0 ? "delete" : "add"](third! | (fourth! << 8));
+		const holds = this.#held.buttons.has(0);
+		if (holds !== (this.#state.holds ?? false)) {
+			this.#state = { ...this.#state, holds };
+			this.#onChange(this.#state);
+		}
 		clearInterval(this.#holding);
 		if (this.#held.buttons.size + this.#held.keys.size === 0) return;
 		this.#holding = setInterval(() => {

@@ -117,7 +117,7 @@ function Pane({
 		return (
 			<NewTab
 				error={error}
-				isLeft={isClosed}
+				isLeft={isClosed || shows !== undefined}
 				look={() => overlap((ctx) => plain.computers({}, ctx))}
 				onPick={(machine) => show({ machine, display: 0, label: "" })}
 				isOpenHere={(machine) => tabShowing(machine, session, tab) !== undefined}

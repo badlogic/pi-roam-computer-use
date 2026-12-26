@@ -41,7 +41,7 @@ const inFront = () =>
 
 /** Whether this Pi Roam opens another tab for each pick from "+": 1.12 and older lead to the one there is. */
 const area = new URL("../node_modules/@earendil-works/pi-roam/plugins/coding/area-moves.ts", import.meta.url);
-const HAS_TABS = readFileSync(area, "utf8").includes('.tabs === "each"');
+const HAS_TABS = readFileSync(area, "utf8").includes('entry!.tabs === "each"');
 const TWO = HAS_TABS ? BROWSER : { skip: "this Pi Roam opens one tab only" };
 
 it("opens two computers from the list, one tab each, and closes one for good", TWO, async () => {
@@ -124,13 +124,15 @@ it("is one tab however often it is pressed, comes back with the page, and is gon
 	assert.deepEqual(await titles(), ["Chat", "This device"]);
 
 	// The same computer again: it has its tab, and the list says so.
-	await add();
-	assert.deepEqual(await choice(), ["This device"]);
-	const list = await b.text("[data-screen-choice]");
-	assert.match(list, /Every computer has its tab already.*open in a tab/s);
-	await pick("This device");
-	await rest(300);
-	assert.equal(await inFront(), "Remote desktop");
+	if (HAS_TABS) {
+		await add();
+		assert.deepEqual(await choice(), ["This device"]);
+		const list = await b.text("[data-screen-choice]");
+		assert.match(list, /Every computer has its tab already.*open in a tab/s);
+		await pick("This device");
+		await rest(300);
+		assert.equal(await inFront(), "Remote desktop");
+	}
 
 	const close = `document.querySelector("[data-coding-chip-close]")`;
 	while ((await titles()).length > 1) {
