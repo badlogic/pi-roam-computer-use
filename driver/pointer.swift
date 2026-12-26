@@ -31,8 +31,6 @@ final class PointerWatch {
 	private let area: CGRect
 	private var last: (at: CGPoint, shape: String) = (.zero, "")
 	private var turn = 0
-	/// The picture looked at last and its name: one is taken apart only when it is another.
-	private var seen: (size: NSSize, spot: NSPoint, shape: String)?
 
 	init(over area: CGRect) { self.area = area }
 
@@ -52,9 +50,7 @@ final class PointerWatch {
 
 	private func shapeNow() -> String {
 		guard let cursor = NSCursor.currentSystem else { return "arrow" }
-		if let seen, seen.size == cursor.image.size, seen.spot == cursor.hotSpot { return seen.shape }
-		let shape = picture(of: cursor).flatMap { shapes[$0] } ?? "arrow"
-		seen = (cursor.image.size, cursor.hotSpot, shape)
-		return shape
+		// By its picture each time: a window's edge and its corner have cursors of one size.
+		return picture(of: cursor).flatMap { shapes[$0] } ?? "arrow"
 	}
 }

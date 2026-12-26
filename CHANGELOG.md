@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.1]
+
+### Fixed
+
+- On a Mac, Shift, Control, Option or Command held by itself stays down until it is let go, also while other keys are pressed,
+  and clicks and scrolling count with it.
+- On a Mac, the pointer shows the right shape at a window's corner after its edge.
+- A Mac's display that sleeps and can't be woken ends the live view alone, not what agents do there meanwhile.
+
 ## [0.5.0]
 
 ### Changed

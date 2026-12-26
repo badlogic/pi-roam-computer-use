@@ -460,6 +460,38 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
+	it("leaves a modifier down that is held by itself, whatever is pressed and clicked meanwhile", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		const [SHIFT, SHIFT_KEY, ARROW] = [1, 0xe1, 0x4f];
+		for (const record of [
+			pressKey(SHIFT_KEY, true, SHIFT),
+			pressKey(ARROW, true, SHIFT),
+			pressKey(ARROW, false, SHIFT),
+			press(0, true, 1, { x: 0.5, y: 0.5 }),
+			press(0, false, 1, { x: 0.5, y: 0.5 }),
+			pressKey(SHIFT_KEY, false, 0),
+		])
+			driver.send(KIND.input, id, record);
+		const isUp = () => driver.posted.length > 2 && driver.posted.at(-1)!.key === 56;
+		await until(isUp, "Shift let go");
+		const seen = driver.posted.filter(({ type }) => type !== 5);
+		assert.deepEqual(
+			seen.map(({ type, flags }) => [type, (Number(flags) & SHIFT) !== 0]),
+			[
+				[12, true],
+				[10, true],
+				[11, true],
+				[1, true],
+				[2, true],
+				[12, false],
+			],
+		);
+		return undefined;
+	});
+
 	it("has what is held let go by its second process when it is killed hard", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		start();

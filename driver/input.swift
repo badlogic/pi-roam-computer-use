@@ -239,6 +239,7 @@ final class Hands {
 		guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: pointer, mouseButton: which)
 		else { return }
 		if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
+		mark(event, with: keys)
 		post(event)
 	}
 
@@ -249,14 +250,16 @@ final class Hands {
 				scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -Int32(dy), wheel2: -Int32(dx), wheel3: 0)
 		else { return }
 		event.location = pointer
+		mark(event, with: keys)
 		post(event)
 	}
 
 	/// Presses `code` with the modifiers in `flags`, or lets both go. The modifiers that are not down yet go down and up as
 	/// keys, as at a keyboard: macOS takes one that is only a mark on another key as held, and nothing would let go of it.
+	/// A modifier pressed by itself is nobody's loan: it stays down until its own key comes up.
 	private func keyWith(_ flags: CGEventFlags, _ code: CGKeyCode, down: Bool) {
 		if down {
-			for (flag, modifier) in modifierKeys where flags.contains(flag) && !holds(flag) {
+			for (flag, modifier) in modifierKeys where flags.contains(flag) && !holds(flag) && sideOf[code] != flag {
 				lent.insert(modifier)
 				key(modifier, down: true)
 			}
@@ -270,15 +273,17 @@ final class Hands {
 	/// Whether a key of modifier `flag` is down, on either side.
 	private func holds(_ flag: CGEventFlags) -> Bool { keys.contains { sideOf[$0] == flag } }
 
+	/// Marks `event` with the modifiers among `held`: by what is held here, not by what macOS says is down. That may be the
+	/// state before the last event, and a modifier's way up that still carries another's mark would leave that one down.
+	private func mark(_ event: CGEvent, with held: Set<CGKeyCode>) {
+		let others = event.flags.subtracting([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+		event.flags = held.compactMap { sideOf[$0] }.reduce(others) { $0.union($1) }
+	}
+
 	private func key(_ code: CGKeyCode, down: Bool) {
 		guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
 		if down { keys.insert(code) }
-		// By what is held here, not by what macOS says is down: that may be the state before the last event, and a modifier's
-		// way up that still carries another's mark would leave that one down.
-		let modifiers = keys.filter { down || $0 != code }.compactMap { sideOf[$0] }
-		event.flags = modifiers.reduce(event.flags.subtracting([.maskShift, .maskControl, .maskAlternate, .maskCommand])) {
-			$0.union($1)
-		}
+		mark(event, with: keys.filter { down || $0 != code })
 		held(down) { post(event) }
 		if down { return }
 		keys.remove(code)

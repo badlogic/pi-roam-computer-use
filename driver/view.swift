@@ -481,7 +481,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			} catch { usleep(useconds_t(turn) * 300_000) }
 			if queue.sync(execute: { stopped || locked }) { return }
 		}
-		endViews(["stopped": isAsleep(display) ? displayAsleep : why])
+		// A display that sleeps is no fault of this process: it goes on for the agents' calls, and wakes it for the next view.
+		if isAsleep(display) { return endViews(["stopped": displayAsleep]) }
+		endViews(["stopped": why])
 		// macOS answers a new process where it no longer answers this one: the plugin starts one at the next use.
 		usleep(200_000)
 		end()
