@@ -29,6 +29,8 @@ pub trait World {
 	fn is_shown(&self) -> bool;
 	/// Whether what `act` goes to takes it from here: a program run as administrator does not.
 	fn takes(&self, act: &Act) -> bool;
+	/// Whether the person at the computer holds `what` themselves.
+	fn is_theirs(&self, what: Held) -> bool;
 	/// Does `act` over `area`; answers whether the computer took it.
 	fn perform(&self, act: &Act, area: &Area) -> bool;
 	/// Notes what is down, for whoever lets go of it when this process dies; answers whether they heard.
@@ -716,14 +718,16 @@ impl<W: World> Table<W> {
 		came
 	}
 
-	/// Lets what is owed come up, once it can.
+	/// Lets what is owed come up, once: when what it goes to takes it, and the person at the computer does not hold the same.
 	fn pay(&mut self) {
 		if self.owed.is_empty() {
 			return;
 		}
-		for what in std::mem::take(&mut self.owed) {
-			self.up(what, &Area::default());
-		}
+		let world = &self.world;
+		self.owed.retain(|what| {
+			let up = Act::Press(*what, false);
+			!world.takes(&up) || world.is_theirs(*what) || !world.perform(&up, &Area::default())
+		});
 		self.note(&[]);
 	}
 
@@ -931,6 +935,8 @@ mod tests {
 		locked: bool,
 		/// A program run as administrator takes keys, or presses.
 		elevated: bool,
+		/// What the person at the computer holds.
+		theirs: Vec<Held>,
 		/// Events the computer takes before it takes no more; `None`: all.
 		takes: Option<usize>,
 		deaf: bool,
@@ -960,6 +966,9 @@ mod tests {
 		}
 		fn takes(&self, act: &Act) -> bool {
 			!self.0.lock().unwrap().elevated || matches!(act, Act::Move { .. })
+		}
+		fn is_theirs(&self, what: Held) -> bool {
+			self.0.lock().unwrap().theirs.contains(&what)
 		}
 		fn perform(&self, act: &Act, _: &Area) -> bool {
 			let slow = self.0.lock().unwrap().slow;
@@ -1022,6 +1031,13 @@ mod tests {
 			assert!(grip.give(grip.asked(), &self.queue, [0, 0, 100, 100], &self.pc));
 			assert_eq!(news.recv(), Ok(News::Used(false)));
 			(grip, news)
+		}
+
+		/// Looks at the computer as often as said, with nothing to do.
+		fn look(&mut self, times: usize) {
+			for _ in 0..times {
+				self.table.give_way();
+			}
 		}
 
 		/// Does all that waits.
@@ -1164,6 +1180,36 @@ mod tests {
 		desk.pc.with(|state| (state.elevated, state.done) = (false, Vec::new()));
 		desk.table.give_way();
 		assert_eq!(desk.pc.done(), [UP]);
+	}
+
+	#[test]
+	fn what_is_owed_is_let_go_once_and_never_out_of_the_persons_hand() {
+		let mut desk = Desk::new();
+		let (grip, _news) = desk.viewer();
+		let left = Held::Button(0);
+		grip.input(CLICK.to_vec());
+		desk.work();
+		// Dragged over a program run as administrator, and let go there.
+		desk.pc.with(|state| state.elevated = true);
+		grip.input(vec![2, 0, 0, 1, 1, 0, 1, 0]);
+		desk.work();
+		let count = |desk: &Desk| {
+			desk.pc
+				.done()
+				.iter()
+				.filter(|act| **act == Act::Press(left, false))
+				.count()
+		};
+		let first = count(&desk);
+		desk.look(40);
+		assert_eq!(count(&desk), first, "nothing is sent while it is not taken");
+		desk.pc
+			.with(|state| (state.elevated, state.used, state.theirs) = (false, true, vec![left]));
+		desk.look(40);
+		assert_eq!(count(&desk), first, "the person drags");
+		desk.pc.with(|state| state.theirs.clear());
+		desk.look(40);
+		assert_eq!(count(&desk), first + 1, "then once");
 	}
 
 	#[test]

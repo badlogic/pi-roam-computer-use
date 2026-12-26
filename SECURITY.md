@@ -21,7 +21,8 @@ someone can do that they should not, how, and with which version of the plugin a
 - **The driver sees the computer's own mouse and keys only to stay out of their way.** On a Mac from the first time someone
   controls the screen until it ends: it remembers when the last one came that was not its own, and asks macOS whether any
   button or key is down. On Windows from the driver's start to its end, so also while only agents use it: it remembers when the
-  last one came, and which keys and buttons are down until they come up. What is typed is neither kept nor sent.
+  last one came, and which keys and buttons are down until they come up. While a program run as administrator is in front
+  Windows tells it only that something was used, and when. What is typed is neither kept nor sent.
 
 A way around one of these is a vulnerability.
 

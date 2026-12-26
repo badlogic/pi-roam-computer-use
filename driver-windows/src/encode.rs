@@ -75,6 +75,7 @@ pub struct Encoder {
 	settings: ICodecAPI,
 	/// Graphics cards' encoders say by events when they take and give a picture.
 	events: Option<IMFMediaEventGenerator>,
+	said: Said,
 	/// Whether the encoder brings the memory of what it gives.
 	brings: bool,
 	/// The most one picture takes, encoded.
@@ -136,6 +137,7 @@ impl Encoder {
 			Ok(Encoder {
 				settings,
 				events,
+				said: Said::default(),
 				brings: about.dwFlags & brings as u32 != 0,
 				most: about.cbSize.max(size.0 * size.1 * 3 / 2 + 4096),
 				parameters: Vec::new(),
@@ -176,14 +178,13 @@ impl Encoder {
 		}
 	}
 
-	/// Waits until an encoder that works by events says `what`; answers whether it did. Others are always ready.
-	unsafe fn wait(&self, what: MF_EVENT_TYPE) -> Result<bool> {
+	/// Waits until an encoder that works by events has said `what`; answers whether it did. Others are always ready.
+	unsafe fn wait(&mut self, what: MF_EVENT_TYPE) -> Result<bool> {
 		let Some(events) = &self.events else { return Ok(true) };
 		let deadline = Instant::now() + PATIENCE;
-		loop {
+		while !self.said.take(what) {
 			match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
-				Ok(event) if unsafe { event.GetType()? } == what.0 as u32 => return Ok(true),
-				Ok(_) => {}
+				Ok(event) => self.said.note(unsafe { event.GetType()? }),
 				Err(error) if error.code() == MF_E_NO_EVENTS_AVAILABLE => {
 					if Instant::now() > deadline {
 						return if what == METransformNeedInput {
@@ -197,6 +198,7 @@ impl Encoder {
 				Err(error) => return Err(error),
 			}
 		}
+		Ok(true)
 	}
 
 	/// Takes the picture that is ready.
@@ -246,6 +248,39 @@ impl Encoder {
 			about.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut bytes, None)?;
 			Ok(bytes)
 		}
+	}
+}
+
+/// What an encoder said and nobody waited for yet: it may ask for the next picture before it gives the last.
+#[derive(Default)]
+struct Said {
+	needs_input: u32,
+	has_output: u32,
+}
+
+impl Said {
+	fn of(&mut self, what: i32) -> Option<&mut u32> {
+		if what == METransformNeedInput.0 {
+			Some(&mut self.needs_input)
+		} else if what == METransformHaveOutput.0 {
+			Some(&mut self.has_output)
+		} else {
+			None
+		}
+	}
+
+	fn note(&mut self, what: u32) {
+		if let Some(count) = self.of(what as i32) {
+			*count += 1;
+		}
+	}
+
+	/// Whether it said `what`, which then counts no more.
+	fn take(&mut self, what: MF_EVENT_TYPE) -> bool {
+		let Some(count) = self.of(what.0) else { return false };
+		let said = *count > 0;
+		*count -= u32::from(said);
+		said
 	}
 }
 
@@ -328,5 +363,28 @@ unsafe fn sample(size: u32) -> Result<IMFSample> {
 		let sample = MFCreateSample()?;
 		sample.AddBuffer(&MFCreateMemoryBuffer(size)?)?;
 		Ok(sample)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn an_encoder_may_ask_for_the_next_picture_before_it_gives_the_last() {
+		let mut said = Said::default();
+		for what in [
+			METransformNeedInput,
+			METransformNeedInput,
+			METransformHaveOutput,
+			MEError,
+		] {
+			said.note(what.0 as u32);
+		}
+		assert!(said.take(METransformNeedInput));
+		assert!(said.take(METransformHaveOutput));
+		assert!(!said.take(METransformHaveOutput));
+		assert!(said.take(METransformNeedInput));
+		assert!(!said.take(METransformNeedInput));
 	}
 }

@@ -13,7 +13,7 @@
 - A long paste holds the others up: the driver waits for the app after each letter.
 - While Windows asks for an administrator's yes, the page says that the screen is locked.
 - Why there is no desktop to work on is said in English only.
-- A graphics card's encoder that gives several pictures at once may lose one: none was tried.
+- No graphics card's encoder was tried.
 
 ### Changed
 

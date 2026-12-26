@@ -196,8 +196,11 @@ covered windows work in all of them.
   same, and is always closed again.
 - **All windows of one app count as that app**: with one Notepad in front, the others are left alone too.
 - **Programs run as administrator** can't be read or operated: Windows keeps ordinary programs away from them, and this
-  doesn't work around it. On the screen people see them. What someone does there is refused and said so, and Control can't be
-  taken while one is in front. **The lock screen and Windows' prompts for an administrator's yes** are not even seen.
+  doesn't work around it. On the screen people see them. While one is in front nobody controls the PC from afar, and a click
+  on one behind is refused and said so. **The lock screen and Windows' prompts for an administrator's yes** are not even
+  seen.
+- **A key for a row** of a classic list goes only to one that is chosen: the list would do it to whatever is. 7-Zip's rows
+  can't be pressed; there send up and down without naming a row, and look what is chosen.
 - **Minimized windows** have no picture. In a classic list of thousands of rows the middle comes slowly, or not at all.
 - **While the screen is locked** or shows such a prompt nothing is shown, read or done, and a view ends.
 - **An app that hangs** is said to hang, and holds up only what was asked of it.
