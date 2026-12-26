@@ -49,7 +49,9 @@ export class ScreenPlayer {
 	#drawn: Pick<Picture, "captured" | "places">[] = [];
 	#video = 0;
 	#still = 0;
+	/** Nothing but a key frame can be decoded now. The first picture is one; after a failure one is asked for. */
 	#needsKey = true;
+	#asksKey = false;
 	#shown = { width: 0, height: 0 };
 	#closed = false;
 
@@ -70,6 +72,7 @@ export class ScreenPlayer {
 		const picture = parsePicture(body);
 		if (this.#needsKey && !picture.isKey) return;
 		this.#needsKey = false;
+		this.#asksKey = false;
 		this.#decoding.set(picture.number, picture);
 		try {
 			// The number goes in as the time and comes out with the picture.
@@ -158,11 +161,12 @@ export class ScreenPlayer {
 		this.#decoder = undefined;
 		this.#decoding.clear();
 		this.#needsKey = true;
+		this.#asksKey = true;
 		this.#tell();
 	}
 
 	#tell(): void {
 		if (this.#closed) return;
-		this.#send(encodeFeedback({ video: this.#video, still: this.#still, needsKey: this.#needsKey, ...this.#shown }));
+		this.#send(encodeFeedback({ video: this.#video, still: this.#still, needsKey: this.#asksKey, ...this.#shown }));
 	}
 }

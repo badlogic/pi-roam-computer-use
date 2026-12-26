@@ -121,7 +121,7 @@ The driver took 5 to 9 % of one processor core meanwhile.
 - **A key an app has no use for makes the Mac beep.** Where nothing takes keys, none is sent.
 - **Hovering** does nothing in the background, so there is no tool for it.
 - **Electron apps** say what is in their windows only after they are asked; the driver asks, and they stay a little slower
-  until they are restarted. Chrome's pages are not read.
+  until they are restarted. Browsers were not tried: they may show their own buttons only.
 - **Minimized windows and other desktops** can't be clicked, and macOS often gives no picture of them.
 - **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
   video and password fields that keep other programs' keys out were not tried.
@@ -139,7 +139,8 @@ The driver took 5 to 9 % of one processor core meanwhile.
 
 One file: the driver, in `~/Library/Caches/badlogic.mac-cu/`. A new version replaces it, and older ones go after a day. The
 driver runs only while it is used: it ends five minutes after the last use, at once when your Pi stops, the plugin is
-reloaded or the connection closes, and within a minute when the connection dies without a word. Nothing it held stays held.
+reloaded or the connection closes, within a minute when the connection dies without a word, and after ten minutes when your Pi
+hangs. Nothing it held stays held.
 
 ## Develop
 
