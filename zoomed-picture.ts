@@ -71,7 +71,7 @@ export class ZoomedPicture {
 
 	/** The picture has its size now: unzoomed it goes to its place at once. */
 	placed(): void {
-		if (this.#start !== undefined || this.#zoom.scale !== 1) return;
+		if (this.#start !== undefined || this.#zoom.scale !== 1 || this.#room().pane.width === 0) return;
 		this.#set(resting(this.#zoom, this.#room()));
 		this.#draw();
 	}
@@ -100,6 +100,8 @@ export class ZoomedPicture {
 	 */
 	resized(typed: Point | undefined): void {
 		const [calm, now] = [this.#calm, this.#room()];
+		// Behind another tab it has no size, and nobody has to hear of that.
+		if (now.pane.width === 0) return;
 		if (this.#typing !== undefined && now.pane.height > this.#typing.room.pane.height - KEYBOARD) {
 			const { before, isMoved } = this.#typing;
 			this.#typing = undefined;
@@ -124,7 +126,7 @@ export class ZoomedPicture {
 	changed(): void {
 		clearTimeout(this.#rested);
 		this.#rested = setTimeout(() => {
-			if (this.#start !== undefined) return;
+			if (this.#start !== undefined || this.#room().pane.width === 0) return;
 			this.#set(resting(this.#zoom, this.#room()));
 			if (this.#typing !== undefined) return;
 			this.#calm = this.#room();
