@@ -37,5 +37,7 @@ jobs:
           node-version: '26.15.1'
       - run: npm ci --ignore-scripts
       - run: npm run check
+      # The runner's own Chrome decodes the recorded video.
       - run: npm test
-      - run: npm run test:page
+        env:
+          CHROMIUM_BIN: /usr/bin/google-chrome
