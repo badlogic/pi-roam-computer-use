@@ -2,10 +2,12 @@
 // there opens and works its screen; whoever may only read sees one that is open. With one computer it is open at once; which
 // one is in the address, so it comes back with the page.
 
+import { Button } from "@earendil-works/elanor-react";
 import { checkValue, idOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	ErrorLine,
 	NotAvailable,
 	type RouteShape,
 	RowNote,
@@ -36,8 +38,17 @@ export const screenRoute: RouteShape<MachineId | undefined> = {
 /** How soon a screen that others show is looked for again after it was closed. */
 const AGAIN_MS = 1000;
 
-/** The pane. */
+/** The pane; started over when what it needs could not be had and the person asks for it again. */
 export function SessionScreen({ session, route }: SidePartProps<MachineId | undefined>) {
+	const [turn, setTurn] = useState(0);
+	return <Pane again={() => setTurn(turn + 1)} key={turn} route={route} session={session} />;
+}
+
+function Pane({
+	session,
+	route,
+	again,
+}: Pick<SidePartProps<MachineId | undefined>, "session" | "route"> & { readonly again: () => void }) {
 	const { t } = useMessages(messages);
 	const machines = useHeld(Machines, { workspace: session as never }, ["machines"]);
 	const screens = useHeld(SessionScreens, { session }, ["open"]);
@@ -48,7 +59,16 @@ export function SessionScreen({ session, route }: SidePartProps<MachineId | unde
 	/** Rises when a screen someone else showed was closed: shown again, it is there again. */
 	const [turn, setTurn] = useState(0);
 	if (screens.kind === "unavailable" || machines.kind === "unavailable") return <NotAvailable />;
-	if (screens.kind !== "ready" || machines.kind !== "ready") return null;
+	const failed = [screens, machines].find((hold) => hold.kind === "failed");
+	if (failed !== undefined) {
+		return (
+			<div data-screen-failed="">
+				<ErrorLine text={failed.error} />
+				<Button onClick={again}>{t("again")}</Button>
+			</div>
+		);
+	}
+	if (screens.kind !== "ready" || machines.kind !== "ready") return <RowNote>{t("connecting")}</RowNote>;
 	const { open } = screens.held.data;
 	const rows = machines.held.data.machines.rows;
 	const computers = rows
