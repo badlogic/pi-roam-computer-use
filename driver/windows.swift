@@ -176,7 +176,7 @@ func target(_ request: Request) throws -> Target {
 	let app = try app(named: name)
 	let pid = app.processIdentifier
 	let windows = usable(serverWindows()[pid] ?? [], of: pid)
-	if let wanted = request.window {
+	if let wanted = request.window?.text {
 		let byTitle = windows.filter { $0.title.lowercased().contains(wanted.lowercased()) }
 		guard let window = windows.first(where: { String($0.id) == wanted }) ?? byTitle.first else {
 			throw Failure("no_window", "\(name) has no window \(wanted)", ["windows": windows.map(\.fields)])

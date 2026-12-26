@@ -225,6 +225,10 @@ describe("the macOS driver", { skip }, () => {
 		await driver.ask({ do: "ping" });
 		await rest(50);
 		assert.deepEqual(driver.posted, []);
+		// Said once, not at each of them.
+		driver.send(KIND.input, id, moveTo({ x: 0.6, y: 0.5 }));
+		await driver.ask({ do: "ping" });
+		assert.equal(driver.events.filter(({ ignored }) => ignored === "no_control").length, 1);
 		assert.deepEqual((await driver.ask({ do: "control", stream: id, on: true })).fields, { controls: true });
 		driver.send(KIND.input, id, pressKey(0xe1, true, 0));
 		await until(() => driver.posted.length === 1, "the key down");

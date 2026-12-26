@@ -18,6 +18,7 @@ import {
 	type SessionId,
 	type Static,
 	str,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -46,7 +47,10 @@ const Machine = opt(
 );
 const App = described(str({ min: 1, max: 300 }), "The app's name, bundle id or process id, from apps.");
 const Window = opt(
-	described(str({ min: 1, max: 300 }), "The window's number or a part of its title. Left out: the app's main window."),
+	described(
+		union([str({ min: 1, max: 300 }), int({ min: 0 })]),
+		"The window's number or a part of its title. Left out: the app's main window.",
+	),
 );
 const TARGET = { machine: Machine, app: App, window: Window };
 
@@ -110,6 +114,9 @@ const Done = obj(
 		menu: opt(described(arr(obj({ item: str(), disabled: bool() })), "The items of the menu that opened.")),
 		warning: opt(str()),
 		note: opt(str()),
+		pictureChanged: opt(
+			described(bool(), "After a click where the app names no element: whether the window looks different."),
+		),
 	},
 	{ open: true },
 );
@@ -148,9 +155,12 @@ async function run(
 	{ session, harness }: ToolsAt,
 	api: Parameters<CodeModeTool["execute"]>[1],
 	machine: MachineId | undefined,
-	command: Command,
+	asked: Omit<Command, "window"> & { readonly window?: string | number },
 	context: Context,
 ): Promise<{ readonly fields: Record<string, unknown>; readonly image?: Static<typeof Picture> }> {
+	const { window, ...rest } = asked;
+	// The answers give a window's number as one: it comes back as it is, or as text.
+	const command: Command = window === undefined ? rest : { ...rest, window: String(window) };
 	const at = machine ?? (await harness()?.location(conversationKey(api.conversationId), context))?.machine;
 	if (at === undefined) throw new Error("computer use: you work on no machine: name one");
 	const { answer, picture } = await chord(

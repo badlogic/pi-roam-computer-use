@@ -213,6 +213,11 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		self.type = type
 		queue = DispatchQueue(label: "view \(id)", qos: .userInteractive)
 		super.init()
+		hands.onIgnored = {
+			output.send(.event, id, [
+				"ignored": "no_control", "message": "Nobody controls this view: input goes nowhere until control is asked for.",
+			])
+		}
 		hands.onLost = { output.send(.event, id, ["controls": false]) }
 		hands.onDone = { output.send(.event, id, $1 ? ["did": $0, "late": true] : ["did": $0]) }
 	}

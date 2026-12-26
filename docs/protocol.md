@@ -60,7 +60,7 @@ id) and optionally `window` (its number, or a part of its title; left out: the a
 | `press` | an element, or `menu` (`File > Save`); `contextMenu?` | `{ did, element }` |
 | `type` | `text`, an element?, `replace?` | `{ did, element, arrived: "yes" \| "changed" \| "unknown" }` |
 | `key` | `key` (`shift+tab`), an element?, `count?` | `{ did, focus?, selection?, warning? }`, or as `press` for a menu's shortcut |
-| `click` | an element or `x`, `y`; `button?`, `count?`; needs `mayDisturb` | `{ did, element? }` |
+| `click` | an element or `x`, `y`; `button?`, `count?`; needs `mayDisturb` | `{ did, element?, pictureChanged? }`: the last where the app names nothing there |
 | `scroll` | `dx?`, `dy?` (down and right positive), an element or `x`, `y`? | `{ did, element? }` |
 | `close_menu` | | `{ did }` |
 

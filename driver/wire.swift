@@ -11,7 +11,7 @@ import Foundation
 let protocolVersion = 2
 
 /// The driver's version, the tag of its release: a new one for every change of the driver.
-let driverVersion = "driver-v4"
+let driverVersion = "driver-v5"
 
 enum Kind: UInt8 {
 	case hello = 1
@@ -38,7 +38,7 @@ struct Request: Decodable {
 	/// An app: its bundle id, its name or its process id.
 	var app: String?
 	/// A window: its number, or a part of its title.
-	var window: String?
+	var window: WindowName?
 	/// An element: a reference from an earlier answer, or its label and role.
 	var ref: String?
 	var label: String?
@@ -95,6 +95,15 @@ struct Request: Decodable {
 			whole.allSatisfy({ number, range in number.map(range.contains) ?? true }),
 			(text ?? "").utf16.count <= 100_000
 		else { throw Failure("bad_request", "a number is out of range, or the text is too long") }
+	}
+}
+
+/// What names a window: its number, also as text, or a part of its title.
+struct WindowName: Decodable {
+	let text: String
+	init(from decoder: Decoder) throws {
+		let value = try decoder.singleValueContainer()
+		if let number = try? value.decode(Int.self) { text = String(number) } else { text = try value.decode(String.self) }
 	}
 }
 

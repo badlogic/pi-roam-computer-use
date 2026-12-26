@@ -91,6 +91,33 @@ func picture(of target: Target, _ request: Request) throws -> (fields: Fields, b
 	return (fields, try png(image))
 }
 
+/// The window as it looks now, small: only to tell whether it changes. Nothing where no picture can be had.
+func glance(_ target: Target) -> Data? {
+	guard (try? needScreenRecording()) != nil, !screenLocked(), let window = try? capturable(target.window) else { return nil }
+	let frame = target.window.frame
+	let scale = min(1, 640 / max(frame.width, frame.height))
+	let configuration = SCStreamConfiguration()
+	configuration.width = max(1, Int(frame.width * scale))
+	configuration.height = max(1, Int(frame.height * scale))
+	configuration.showsCursor = false
+	configuration.ignoreShadowsSingleWindow = true
+	let image = try? waitFor {
+		try await SCScreenshotManager.captureImage(
+			contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+	}
+	return image?.dataProvider?.data as Data?
+}
+
+/// Whether the window looks other than `shown` within half a second.
+func changes(_ target: Target, since shown: Data) -> Bool {
+	let deadline = Date(timeIntervalSinceNow: 0.5)
+	repeat {
+		usleep(60_000)
+		if let now = glance(target), now != shown { return true }
+	} while Date() < deadline
+	return false
+}
+
 func png(_ image: CGImage) throws -> Data {
 	let data = NSMutableData()
 	guard let file = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {

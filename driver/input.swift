@@ -39,6 +39,9 @@ final class Hands {
 	private var closings = 0
 	/// Called when they closed by themselves.
 	var onLost: () -> Void = {}
+	/// Called at the first input that comes while they are closed, once until they are opened: it goes nowhere.
+	var onIgnored: () -> Void = {}
+	private var saidClosed = false
 	/// How many messages of input are done or dropped, and who hears of each. A move alone does not count.
 	private var done = 0
 	var onDone: (_ count: Int, _ isLate: Bool) -> Void = { _, _ in }
@@ -69,6 +72,7 @@ final class Hands {
 			// Closed again meanwhile: closed it stays.
 			let opened = inGate { () -> Bool in
 				isOpen = closings == before
+				saidClosed = false
 				return isOpen
 			}
 			done(opened ? nil : Failure("stopped", "the control was given back"))
@@ -98,6 +102,10 @@ final class Hands {
 			release()
 		}
 		let given = inGate { isOpen && !awaitsRelease ? round : nil }
+		if given == nil, inGate({ !isOpen && !saidClosed }) {
+			inGate { saidClosed = true }
+			onIgnored()
+		}
 		let came = Date()
 		queue.async { [self] in
 			// What had to wait for a long text is not done on a screen its viewer never saw; what goes up goes up all the same.

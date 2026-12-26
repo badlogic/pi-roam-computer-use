@@ -14,9 +14,15 @@ private let isRefused = getenv("COMPUTER_USE_BLIND") != nil
 /// How long after the last they did the others stay out.
 private let restsAfter: TimeInterval = 1
 
+/// How long something down counts as held without another event. A key can stay down for macOS though nobody holds it, as
+/// when the Mac locks or sleeps under it: that must not keep everyone out for good.
+private let heldFor: TimeInterval = 10
+
 final class PersonHere {
 	private let lock = NSLock()
 	private var last = Date.distantPast
+	/// When an event of theirs came last.
+	private var heard = Date.distantPast
 	private var isUsing = false
 	private var tap: CFMachPort?
 	private var looks: Timer?
@@ -67,6 +73,7 @@ final class PersonHere {
 	private func uses() {
 		let begins = locked { () -> Bool in
 			last = Date()
+			heard = last
 			defer { isUsing = true }
 			return !isUsing
 		}
@@ -84,7 +91,7 @@ final class PersonHere {
 		let ends = locked { () -> Bool in
 			guard isUsing else { return false }
 			// Nobody else holds anything while they use it: what is down is theirs.
-			if isAnythingDown() { last = Date() }
+			if Date().timeIntervalSince(heard) < heldFor, isAnythingDown() { last = Date() }
 			guard Date().timeIntervalSince(last) > restsAfter else { return false }
 			isUsing = false
 			return true

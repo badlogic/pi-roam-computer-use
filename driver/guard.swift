@@ -133,7 +133,15 @@ private func check(
 	if before.front?.processIdentifier != after.front?.processIdentifier,
 		after.front?.processIdentifier == target.pid
 	{
-		throw Failure("took_focus", "The action was done, but \(target.name) came to the front with it.", fields)
+		let isBack = before.front.map(givenBack) ?? false
+		let front = before.front?.localizedName ?? "the app before"
+		// Some apps come to the front for some of what they do, whoever asks: seen for a moment, where the caller accepts that.
+		if isBack, request.mayDisturb == true { return }
+		throw Failure(
+			"took_focus",
+			"The action was done, but \(target.name) came to the front with it"
+				+ (isBack ? " for a moment: \(front) is in front again. Say mayDisturb: true if that is all right." : "."),
+			fields)
 	}
 	if fields["raised"] != nil, request.mayDisturb != true {
 		throw Failure("raised_window", "The action was done, but it brought the window above others.", fields)
@@ -141,6 +149,19 @@ private func check(
 	if before.pointer != after.pointer {
 		throw Failure("moved_pointer", "The action was done, but the pointer moved with it.", fields)
 	}
+}
+
+/// Brings `app` to the front again, which another took; whether it is there.
+private func givenBack(_ app: NSRunningApplication) -> Bool {
+	guard !isGone(app) else { return false }
+	AXUIElementSetAttributeValue(
+		application(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+	let deadline = Date(timeIntervalSinceNow: 0.6)
+	while Date() < deadline {
+		if frontApp()?.processIdentifier == app.processIdentifier { return true }
+		usleep(20_000)
+	}
+	return false
 }
 
 /// Adds what the caller asked to see of the window after an action.

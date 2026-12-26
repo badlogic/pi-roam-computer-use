@@ -383,6 +383,9 @@ private func place(_ request: Request, _ target: Target) throws -> (point: CGPoi
 	return (point, hit.flatMap { single($0, target.window) }.map { ["element": $0.fields(pid: target.pid)] } ?? [:])
 }
 
+/// What a place is where an app draws what it shows itself: nothing in it has a name.
+private let blankRoles: Set<String> = ["Window", "Group", "ScrollArea", "WebArea", "Image", "Unknown"]
+
 /// The `click` request: left or right, once or more. An app may bring its window above others for a click, so the caller
 /// has to accept that.
 func click(_ request: Request) throws -> Answer {
@@ -396,9 +399,14 @@ func click(_ request: Request) throws -> Answer {
 	let (point, fields) = try place(request, target)
 	let right = request.button == "right"
 	if right { try waitForPause() }
+	// Where the app names nothing at that place only the picture tells whether the click did anything.
+	let role = (fields["element"] as? Fields)?["role"] as? String
+	let shown = role.map(blankRoles.contains) ?? true ? glance(target) : nil
 	return try guarded(target, request) {
 		try sendClick(point, target, right: right, count: min(max(request.count ?? 1, 1), 3))
-		return fields.merging(["did": right ? "right-clicked" : "clicked"]) { old, _ in old }
+		var fields = fields.merging(["did": right ? "right-clicked" : "clicked"]) { old, _ in old }
+		if let shown { fields["pictureChanged"] = changes(target, since: shown) }
+		return fields
 	}
 }
 
