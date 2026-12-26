@@ -195,6 +195,8 @@ covered windows work in all of them.
 
 - **Newer apps (WinUI, UWP) take keys and clicks only in front.** Windows gives them no other way in. The driver says so and
   sends nothing; press and type with a field named still work.
+- **A long text into a rich field of a web page** goes letter by letter and may not be done in the 40 seconds a request has:
+  give it in parts.
 - **A menu that opens** shows above your windows for a moment, but it doesn't take your keyboard. It needs `mayDisturb` all the
   same, and is always closed again.
 - **All windows of one app count as that app**: with one Notepad in front, the others are left alone too.

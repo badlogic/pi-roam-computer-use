@@ -7,6 +7,6 @@
 	"windows": {
 		"version": "driver-windows-v1",
 		"asset": "computer-use-driver-windows.exe",
-		"sha256": "NOT-RELEASED-YET: the SHA-256 of the asset goes here"
+		"sha256": "968fdb376d9efbecb989dbbee857ad53127ca8d45b254896a93279e1443ff91d"
 	}
 }

@@ -3,7 +3,9 @@
 // is named:
 //
 //   COMPUTER_USE_WINDOWS='{"host":"127.0.0.1","port":22,"user":"me","identityFile":"/home/me/.ssh/id"}' \
-//   MAC_CU_DRIVER_WINDOWS=<the driver's exe> npm test -- test/real-windows.test.ts
+//   npm test -- test/real-windows.test.ts
+//
+// It tries the released driver, downloaded as anybody's Pi does it; with `MAC_CU_DRIVER_WINDOWS=<an exe>` that one.
 //
 // It opens nothing: Calculator has to be open there, another app in front. It presses 1 + 2 = in it.
 
@@ -20,7 +22,7 @@ import { agentAt, pluginCopy, TOOLS } from "./world.ts";
 type Computer = { readonly host: string; readonly port: number; readonly user: string; readonly identityFile: string };
 
 const computer = JSON.parse(process.env.COMPUTER_USE_WINDOWS ?? "null") as Computer | null;
-const skip = computer === null || process.env.MAC_CU_DRIVER_WINDOWS === undefined;
+const skip = computer === null;
 
 let plugin: string;
 let server: TestServer;

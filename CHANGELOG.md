@@ -14,6 +14,13 @@
 - While Windows asks for an administrator's yes, the page says that the screen is locked.
 - Why there is no desktop to work on is said in English only.
 - No graphics card's encoder was tried.
+- A long text that an agent types into a rich field of a web page may take longer than the 40 seconds a request has.
+- When the person at the PC closes the window of a program run as administrator, others may use the mouse again sooner than
+  after the usual second. Typing needs a click first all the same.
+- When the person moves the mouse over such a window while an agent's action ends, the action may be called failed although
+  it was done.
+- When a web field changes by itself just as a text could not be put into it, the answer says that the text arrived changed.
+- While the app in front hangs, nobody may be able to control the PC from afar. Not tried.
 
 ### Changed
 
