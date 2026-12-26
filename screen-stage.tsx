@@ -203,7 +203,8 @@ export function ScreenStage({
 		point(spot(at));
 		if (event.pointerType === "touch") gestures.move(event.pointerId, at);
 		else {
-			pressed(event);
+			// A button that went down elsewhere and is dragged in here is no press of the picture.
+			if (buttonsDown.current !== 0) pressed(event);
 			if (controls) input(moveTo(spot(at)));
 		}
 	};

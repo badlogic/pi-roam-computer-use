@@ -44,6 +44,9 @@ final class Hands {
 	var onDone: (_ count: Int, _ isLate: Bool) -> Void = { _, _ in }
 	/// The round of what is being done now.
 	private var doing = 0
+	/// Something was left out as too late: what follows it was meant to come after it, so nothing counts until the plugin,
+	/// which hears of it only now, lets everything go.
+	private var awaitsRelease = false
 
 	/// Hands over `area` of the screen, in points.
 	init(over area: CGRect) { self.area = area }
@@ -90,13 +93,22 @@ final class Hands {
 	/// Does what the records in `body` say, one after the other; what is no record ends it. Done or dropped, it says so.
 	func take(_ body: Data) {
 		// Before all that waits.
-		if body.count == 1, body.first == Input.release.rawValue { release() }
-		let given = inGate { isOpen ? round : nil }
+		if body.count == 1, body.first == Input.release.rawValue {
+			inGate { awaitsRelease = false }
+			release()
+		}
+		let given = inGate { isOpen && !awaitsRelease ? round : nil }
 		let came = Date()
 		queue.async { [self] in
 			// What had to wait for a long text is not done on a screen its viewer never saw; what goes up goes up all the same.
-			let isLate = Date().timeIntervalSince(came) > latest && !goesUp(body)
-			if let given, !isLate {
+			let isLate = given != nil && given == inGate { round } && Date().timeIntervalSince(came) > latest && !goesUp(body)
+			if isLate {
+				inGate {
+					round += 1
+					awaitsRelease = true
+				}
+				letGo()
+			} else if let given {
 				doing = given
 				var at = 0
 				while at < body.count, goesOn, let next = one(body, at) { at = next }

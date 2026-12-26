@@ -127,7 +127,10 @@ export class Turns {
 			hand.isTyping = seat.isBusy();
 		}
 		if (isLate) {
-			this.#letGo(hand);
+			// The driver takes nothing more of theirs until it hears this.
+			hand.buttons.clear();
+			hand.keys.clear();
+			hand.seat.send(letGo());
 			this.#lose(hand, { why: "late", by: "" });
 		}
 		this.#next();

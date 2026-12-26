@@ -447,4 +447,21 @@ describe("several people at one computer", () => {
 		mine.does(press(0, true, 1, at), press(0, false, 1, at), typeText("password") as Uint8Array);
 		await until(async () => (await inputs()).length === 5, "it after a click");
 	});
+
+	it("get the control again however often they change the display before the driver gave it", async () => {
+		const [mine] = await two();
+		await writeFile(join(folder, "grants"), "");
+		await mine.view();
+		await mine.view();
+		await rm(join(folder, "grants"));
+		await until(() => mine.events.some(({ controls }) => controls === true), "the control of the last one");
+		mine.does(press(0, true, 1, at));
+		await until(async () => (await inputs()).length === 1, "a click");
+		// Given back it stays given back.
+		await mine.ask({ do: "control", on: false });
+		await mine.view();
+		await mine.ask({ do: "ping" });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.equal(mine.events.filter(({ controls }) => controls === true).length, 1);
+	});
 });

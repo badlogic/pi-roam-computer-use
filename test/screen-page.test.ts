@@ -564,6 +564,32 @@ it("says of every mouse button what is true, and what is held for as long as it 
 	assert.deepEqual([await b.evaluate(`document.querySelector("[data-screen-dropped]")`), b.errors], [null, []]);
 });
 
+it("takes a drag that comes in from outside for no press of its own", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	await takeControl();
+	const b = page.browser;
+	const { x, y, width, height } = await b.box("[data-screen] canvas");
+	const mouse = (type: string, buttons: number, [left, top]: readonly number[]) =>
+		b.call("Input.dispatchMouseEvent", { type, button: "left", buttons, x: left, y: top, clickCount: 1 });
+	const inside = [x + width / 2, y + height / 2];
+	// The words above the picture: "Controlling".
+	const bar = [x + 40, (await b.box("[data-screen-stage]")).y - 20];
+	await mouse("mousePressed", 1, bar);
+	await mouse("mouseMoved", 1, inside);
+	await mouse("mouseMoved", 1, [inside[0]! + 5, inside[1]!]);
+	await mouse("mouseReleased", 0, inside);
+	await until(async () => (await inputs()).length > 0, "the pointer");
+	assert.deepEqual(
+		(await inputs()).filter((hex) => !hex.startsWith("01")),
+		[],
+	);
+	await mouse("mousePressed", 1, inside);
+	await mouse("mouseReleased", 0, inside);
+	await until(async () => (await inputs()).filter((hex) => hex.startsWith("02")).length === 2, "a click");
+	assert.deepEqual(b.errors, []);
+});
+
 it("takes another person's pointer away with the display it was on", BROWSER, async () => {
 	process.env.STAND_IN_DISPLAYS = "2";
 	try {

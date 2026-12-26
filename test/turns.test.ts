@@ -251,6 +251,10 @@ describe("typing", () => {
 				["ann: late", "ann: click"],
 			],
 		);
+		// The driver waits for that word, also where nothing is held any more.
+		done = [];
+		turns.done(ann, true);
+		assert.deepEqual(done, ["ann let go"]);
 	});
 });
 

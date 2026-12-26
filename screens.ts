@@ -314,6 +314,8 @@ class Viewer implements Member, Seat {
 	#turn = 0;
 	/** Rises when control is asked for or given back, likewise. */
 	#controlTurn = 0;
+	/** The person had the control and did not give it back: another view of theirs gets it again. */
+	#wishes = false;
 	/** Since what the person may do is being worked out. */
 	#doubt: ReturnType<typeof setTimeout> | undefined;
 	#isBlind = false;
@@ -448,12 +450,14 @@ class Viewer implements Member, Seat {
 		await stream.driver.ask({ do: "control", stream: stream.id, on: true }, this.#ctx);
 		// Given back, withdrawn or another view meanwhile.
 		if (turn !== this.#controlTurn || stream !== this.#stream || this.#now() !== "control") return false;
+		this.#wishes = true;
 		this.#setControls(true);
 		return true;
 	}
 
 	/** Gives the mouse and keyboard back: what is held down is let go, watching goes on. */
-	#giveBack(): void {
+	#giveBack(keepsWish = false): void {
+		this.#wishes &&= keepsWish;
 		this.#controlTurn++;
 		if (!this.#watcher.controls) return;
 		this.#setControls(false);
@@ -524,8 +528,7 @@ class Viewer implements Member, Seat {
 
 	async #view(id: number, request: ScreenRequest): Promise<void> {
 		// Another view is controlled only once the driver gave its control: until then the page watches.
-		const controlled = this.#watcher.controls;
-		this.#giveBack();
+		this.#giveBack(true);
 		this.#endStream();
 		const turn = this.#turn;
 		const { drivers, things, keep } = this.#rooms;
@@ -550,9 +553,10 @@ class Viewer implements Member, Seat {
 			if (turn === this.#turn) this.#endStream();
 			throw error;
 		}
-		if (controlled && (await this.#control().catch(() => false))) {
-			this.#answer(KIND.event, 0, { controls: true });
-		}
+		if (!this.#wishes) return;
+		const controls = await this.#control().catch(() => false);
+		// Another view was asked for meanwhile: the wish is that one's.
+		if (turn === this.#turn && controls) this.#answer(KIND.event, 0, { controls: true });
 	}
 
 	/** Passes a frame of view `number` on under that number. Its news count here too. */

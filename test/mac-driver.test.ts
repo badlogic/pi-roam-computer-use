@@ -279,6 +279,34 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
+	it("types no word without the click it was to follow, however soon the word came", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		const typed = () => driver.posted.map(({ type, text }) => (type === 10 ? String(text) : "")).join("");
+		const news = () => driver.events.filter(({ did }) => did !== undefined);
+		const began = Date.now();
+		driver.send(KIND.input, id, typeText("x".repeat(8000)) as Uint8Array);
+		await rest(400);
+		driver.send(KIND.input, id, press(0, true, 1, { x: 0.5, y: 0.5 }));
+		// Again and again until long after the text is done: some of it comes when the click is late and the word is not.
+		let sent = 2;
+		while (news().length === 0 || Date.now() - began < 1000) {
+			driver.send(KIND.input, id, typeText("password") as Uint8Array);
+			sent++;
+			await rest(50);
+		}
+		driver.send(KIND.input, id, typeText("password") as Uint8Array);
+		await until(() => news().length === sent + 1, "all of it", 20_000);
+		assert.deepEqual([typed().length, news().filter(({ late }) => late === true).length], [8000, 1]);
+		// The plugin's release is the word that it knows.
+		driver.send(KIND.input, id, Uint8Array.of(7));
+		driver.send(KIND.input, id, typeText("password") as Uint8Array);
+		await until(() => typed().endsWith("password"), "typing again");
+		return undefined;
+	});
+
 	it("gives nobody the control where the person at the Mac would go unnoticed, and goes on showing the screen", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		driver = new Real({ COMPUTER_USE_BLIND: "1" });

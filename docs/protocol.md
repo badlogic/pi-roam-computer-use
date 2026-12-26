@@ -127,7 +127,9 @@ of every stream that has the control:
 
 - `{ did: n }`: n input messages of this stream are done, or dropped. Moves alone don't count. It comes when the last key of
   a text is out, not when the text came in; until then nobody else gets the keyboard. With `late: true` this one was left
-  out: it had waited for more than a second for what came before it. What goes up is never late.
+  out: it had waited for more than a second for what came before it. What goes up is never late. Whatever this
+  stream sent after a late one goes with it, and nothing of it counts until the plugin sends a release: a word is not typed
+  without the click it was meant to follow.
 - `{ used }`: someone at the computer uses its own mouse or keyboard, or rests: a second after their last event, and never
   while they hold a button or key. It also comes with every `control` given, before the answer. While it is true nothing of
   any viewer counts, and what they held comes up.
