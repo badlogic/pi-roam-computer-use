@@ -1,6 +1,6 @@
-// The tabs of each session's remote desktop: one per screen someone opened there, of which computer and display. They are the
-// session's, as its terminals are: everyone there sees the same ones, until one is closed. It checks no caller:
-// `SessionScreens` does.
+// What the plugin remembers of remote desktops: which computer and display each tab of a session shows, by the tab's id in the
+// address, so it is the same after a reload and on another device; and which system each computer runs, as it was found
+// last. It checks no caller: `SessionScreens` does.
 
 import {
 	EpochMs,
@@ -9,97 +9,97 @@ import {
 	eq,
 	type FacetHost,
 	int,
-	invalid,
 	method,
+	nul,
 	obj,
 	type PiRoamPrincipal,
 	queries,
 	query,
 	SessionId,
+	type Static,
 	str,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { messages } from "./messages.ts";
-import { ScreenTab, TabId } from "./own.ts";
+import { MachineSystem, ScreenTab, type TabId } from "./own.ts";
 import { computerPlugin } from "./plugin.ts";
 
-/** The most tabs of a session. */
-const TABS_MAX = 12;
+/** The most tabs remembered of a session: the oldest beyond is forgotten, and asks which computer again. */
+const TABS_MAX = 40;
 
-/** Every session's tabs, oldest first, and every write. */
 export const TabsStore = computerPlugin.local("tabs", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
+		/** Session `session`'s tabs, oldest first. */
 		tabs: queries(ScreenTab, { ofSession: obj({ session: SessionId }) }),
-		/** Adds a tab, the last; refused past `TABS_MAX`. */
-		add: method(obj({ session: SessionId, tab: TabId, machine: MachineId, display: int({ min: 0 }) })),
-		/** Shows another computer or display in `tab`; one that is gone stays so. */
-		change: method(obj({ session: SessionId, tab: TabId, machine: MachineId, display: int({ min: 0 }) })),
-		/** Removes `tab`. Safe to repeat. */
-		remove: method(obj({ session: SessionId, tab: TabId })),
+		/** Tab `tab` shows this from now on. */
+		show: method(obj({ session: SessionId, desktop: ScreenTab })),
+		/** What `machine` ran when it was found last; nothing where it never was. */
+		system: method(obj({ machine: MachineId }), union([MachineSystem, nul()])),
+		remember: method(obj({ machine: MachineId, system: MachineSystem })),
 	},
 });
 
-const Tabs = computerPlugin.table("tabs", {
+const Desktops = computerPlugin.table("desktops", {
 	version: 1,
 	columns: {
 		session: SessionId,
 		tab: str<TabId>(),
 		machine: str<MachineId>(),
 		display: int(),
+		label: str(),
 		openedAt: EpochMs,
 	},
 	key: ["session", "tab"],
 	indexes: { by_opened: ["session", "openedAt"] },
 });
 
+const Systems = computerPlugin.table("systems", {
+	version: 1,
+	columns: { machine: str<MachineId>(), system: str<Static<typeof MachineSystem>>() },
+	key: ["machine"],
+});
+
 /** Serves `TabsStore` on `host`. */
 export function serveTabs(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(TabsStore, (_params, self) => {
-		const tabs = self.table(Tabs);
+		const tabs = self.table(Desktops);
+		const systems = self.table(Systems);
 		const ofSession = ({ session }: { readonly session: SessionId }) =>
-			query(Tabs)
+			query(Desktops)
 				.where((t) => eq(t.session, session))
 				.orderBy((t) => t.openedAt, "asc");
 		return {
 			tabs: self.queries(
 				tabs,
 				{
-					map: ({ tab, machine, display }) => ({ tab, machine, display }),
-					reads: ["tab", "machine", "display"],
+					map: ({ tab, machine, display, label }) => ({ tab, machine, display, label }),
+					reads: ["tab", "machine", "display", "label"],
 				},
 				{ ofSession },
 			),
-			add: ({ session, tab, machine, display }, ctx) =>
+			show: ({ session, desktop: { tab, machine, display, label } }, ctx) =>
 				self.tx(async (tx) => {
+					if ((await tx.get(tabs, { session, tab })) !== undefined) {
+						tx.update(tabs, { session, tab }, { machine, display, label });
+						return null;
+					}
 					const { items } = await tx.page(tabs, ofSession({ session }), TABS_MAX);
-					if (items.length === TABS_MAX) throw tooMany();
+					if (items.length === TABS_MAX) tx.delete(tabs, { session, tab: items[0]!.tab });
 					// Later than the last: the order they were opened in is the row's.
 					const now = epochNow();
 					const last = items.at(-1)?.openedAt;
 					const openedAt = last === undefined || now > last ? now : epochPlus(last, 1);
-					tx.put(tabs, { session, tab, machine, display, openedAt });
+					tx.put(tabs, { session, tab, machine, display, label, openedAt });
 					return null;
 				}, ctx),
-			change: ({ session, tab, machine, display }, ctx) =>
+			system: ({ machine }, ctx) => self.tx(async (tx) => (await tx.get(systems, { machine }))?.system ?? null, ctx),
+			remember: ({ machine, system }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(tabs, { session, tab })) !== undefined) {
-						tx.update(tabs, { session, tab }, { machine, display });
-					}
-					return null;
-				}, ctx),
-			remove: ({ session, tab }, ctx) =>
-				self.tx(async (tx) => {
-					tx.delete(tabs, { session, tab });
+					tx.put(systems, { machine, system });
 					return null;
 				}, ctx),
 		};
-	});
-}
-
-function tooMany() {
-	return invalid("args", `computer use: a session has ${TABS_MAX} remote desktops at most: close one first`, {
-		message: messages.message("tooManyTabs", TABS_MAX),
 	});
 }

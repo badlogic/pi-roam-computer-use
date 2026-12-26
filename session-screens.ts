@@ -1,36 +1,44 @@
-// A session's screens for the people in it: its tabs, which screens are open, and where a page opens one. The rule
+// A session's screens for the people in it: what its tabs show, which screens are open, which
+// computers can be shown at all, and where a page opens one. The rule
 // is the terminals': Use of the machine in the session opens, works and closes its screen, Read alone watches one that is
 // open there. Agents get nothing of it. The screens themselves go over a socket of their own (`screens.ts`).
 
 import {
 	allow,
 	type Ctx,
+	callerKeyOf,
 	deny,
 	type FacetHost,
 	forbidden,
 	type PiRoamPrincipal,
 	type SessionId,
 	type WorkspaceId,
+	withCancel,
 } from "@earendil-works/pi-roam/v1";
-import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { callerOfPrincipal, givesTo, Things } from "@earendil-works/pi-roam/v1/server";
+import { Machine, type MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { callerOfPrincipal, Gives, givesTo, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	checkMachine,
+	MachineConnections,
 	machineAccess,
 	machineAnswer,
 	machineDenial,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { type DriversNow, reachFor } from "./computers.ts";
 import { messages } from "./messages.ts";
 import type { OpenScreens } from "./open-screens.ts";
-import { type ScreenTab, SessionScreens, screenPath, type TabId } from "./own.ts";
+import { SessionScreens, screenPath } from "./own.ts";
 import { TabsStore } from "./tabs-store.ts";
+
+/** How long a computer may take to say what it is, for a list someone waits for. */
+const LOOK_MS = 4000;
 
 const PRESENT = allow({});
 const NOT_HERE = deny("computer use: people present in this session only");
 
 /** Serves `SessionScreens` on `host`. */
-export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: OpenScreens): void {
+export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: OpenScreens, drivers: DriversNow): void {
 	host.serve(
 		SessionScreens,
 		({ session }, principal, _admitted, self) => {
@@ -39,19 +47,30 @@ export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: O
 			const things = self.get(Things, {});
 			const signIns = self.get(SignIns, {});
 			const store = self.get(TabsStore, {});
-			const tabsNow = async (ctx: Ctx) => (await store.tabs.ofSession.page({ session }, 100, ctx)).items;
-			const tabOf = async (tab: TabId, ctx: Ctx) => (await tabsNow(ctx)).find((row) => row.tab === tab);
+			const keep = self.registry(MachineConnections);
 			const needUse = async (machine: MachineId, ctx: Ctx) => {
 				checkMachine(machine, caller, await machineAnswer(things, workspace, machine, caller, ctx));
 				ctx.abortSignal?.throwIfAborted();
 			};
-			/** Takes a tab off `machine`: with Use of it, or once there is no such machine any more. */
-			const mayTake = async (machine: MachineId, ctx: Ctx) => {
-				if ((await things.kindOf({ thing: machine }, ctx)) !== null) await needUse(machine, ctx);
-			};
-			/** Tab `before` is gone: with the last one of its machine that screen is over for everyone here. */
-			const ended = async ({ machine }: ScreenTab, ctx: Ctx) => {
-				if (!(await tabsNow(ctx)).some((row) => row.machine === machine)) screens.close(session, machine);
+			/** What `machine` runs: as known, else looked at for a moment. */
+			const systemOf = async (machine: MachineId, ctx: Ctx) => {
+				const known = await store.system({ machine }, ctx);
+				if (known !== null) return known;
+				const { context, cancel } = withCancel(ctx);
+				const timer = setTimeout(() => cancel(new Error("no answer")), LOOK_MS);
+				try {
+					const { host } = await reachFor({ things, keep: keep.value }, workspace, machine, caller, context);
+					const found = await drivers().find(host, context);
+					const system = found.kind === "found" ? found.system.name : "none";
+					await store.remember({ machine, system }, ctx);
+					return system;
+				} catch {
+					// Off, or slower than anyone waits: it is asked again the next time.
+					ctx.abortSignal?.throwIfAborted();
+					return null;
+				} finally {
+					clearTimeout(timer);
+				}
 			};
 			return {
 				tabs: self.list("tabs", [[store.tabs.ofSession, { session }]]).value,
@@ -83,25 +102,25 @@ export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: O
 					}
 					return signIns.urlToken({ signIn: signedIn.signIn, path: screenPath(session, machine) }, ctx);
 				},
-				openTab: async ({ tab, machine, display }, ctx) => {
-					await needUse(machine, ctx);
-					await store.add({ session, tab, machine, display }, ctx);
+				computers: async (_args, ctx) => {
+					const { answers } = await ctx.get(Gives, { workspace, callerKey: callerKeyOf(caller) });
+					const given = Object.entries(answers.value).filter(([, answer]) => answer.implements === Machine.name);
+					const usable = given.filter(([, answer]) => machineAccess(caller, answer) === "use");
+					return Promise.all(
+						usable.map(async ([id]) => {
+							const machine = id as MachineId;
+							return { machine, system: await systemOf(machine, ctx) };
+						}),
+					);
+				},
+				show: async (tab, ctx) => {
+					await needUse(tab.machine, ctx);
+					await store.show({ session, desktop: tab }, ctx);
 					return null;
 				},
-				changeTab: async ({ tab, machine, display }, ctx) => {
-					const before = await tabOf(tab, ctx);
+				close: async ({ machine }, ctx) => {
 					await needUse(machine, ctx);
-					if (before !== undefined && before.machine !== machine) await mayTake(before.machine, ctx);
-					await store.change({ session, tab, machine, display }, ctx);
-					if (before !== undefined && before.machine !== machine) await ended(before, ctx);
-					return null;
-				},
-				closeTab: async ({ tab }, ctx) => {
-					const before = await tabOf(tab, ctx);
-					if (before === undefined) return null;
-					await mayTake(before.machine, ctx);
-					await store.remove({ session, tab }, ctx);
-					await ended(before, ctx);
+					screens.close(session, machine);
 					return null;
 				},
 			};

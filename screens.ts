@@ -52,7 +52,7 @@ import { type Seat, Turns, type Why } from "./turns.ts";
 export function serveScreens(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void {
 	thingServer(host, OldScreenKind, { implement: () => ({}) });
 	const screens = new OpenScreens();
-	serveSessionScreens(host, screens);
+	serveSessionScreens(host, screens, drivers);
 	contribute(host, computerPlugin.id("screens"), (self) => {
 		const keep = self.registry(MachineConnections);
 		const things = self.get(Things, {});

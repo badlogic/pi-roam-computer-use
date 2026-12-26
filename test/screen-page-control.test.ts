@@ -14,6 +14,7 @@ import {
 	near,
 	openScreen,
 	page,
+	pressTrackpad,
 	shot,
 	showScreen,
 	takeControl,
@@ -78,9 +79,8 @@ it(
 		const b = page.browser;
 		await near(440, 240, [255, 255, 0]);
 		// Fingers are a trackpad's until the person says that they point where they touch.
-		await b.click("[data-screen-trackpad]");
+		await pressTrackpad();
 		await b.wait(`document.querySelector("[data-screen-pointer]") === null`);
-		await b.settled("[data-screen-keys]");
 		const { x, y, width, height } = await b.box("[data-screen] canvas");
 		const middle = { x: x + width / 2, y: y + height / 2 };
 		const touch = (type: string, ...points: { x: number; y: number }[]) =>
@@ -116,11 +116,20 @@ it(
 		assert.equal(await count("03"), scrolls);
 		await shot("3-phone");
 
-		await b.click("[data-screen-keys] button:nth-of-type(3)");
+		// Its row of keys is there with the keyboard.
+		await b.click("[data-screen-keyboard]");
+		const { width: wide, height: tall } = PHONE;
+		const size = { width: wide, height: tall - 300, deviceScaleFactor: 1, mobile: true };
+		await b.call("Emulation.setDeviceMetricsOverride", size);
+		await b.wait(`document.querySelector("[data-screen-keys]") !== null`);
+		const key = (name: string) =>
+			b.evaluate(
+				`[...document.querySelectorAll("[data-screen-keys] button")].find((one) => one.textContent === "${name}").click()`,
+			);
+		await key("esc");
 		await until(async () => (await inputs()).includes("0400290000"), "Esc");
 		// ⌘ held for the next letter, then let go.
-		await b.click("[data-screen-keys] button:nth-of-type(9)");
-		await b.click("[data-screen-keys] button:nth-of-type(1)");
+		await key("⌘");
 		await b.call("Input.insertText", { text: "c" });
 		await until(async () => (await inputs()).includes("06080163"), "cmd+c");
 		await b.wait(`document.querySelector('[data-screen-keys] [aria-pressed="true"]') === null`);

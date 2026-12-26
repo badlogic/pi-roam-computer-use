@@ -75,7 +75,7 @@ export async function openScreen(viewport: Viewport, as: OpenPageOptions["as"] =
 	const location = { machine, folder: ids.folder(server.home) };
 	harness = await testHarness(server, { plugins: [plugin], location }, context);
 	session = harness.session;
-	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.screen`);
+	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.screen/one`);
 }
 
 /** Waits for the one computer, open at once, and for its whole recording to be drawn. */
@@ -174,3 +174,15 @@ export const hide = (hidden: boolean) =>
 	page.browser.evaluate(
 		`Object.defineProperty(document, "hidden", { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event("visibilitychange"))`,
 	);
+
+/** Turns the trackpad off or on, in the sheet behind the button over the picture. */
+export async function pressTrackpad(): Promise<void> {
+	const b = page.browser;
+	await b.click("[data-screen-more]");
+	await b.wait(`document.querySelector("[data-screen-trackpad]") !== null`);
+	await b.settled("[data-screen-trackpad]");
+	await b.click("[data-screen-trackpad]");
+	await b.evaluate("history.back()");
+	await b.wait(`document.querySelector("[data-screen-trackpad]") === null`);
+	await b.settled("[data-screen-stage]");
+}

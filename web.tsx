@@ -11,7 +11,8 @@ import { messages } from "./messages.ts";
 import { OldScreen } from "./old-screen.tsx";
 import type { TabId } from "./own.ts";
 import { computerPlugin } from "./plugin.ts";
-import { SessionScreen, screenRoute } from "./session-screen.tsx";
+import { ScreenTabName, SessionScreen, screenRoute } from "./session-screen.tsx";
+import { nameOfTab } from "./tab-names.ts";
 
 /** The pane beside a session. */
 const ScreenPane = plugin(computerPlugin.name).sidePart<TabId | undefined>("screen");
@@ -38,6 +39,12 @@ export default defineFacet((_host, self) => {
 			icon: ComputerIcon,
 			component: SessionScreen,
 			route: screenRoute,
+			// One each: several can be open, side by side where there is room.
+			tabs: "each",
+			tabTitle: nameOfTab,
+			tabName: ScreenTabName,
+			// Behind another tab it stops its video and is there again at once.
+			keepMounted: true,
 		}),
 	]);
 	switchesPage(self, ComputerToolsKind, {

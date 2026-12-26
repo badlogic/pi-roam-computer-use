@@ -10,6 +10,7 @@ import {
 	inputs,
 	openScreen,
 	page,
+	pressTrackpad,
 	shot,
 	showScreen,
 	takeControl,
@@ -51,7 +52,7 @@ describe("a trackpad on a phone", () => {
 			// It is drawn where it is, however large the picture.
 			const [tip, picture] = [await b.box("[data-screen-pointer]"), await b.box("[data-screen] canvas")];
 			assert.ok(Math.abs(tip.x - (picture.x + picture.width * x)) < 2, `${tip.x}`);
-			assert.ok(tip.width > 20);
+			assert.ok(tip.width > 14);
 			await shot(`6-trackpad-${name.replaceAll(" ", "-")}`);
 
 			await touch("touchStart", corner);
@@ -123,12 +124,11 @@ describe("a trackpad on a phone", () => {
 				"the picture's edge at the pane's",
 			);
 
-			await b.click("[data-screen-trackpad]");
+			await pressTrackpad();
 			await b.wait(`document.querySelector("[data-screen-pointer]") === null`);
 			await b.evaluate("location.reload()");
 			await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
 			await takeControl(true);
-			assert.equal(await b.evaluate(`document.querySelector("[data-screen-trackpad]").ariaPressed`), "false");
 			assert.equal(await b.evaluate(`document.querySelector("[data-screen-pointer]")`), null);
 			assert.deepEqual(b.errors, []);
 		},

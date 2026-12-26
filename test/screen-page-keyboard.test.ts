@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PHONE } from "@earendil-works/pi-roam/v1/testing";
-import { BROWSER, log, openScreen, page, showScreen, takeControl, touch, until } from "./screen-page.ts";
+import { BROWSER, log, openScreen, page, pressTrackpad, showScreen, takeControl, touch, until } from "./screen-page.ts";
 
 for (const [name, zooms] of [
 	["whole", false],
@@ -15,7 +15,7 @@ for (const [name, zooms] of [
 		await showScreen();
 		await takeControl(true);
 		const b = page.browser;
-		await b.click("[data-screen-trackpad]");
+		await pressTrackpad();
 		const picture = () => b.box("[data-screen] canvas");
 		const stage = () => b.box("[data-screen-stage]");
 		const middle = async () => {
@@ -38,7 +38,7 @@ for (const [name, zooms] of [
 		const foot = { x: before.x + before.width / 2, y: before.y + before.height * 0.94 };
 		await touch("touchStart", foot);
 		await touch("touchEnd");
-		await b.click("[data-screen-keys] button");
+		await b.click("[data-screen-keyboard]");
 		await new Promise((resolve) => setTimeout(resolve, 600));
 		const calm = await picture();
 		const sizes = async () => (await log()).filter((line) => line.startsWith("size ")).length;
@@ -47,7 +47,7 @@ for (const [name, zooms] of [
 		const viewport = (tall: number) =>
 			b.call("Emulation.setDeviceMetricsOverride", { width, height: tall, deviceScaleFactor: 1, mobile: true });
 		await viewport(height - 330);
-		await until(async () => (await stage()).height < 400, "the lower pane");
+		await until(async () => (await stage()).height < 480, "the lower pane");
 		await new Promise((resolve) => setTimeout(resolve, 600));
 		const [pane, now] = [await stage(), await picture()];
 		const typed = (now.y + now.height * 0.94 - pane.y) / pane.height;
@@ -55,7 +55,7 @@ for (const [name, zooms] of [
 		assert.ok(Math.abs(now.width - calm.width) < 2, `${calm.width}, ${now.width}`);
 		assert.equal(await sizes(), told, "nothing new of the computer");
 		await viewport(height);
-		await until(async () => (await stage()).height > 500, "the pane as before");
+		await until(async () => (await stage()).height > 600, "the pane as before");
 		await b.settled("[data-screen] canvas");
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		const after = await picture();

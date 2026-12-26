@@ -1,15 +1,12 @@
-// The remote desktop beside a session: tabs of computers' screens, the session's as its terminals are, so everyone there sees
-// the same ones; which is in front is each person's own, and in the address. Whoever may use a computer there opens, works,
-// changes and closes its tab; whoever may only read sees it while someone else has it before them. Only the one in front
-// streams.
+// A remote desktop beside a session, a tab of the session's own area each: "+" opens a new one, which shows the only computer
+// there is or asks which; two can stand side by side. Who may use a computer in the session opens and works it, by the
+// terminals' rule; who may only read sees one that someone else has before them there.
 
 import { Button } from "@earendil-works/elanor-react";
 import { checkValue, idOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
-	AddIcon,
-	CloseIcon,
 	ErrorLine,
 	NotAvailable,
 	type RouteShape,
@@ -20,83 +17,78 @@ import {
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
-import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
+import type { SidePartProps, SideTabNameProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useState } from "react";
-import { ComputerChoice } from "./computer-choice.tsx";
+import { type Computer, ComputerChoice } from "./computer-choice.tsx";
 import { messages } from "./messages.ts";
 import { type ScreenTab, SessionScreens, TabId } from "./own.ts";
-import styles from "./screen.module.css";
-import type { ScreenState } from "./screen-session.ts";
 import { OpenScreen } from "./screen-view.tsx";
+import { rememberTab } from "./tab-names.ts";
 
-/** The pane's piece of the address: the tab in front, or none. */
+/** A tab opened without an id of its own, by an address of before. */
+const FIRST = "first" as TabId;
+
+/** The tab's piece of the address: its id. Opened from "+" it is a new one, so each press opens another tab. */
 export const screenRoute: RouteShape<TabId | undefined> = {
 	parse: ([tab, ...rest]) => {
-		if (tab === undefined) return { value: undefined, inner: [] };
+		if (tab === undefined) return { value: FIRST, inner: [] };
 		// A segment of the address: checked before it is taken as an id.
 		if (rest.length > 0 || checkValue(TabId, tab) !== undefined) return undefined;
 		return { value: tab as TabId, inner: [] };
 	},
-	format: (tab) => (tab === undefined ? [] : [tab]),
+	format: (tab) => [tab ?? crypto.randomUUID()],
 };
 
 /** How soon a screen that others show is looked for again after it was closed. */
 const AGAIN_MS = 1000;
 
-type PaneProps = Pick<SidePartProps<TabId | undefined>, "session" | "route">;
+const TABS = ["tabs", "open"] as const;
+const NAMES = ["tabs"] as const;
 
-/** The pane; started over when what it needs could not be had and the person asks for it again. */
-export function SessionScreen({ session, route }: SidePartProps<TabId | undefined>) {
-	const [turn, setTurn] = useState(0);
-	return <Pane again={() => setTurn(turn + 1)} key={turn} route={route} session={session} />;
+/** The tab's name: its computer's, and which display where it is not the main one. */
+export function ScreenTabName({ session, value, onName }: SideTabNameProps<TabId | undefined>) {
+	const machines = useHeld(Machines, { workspace: session as never }, ["machines"]);
+	const screens = useHeld(SessionScreens, { session }, NAMES);
+	const tab = screens.kind === "ready" ? screens.held.data.tabs.rows.find((row) => row.tab === value) : undefined;
+	const machine =
+		machines.kind === "ready"
+			? machines.held.data.machines.rows.find((row) => row.machine === tab?.machine)
+			: undefined;
+	const name =
+		tab === undefined || machine === undefined
+			? undefined
+			: [machine.name, tab.label].filter((word) => word !== "").join(" · ");
+	const say = useEffectEvent((now: string | undefined) => {
+		onName(now);
+		if (now !== undefined && value !== undefined) rememberTab(value, now);
+	});
+	useEffect(() => say(name), [name]);
+	return null;
 }
 
-function Pane({ session, route, again }: PaneProps & { readonly again: () => void }) {
+/** The tab; started over when what it needs could not be had and the person asks for it again. */
+export function SessionScreen({ session, route }: SidePartProps<TabId | undefined>) {
+	const [turn, setTurn] = useState(0);
+	return <Pane again={() => setTurn(turn + 1)} key={turn} session={session} tab={route.value ?? FIRST} />;
+}
+
+function Pane({
+	session,
+	tab,
+	again,
+}: {
+	readonly session: SessionId;
+	readonly tab: TabId;
+	readonly again: () => void;
+}) {
 	const { t } = useMessages(messages);
 	const machines = useHeld(Machines, { workspace: session as never }, ["machines"]);
-	const screens = useHeld(SessionScreens, { session }, ["tabs", "open"]);
+	const screens = useHeld(SessionScreens, { session }, TABS);
 	const { run, overlap, error } = useAction(screens.kind === "ready" ? screens.held : undefined);
-	const own = useSessionMachine(session);
-	/** "+" was pressed: the computers to choose from. */
-	const [isChoosing, setChoosing] = useState(false);
-	/** The tabs that were in front since the page is open: those stay, stopped, to be there again at once. */
-	const [seen, setSeen] = useState<readonly TabId[]>([]);
-	const [states, setStates] = useState<Readonly<Record<TabId, ScreenState>>>({});
-	const [isMetered, setMetered] = useState(false);
-	const ready = screens.kind === "ready" && machines.kind === "ready";
-	const rows = ready ? machines.held.data.machines.rows : [];
-	const accessOf = (machine: MachineId) => rows.find((row) => row.machine === machine)?.access ?? "none";
-	const tabs = ready ? screens.held.data.tabs.rows.filter(({ machine }) => accessOf(machine) !== "none") : [];
-	const usable = rows
-		.filter(({ access }) => access === "use")
-		// The one the session works on first.
-		.sort((a, b) => Number(b.machine === own) - Number(a.machine === own));
-	const front = isChoosing ? undefined : (tabs.find(({ tab }) => tab === route.value) ?? tabs.at(-1));
-	const open = async (machine: MachineId) => {
-		const tab = crypto.randomUUID() as TabId;
-		const opened = await run((ctx) => plainOf().openTab({ tab, machine, display: 0 }, ctx));
-		if (opened.kind !== "done") return;
-		setChoosing(false);
-		route.go(tab);
-	};
-	const plainOf = () => {
-		if (screens.kind !== "ready") throw new Error("the session's screens are not there");
-		return screens.held.plain;
-	};
-	// The only computer there is opens by itself, once: closed, it stays so.
-	const only = ready && tabs.length === 0 && usable.length === 1 ? usable[0]!.machine : undefined;
-	const [isOffered, setOffered] = useState(false);
-	const openOnly = useEffectEvent(() => {
-		if (only === undefined || isOffered) return;
-		setOffered(true);
-		void open(only);
-	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: looked at when it becomes known which one is the only one.
-	useEffect(() => openOnly(), [only]);
-	const inFront = front?.tab;
-	if (inFront !== undefined && !seen.includes(inFront)) setSeen([...seen, inFront]);
-	if (tabs.length > 0 && !isOffered) setOffered(true);
-
+	const isFront = usePaneShown();
+	/** Closed for everyone: it is not there again by itself for who may use it. */
+	const [isClosed, setClosed] = useState(false);
 	if (screens.kind === "unavailable" || machines.kind === "unavailable") return <NotAvailable />;
 	const failed = [screens, machines].find((hold) => hold.kind === "failed");
 	if (failed !== undefined) {
@@ -108,205 +100,101 @@ function Pane({ session, route, again }: PaneProps & { readonly again: () => voi
 		);
 	}
 	if (screens.kind !== "ready" || machines.kind !== "ready") return <RowNote>{t("connecting")}</RowNote>;
-	const nameOf = (machine: MachineId) => rows.find((row) => row.machine === machine)?.name ?? "";
-	const shown = screens.held.data.open;
+	const { plain } = screens.held;
+	const { tabs, open } = screens.held.data;
+	const { rows } = machines.held.data.machines;
+	const shows = tabs.rows.find((row) => row.tab === tab);
+	const access = rows.find((row) => row.machine === shows?.machine)?.access ?? "none";
+	const show = (desktop: Omit<ScreenTab, "tab">) => {
+		setClosed(false);
+		void run((ctx) => plain.show({ ...desktop, tab }, ctx));
+	};
+	if (shows === undefined || access === "none" || isClosed) {
+		return (
+			<NewTab
+				error={error}
+				isLeft={isClosed}
+				look={() => overlap((ctx) => plain.computers({}, ctx))}
+				onPick={(machine) => show({ machine, display: 0, label: "" })}
+				open={open}
+				rows={rows}
+				session={session}
+			/>
+		);
+	}
+	const { machine, display } = shows;
+	const mayUse = access === "use";
+	if (!mayUse && !open.includes(machine)) return <RowNote>{t("notOpen")}</RowNote>;
 	return (
-		<div className={styles.desk}>
-			<div className={styles.row} data-screen-row="">
-				<div aria-label={t("tabs")} className={styles.tabs} role="tablist">
-					{tabs.map((tab) => (
-						<Tab
-							isFront={tab === front}
-							key={tab.tab}
-							mayClose={accessOf(tab.machine) === "use"}
-							name={nameOf(tab.machine)}
-							onClose={() => void run((ctx) => plainOf().closeTab({ tab: tab.tab }, ctx))}
-							onShow={() => {
-								setChoosing(false);
-								route.go(tab.tab);
-							}}
-						/>
-					))}
-					{usable.length === 0 ? null : (
-						<button
-							aria-label={t("newTab")}
-							data-screen-new=""
-							onClick={() => (usable.length === 1 ? void open(usable[0]!.machine) : setChoosing(true))}
-							title={t("newTab")}
-							type="button"
-						>
-							<AddIcon />
-						</button>
-					)}
-				</div>
-				{front === undefined || accessOf(front.machine) !== "use" ? null : (
-					<Shown
-						computers={usable}
-						displays={states[front.tab]?.displays ?? []}
-						onChange={(change) => void run((ctx) => plainOf().changeTab({ ...change, tab: front.tab }, ctx))}
-						tab={front}
-					/>
-				)}
-				{front === undefined ? null : (
-					<Status
-						isMetered={isMetered}
-						mayUse={accessOf(front.machine) === "use"}
-						onPress={() => setMetered(!isMetered)}
-						state={states[front.tab]}
-					/>
-				)}
-			</div>
-			<ErrorLine text={error} />
-			{front === undefined ? (
-				<ComputerChoice computers={usable} onPick={(machine) => void open(machine)} />
-			) : (
-				<div className={styles.fronts}>
-					{tabs
-						.filter(({ tab }) => seen.includes(tab))
-						.map(({ tab, machine, display }) => {
-							const mayUse = accessOf(machine) === "use";
-							if (!mayUse && !shown.includes(machine)) {
-								return tab === inFront ? <RowNote key={tab}>{t("notOpen")}</RowNote> : null;
-							}
-							return (
-								<Again key={`${tab} ${machine} ${mayUse}`} state={states[tab]}>
-									<OpenScreen
-										attach={(ctx) => plainOf().attach({ machine }, ctx)}
-										display={display === 0 ? undefined : display}
-										isFront={tab === inFront}
-										isMetered={isMetered}
-										machine={machine}
-										mayUse={mayUse}
-										onState={(state) => setStates((before) => ({ ...before, [tab]: state }))}
-										overlap={overlap}
-										workspace={session as never}
-									/>
-								</Again>
-							);
-						})}
-				</div>
+		<Again key={`${machine} ${access}`}>
+			{(closed) => (
+				<OpenScreen
+					attach={(ctx) => plain.attach({ machine }, ctx)}
+					display={display === 0 ? undefined : display}
+					isFront={isFront}
+					machine={machine}
+					mayUse={mayUse}
+					onClose={() => void run((ctx) => plain.close({ machine }, ctx))}
+					onClosed={() => (mayUse ? setClosed(true) : closed())}
+					onDisplay={(one, label) => show({ machine, display: one, label })}
+					overlap={overlap}
+					workspace={session as never}
+				/>
 			)}
-		</div>
+		</Again>
 	);
 }
 
-/** Starts its screen over a moment after it was closed though its tab is still there: someone shows it again. */
-function Again({ state, children }: { readonly state: ScreenState | undefined; readonly children: ReactNode }) {
+/** Starts what it shows over a moment after that was closed: someone else may show it again. */
+function Again({ children }: { readonly children: (closed: () => void) => ReactNode }) {
 	const [turn, setTurn] = useState(0);
-	const isClosed = state?.link === "closed";
-	useEffect(() => {
-		if (!isClosed) return;
-		const timer = setTimeout(() => setTurn((before) => before + 1), AGAIN_MS);
-		return () => clearTimeout(timer);
-	}, [isClosed]);
-	return <Fragment key={turn}>{children}</Fragment>;
-}
-
-/** A tab: its computer's name, and its close where the person may. */
-function Tab({
-	name,
-	isFront,
-	mayClose,
-	onShow,
-	onClose,
-}: {
-	readonly name: string;
-	readonly isFront: boolean;
-	readonly mayClose: boolean;
-	readonly onShow: () => void;
-	readonly onClose: () => void;
-}) {
-	const { t } = useMessages(messages);
 	return (
-		<div data-active={isFront} data-screen-tab={name}>
-			<button aria-selected={isFront} onClick={onShow} role="tab" title={name} type="button">
-				{name}
-			</button>
-			{mayClose ? (
-				<button aria-label={t("closeTab", name)} data-screen-close="" onClick={onClose} type="button">
-					<CloseIcon size={14} />
-				</button>
-			) : null}
-		</div>
+		<Fragment key={turn}>{children(() => void setTimeout(() => setTurn((before) => before + 1), AGAIN_MS))}</Fragment>
 	);
 }
 
-/** What the tab in front shows, to choose something else: the computers, and the displays of its own where it has several. */
-function Shown({
-	tab,
-	computers,
-	displays,
-	onChange,
-}: {
-	readonly tab: ScreenTab;
-	readonly computers: readonly { readonly machine: MachineId; readonly name: string }[];
-	readonly displays: ScreenState["displays"];
-	readonly onChange: (change: Omit<ScreenTab, "tab">) => void;
-}) {
-	const { t } = useMessages(messages);
-	const main = displays.find((one) => one.main)?.display ?? 0;
-	const several = displays.length > 1;
-	const choiceOf = (machine: MachineId, display: number) => `${display} ${machine}`;
-	return (
-		<select
-			aria-label={t("shownHere")}
-			data-screen-shown=""
-			onChange={({ target }) => {
-				const [display, machine] = target.value.split(" ") as [string, MachineId];
-				onChange({ machine, display: Number(display) });
-			}}
-			value={choiceOf(tab.machine, several && tab.display === 0 ? main : tab.display)}
-		>
-			{computers.map(({ machine, name }) =>
-				machine === tab.machine && several ? (
-					<optgroup key={machine} label={name}>
-						{displays.map((one) => (
-							<option key={one.display} value={choiceOf(machine, one.display)}>
-								{one.name}
-							</option>
-						))}
-					</optgroup>
-				) : (
-					<option key={machine} value={choiceOf(machine, machine === tab.machine ? tab.display : 0)}>
-						{name}
-					</option>
-				),
-			)}
-		</select>
-	);
-}
+type Looked = readonly { readonly machine: MachineId; readonly system: "macos" | "windows" | "none" | null }[];
 
-/** How the screen in front stands, in few words; a press shows more (`meter.tsx`). */
-function Status({
-	state,
-	mayUse,
-	isMetered,
-	onPress,
+/** A tab that shows nothing yet: the only computer that can be shown, at once, else the choice. */
+function NewTab({
+	session,
+	rows,
+	open,
+	look,
+	onPick,
+	isLeft,
+	error,
 }: {
-	readonly state: ScreenState | undefined;
-	readonly mayUse: boolean;
-	readonly isMetered: boolean;
-	readonly onPress: () => void;
+	readonly session: SessionId;
+	readonly rows: readonly { readonly machine: MachineId; readonly name: string; readonly status: string }[];
+	readonly open: readonly MachineId[];
+	readonly look: () => Promise<{ readonly kind: string; readonly value?: Looked }>;
+	readonly onPick: (machine: MachineId) => void;
+	readonly isLeft: boolean;
+	readonly error: string | undefined;
 }) {
-	const { t } = useMessages(messages);
-	const controls = state?.controls === true;
-	const words = t(controls ? "controlling" : mayUse ? "clickToUse" : "watchOnly");
-	const others = state?.people.length ?? 0;
-	return (
-		<button
-			aria-expanded={isMetered}
-			className={styles.who}
-			data-controls={controls}
-			data-screen-status=""
-			onClick={onPress}
-			title={words}
-			type="button"
-		>
-			<span className={styles.dot} />
-			<span className={styles.words}>{words}</span>
-			{others === 0 ? null : <span data-screen-others="">+{others}</span>}
-		</button>
-	);
+	const own = useSessionMachine(session);
+	const [found, setFound] = useState<Looked>();
+	const ask = useEffectEvent(async () => {
+		const looked = await look();
+		if (looked.value !== undefined) setFound(looked.value);
+	});
+	useEffect(() => void ask(), []);
+	const computers = found?.flatMap(({ machine, system }): Computer[] => {
+		const row = rows.find((one) => one.machine === machine);
+		if (row === undefined || system === null || system === "none") return [];
+		const isOffline = row.status === "unavailable";
+		return [{ machine, name: row.name, system, isOffline, isOpen: open.includes(machine) }];
+	});
+	// The one the session works on first.
+	computers?.sort((a, b) => Number(b.machine === own) - Number(a.machine === own));
+	const only = computers?.length === 1 && !computers[0]!.isOffline && !isLeft ? computers[0]!.machine : undefined;
+	const pickOnly = useEffectEvent(() => {
+		if (only !== undefined) onPick(only);
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: looked at once it is known that there is only one.
+	useEffect(() => pickOnly(), [only]);
+	return <ComputerChoice computers={only === undefined ? computers : undefined} error={error} onPick={onPick} />;
 }
 
 /** What is read of the session's agent. */

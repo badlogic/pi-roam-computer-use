@@ -7,9 +7,12 @@ import {
 	type KeyboardEvent,
 	type PointerEvent,
 	type ReactNode,
+	type Ref,
 	type RefObject,
 	useEffect,
 	useEffectEvent,
+	useImperativeHandle,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -57,6 +60,13 @@ const FILLER = "\u200b";
  * whether they control it or not, `resized` that it shows larger. `over` lies on the picture and moves with it, given how
  * much it is zoomed.
  */
+/** What others do with the picture. */
+export type StageHandle = {
+	/** Fills the height with it, or shows all of it again. */
+	fit(): void;
+	isFitted(): boolean;
+};
+
 export function ScreenStage({
 	canvas,
 	field,
@@ -75,6 +85,8 @@ export function ScreenStage({
 	isTrackpad,
 	windows,
 	caret,
+	handle,
+	near,
 }: {
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -97,6 +109,9 @@ export function ScreenStage({
 	readonly isTrackpad: boolean;
 	/** The computer runs Windows. */
 	readonly windows: boolean;
+	readonly handle: Ref<StageHandle>;
+	/** The pointer is at this place of the page now. */
+	readonly near: (at: Point) => void;
 	/** Where the text cursor is, where it is known. */
 	readonly caret: Spot | undefined;
 }) {
@@ -132,6 +147,15 @@ export function ScreenStage({
 			zoomed.close();
 		};
 	}, [zoomed]);
+
+	useImperativeHandle(
+		handle,
+		() => ({ fit: () => zoomed.fit(clicked.current ?? pointer.current), isFitted: () => zoomed.isFitted }),
+		[zoomed],
+	);
+	// Upright on a phone it stands higher than the middle: said once its size is known.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: another picture's size is another place.
+	useLayoutEffect(() => zoomed.placed(), [size?.width, size?.height]);
 
 	const spot = ({ x, y }: Point): Spot => {
 		const box = canvas.current!.getBoundingClientRect();
@@ -178,6 +202,8 @@ export function ScreenStage({
 	const pointTo = (at: Spot) => {
 		pointer.current = at;
 		drawPointer(drawnPointer.current, at);
+		const box = canvas.current!.getBoundingClientRect();
+		near({ x: box.left + at.x * box.width, y: box.top + at.y * box.height });
 		point(at);
 		input(moveTo(at));
 	};
@@ -244,7 +270,6 @@ export function ScreenStage({
 	useEffect(() => {
 		if (!showsPointer) return;
 		setHolds(false);
-		drawPointer(drawnPointer.current, pointer.current);
 		// Fingers that are up point nowhere of their own: the pointer stays where they left it, until it is no longer theirs.
 		return () => pointNowhere();
 	}, [showsPointer]);
@@ -318,6 +343,7 @@ export function ScreenStage({
 		if (event.pointerType === "touch") gestures.move(event.pointerId, at);
 		else {
 			pointer.current = spot(at);
+			near(at);
 			// A button that went down elsewhere and is dragged in here is no press of the picture.
 			if (buttonsDown.current !== 0) pressed(event);
 			if (controls) input(moveTo(spot(at)));

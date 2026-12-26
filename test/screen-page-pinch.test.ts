@@ -5,7 +5,19 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { type Both, hand, traceOf } from "./fingers.ts";
-import { BROWSER, buttons, log, openScreen, page, shot, showScreen, takeControl, touch, until } from "./screen-page.ts";
+import {
+	BROWSER,
+	buttons,
+	log,
+	openScreen,
+	page,
+	pressTrackpad,
+	shot,
+	showScreen,
+	takeControl,
+	touch,
+	until,
+} from "./screen-page.ts";
 
 for (const mode of ["trackpad", "direct", "watching"] as const)
 	it(
@@ -16,7 +28,7 @@ for (const mode of ["trackpad", "direct", "watching"] as const)
 			await showScreen();
 			const b = page.browser;
 			if (mode !== "watching") await takeControl(true);
-			if (mode === "direct") await b.click("[data-screen-trackpad]");
+			if (mode === "direct") await pressTrackpad();
 			await b.settled("[data-screen-stage]");
 			const stage = await b.box("[data-screen-stage]");
 			const middle = { x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 };
@@ -81,11 +93,18 @@ for (const mode of ["trackpad", "direct", "watching"] as const)
 it("records fingers for whoever looks into them", BROWSER, async () => {
 	await openScreen(PHONE);
 	await showScreen();
-	await takeControl(true);
 	const b = page.browser;
-	await b.click("[data-screen-status]");
-	await b.wait(`/\\d ms/.test(document.querySelector("[data-screen-meter] output")?.textContent ?? "")`);
-	await b.click("[data-screen-record]");
+	const open = async (part: string) => {
+		await b.click("[data-screen-more]");
+		await b.wait(`document.querySelector("${part}") !== null`);
+		await b.settled(part);
+	};
+	await open("[data-screen-record]");
+	await b.wait(`/\\d ms/.test(document.querySelector("[data-screen-speed]").textContent)`);
+	// Recording begins with the sheet out of the way.
+	await b.evaluate(`document.querySelector("[data-screen-record]").click()`);
+	await b.wait(`document.querySelector("[data-screen-record]") === null`);
+	await b.settled("[data-screen-stage]");
 	const stage = await b.box("[data-screen-stage]");
 	const start = [
 		{ x: 150, y: stage.y + 300 },
@@ -95,10 +114,10 @@ it("records fingers for whoever looks into them", BROWSER, async () => {
 	const moves = hand(start, { scale: 2.5 });
 	for (const both of moves) await touch("touchMove", ...both);
 	await touch("touchEnd");
-	await shot("8-meter");
-	await b.click("[data-screen-record]");
-	await b.wait(`document.querySelector("[data-screen-meter] textarea") !== null`);
-	const text = String(await b.evaluate(`document.querySelector("[data-screen-meter] textarea").value`));
+	await open("[data-screen-record]");
+	await b.evaluate(`document.querySelector("[data-screen-record]").click()`);
+	await b.wait(`document.querySelector("[data-screen-recorded]") !== null`);
+	const text = String(await b.evaluate(`document.querySelector("[data-screen-recorded]").dataset.screenRecorded`));
 	const { events, sizes } = traceOf(text);
 	assert.equal(sizes.pane[0], Math.round(stage.width));
 	const last = events.filter((one) => one.kind === "move").at(-1);

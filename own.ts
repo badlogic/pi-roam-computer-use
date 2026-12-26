@@ -10,6 +10,7 @@ import {
 	listOf,
 	lit,
 	method,
+	nul,
 	obj,
 	oneOf,
 	opt,
@@ -74,29 +75,42 @@ export const ComputerChecks = computerPlugin.remote("computer-checks", {
 export type TabId = Brand<string, "mac-cu-tab">;
 export const TabId = str<TabId>({ min: 1, max: 60 });
 
-/** A tab of a session's remote desktop: the computer it shows, and which display of it (0: its main one). */
-export const ScreenTab = obj({ tab: TabId, machine: MachineId, display: int({ min: 0, max: 0xffff_ffff }) });
+/** What a tab shows: a computer, and which display of it (0: its main one, else `label` tells it from the others). */
+export const ScreenTab = obj({
+	tab: TabId,
+	machine: MachineId,
+	display: int({ min: 0, max: 0xffff_ffff }),
+	label: str({ max: 40 }),
+});
 
-/** A tab of a session's remote desktop (see `ScreenTab`). */
+/** What a tab shows (see `ScreenTab`). */
 export type ScreenTab = Static<typeof ScreenTab>;
 
+/** What a computer runs, as far as its screen can be shown: a system with a driver, or `none`. */
+export const MachineSystem = oneOf("macos", "windows", "none");
+
 /**
- * A session's screens, for the people present in it: `tabs`, oldest first, are the session's, the same for everyone;
- * opening, changing and closing one takes Use of its machine. `open` names the machines whose pictures someone who may use
- * them has there now. `attach` answers where a page opens one (the screens' socket), signed in for one use: with Use of the machine,
- * or with Read alone one that is open. Closing a tab ends its screen for everyone there.
+ * A session's screens, for the people present in it: `tabs` says what each tab shows; `open` names the machines whose
+ * pictures someone who may use them has there now.
+ *
+ * - `computers` answers what each machine the caller may use runs, looked at where that is not known yet; `null` for one
+ *   that does not answer now.
+ * - `show` says what a tab shows from now on, with Use of the machine.
+ * - `attach` answers where a page opens a screen (the screens' socket), signed in for one use: with Use of the machine, or
+ *   with Read alone one that is open.
+ * - `close` ends a machine's screen for everyone there, with Use.
  */
 export const SessionScreens = computerPlugin.remote("session-screens", {
-	version: 2,
+	version: 3,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: { tabs: listOf(ScreenTab), open: arr(MachineId) },
 	methods: {
+		computers: method(obj({}), arr(obj({ machine: MachineId, system: union([MachineSystem, nul()]) }))),
+		show: method(ScreenTab),
 		attach: method(obj({ machine: MachineId }), obj({ url: str() })),
-		openTab: method(ScreenTab),
-		changeTab: method(ScreenTab),
-		closeTab: method(obj({ tab: TabId })),
+		close: method(obj({ machine: MachineId })),
 	},
 });
 

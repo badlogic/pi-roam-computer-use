@@ -2,14 +2,23 @@
 // machine is chosen it offers those the person may use; a computer that lacks a permission says which, with the button
 // that asks for it there.
 
-import { Button } from "@earendil-works/elanor-react";
+import { Button, IconButton } from "@earendil-works/elanor-react";
 import { oneOf, type Static, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
-import { plugin, RowList, useHeld, useMessages, useMessageText, usePageSlot } from "@earendil-works/pi-roam/v1/web";
+import {
+	KeyboardIcon,
+	plugin,
+	RowList,
+	useHeld,
+	useMessages,
+	useMessageText,
+	usePageSlot,
+} from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComputerRow } from "./computers-part.tsx";
+import type { Point } from "./gestures.ts";
+import { useKeyboardUp } from "./keyboard-up.ts";
 import { messages } from "./messages.ts";
-import { Meter } from "./meter.tsx";
 import { ComputerChecks } from "./own.ts";
 import { computerPlugin } from "./plugin.ts";
 import styles from "./screen.module.css";
@@ -17,7 +26,8 @@ import { Cursors } from "./screen-cursors.tsx";
 import { ALT, CMD, CTRL, pressKey, SHIFT } from "./screen-input.ts";
 import type { Attach, Run } from "./screen-link.ts";
 import { OPENING, type Problem, ScreenSession, type ScreenState } from "./screen-session.ts";
-import { ScreenStage } from "./screen-stage.tsx";
+import { ScreenSheet } from "./screen-sheet.tsx";
+import { ScreenStage, type StageHandle } from "./screen-stage.tsx";
 
 /** What fingers on the picture do: move the pointer from where it is, or point where they touch. */
 const Touching = oneOf("trackpad", "direct");
@@ -50,8 +60,9 @@ export function OpenScreen({
 	overlap,
 	display,
 	isFront,
-	isMetered,
-	onState,
+	onClose,
+	onClosed,
+	onDisplay,
 }: {
 	readonly machine: MachineId;
 	readonly workspace: WorkspaceId;
@@ -63,10 +74,11 @@ export function OpenScreen({
 	readonly display: number | undefined;
 	/** The person has it before them; one behind another tab keeps its last picture and stops its video. */
 	readonly isFront: boolean;
-	/** The readout is asked for. */
-	readonly isMetered: boolean;
-	/** Tells how it stands, for the row of tabs above it. */
-	readonly onState: (state: ScreenState) => void;
+	/** Ends it for everyone in the session. */
+	readonly onClose: () => void;
+	/** It was ended for everyone, or nobody shows it any more. */
+	readonly onClosed: () => void;
+	readonly onDisplay: (display: number, label: string) => void;
 }) {
 	const { t } = useMessages(messages);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -78,7 +90,11 @@ export function OpenScreen({
 	/** What it showed last, while another tab was in front. */
 	const last = useRef<HTMLCanvasElement>(null);
 	const ask = useEffectEvent(attach);
-	const told = useEffectEvent(onState);
+	const closed = useEffectEvent(onClosed);
+	const corner = useRef<HTMLDivElement>(null);
+	const stage = useRef<StageHandle>(null);
+	const isTouch = matchMedia("(pointer: coarse)").matches;
+	const isTyping = useKeyboardUp(isTouch);
 	const kept = useEffectEvent(() => keepPicture(canvas.current, last.current));
 	const first = useEffectEvent(() => display);
 	const runOf = useEffectEvent(() => overlap);
@@ -97,7 +113,7 @@ export function OpenScreen({
 			shown,
 			(next) => {
 				setState(next);
-				told(next);
+				if (next.link === "closed") closed();
 			},
 			() => kept(),
 			first(),
@@ -151,6 +167,8 @@ export function OpenScreen({
 		<div className={styles.screen} data-front={isFront} data-screen="" data-screen-link={state.link} ref={root}>
 			<div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
 				<ScreenStage
+					handle={stage}
+					near={(at) => keepClear(corner.current, at)}
 					canvas={canvas}
 					controls={isInUse}
 					mayUse={mayUse}
@@ -188,7 +206,35 @@ export function OpenScreen({
 					hidden={state.size !== undefined || state.locked || state.problem !== undefined || state.link !== "open"}
 					ref={last}
 				/>
-				{isMetered && session.current !== undefined ? <Meter session={session.current} state={state} /> : null}
+				<div className={styles.corner} data-screen-corner="" ref={corner}>
+					<ScreenSheet
+						isFitted={() => stage.current?.isFitted() === true}
+						isTrackpad={touch === "trackpad"}
+						mayUse={mayUse}
+						onClose={onClose}
+						onDisplay={onDisplay}
+						onFit={() => stage.current?.fit()}
+						onTrackpad={(isOn) => setTouch(isOn ? "trackpad" : "direct")}
+						session={session}
+						stage={() => root.current?.querySelector<HTMLElement>("[data-screen-stage]") ?? null}
+						state={state}
+					/>
+				</div>
+				{isTouch && mayUse && !isTyping ? (
+					<IconButton
+						aria-label={t("keyboard")}
+						className={`${styles.float} ${styles.keyboard}`}
+						data-screen-keyboard=""
+						density="default"
+						hierarchy="secondary"
+						onClick={() => {
+							use();
+							field.current?.focus({ preventScroll: true });
+						}}
+					>
+						<KeyboardIcon />
+					</IconButton>
+				) : null}
 				<Notice
 					again={() => void session.current?.view()}
 					controlAgain={async () => {
@@ -202,24 +248,31 @@ export function OpenScreen({
 					workspace={workspace}
 				/>
 			</div>
-			{mayUse ? (
+			{isTyping && mayUse ? (
 				<KeyRow
-					field={field}
 					held={keys}
 					input={(record) => {
 						use();
 						input(record);
 					}}
-					use={use}
 					setHeld={setKeys}
-					setTouch={setTouch}
-					touch={touch}
 					type={(text) => session.current?.type(text)}
 					windows={state.system === "windows"}
 				/>
 			) : null}
 		</div>
 	);
+}
+
+/** How near the pointer comes to the button in the corner before that goes to the other side, in the page's pixels. */
+const CLEAR_PX = 72;
+
+/** Moves `corner` away from a pointer at `at` of the page. */
+function keepClear(corner: HTMLElement | null, at: Point): void {
+	if (corner === null) return;
+	const { left, right, top, bottom } = corner.getBoundingClientRect();
+	const [x, y] = [Math.max(left - at.x, 0, at.x - right), Math.max(top - at.y, 0, at.y - bottom)];
+	if (Math.hypot(x, y) < CLEAR_PX) corner.dataset.side = corner.dataset.side === "start" ? "end" : "start";
 }
 
 /** Copies what `from` shows to `to`, for as long as nothing new comes. */
@@ -354,25 +407,17 @@ function PermissionNote({
 	);
 }
 
-/** The keys a phone's keyboard lacks, and the button that brings that keyboard up. */
+/** The keys a phone's keyboard lacks, right above it. */
 function KeyRow({
-	field,
 	held,
 	input,
 	setHeld,
-	use,
-	touch,
-	setTouch,
 	type,
 	windows,
 }: {
-	readonly field: { readonly current: HTMLTextAreaElement | null };
 	readonly held: number;
 	readonly input: (record: Uint8Array) => void;
-	readonly use: () => void;
 	readonly setHeld: (held: number) => void;
-	readonly touch: Touching;
-	readonly setTouch: (touch: Touching) => void;
 	readonly type: (text: string) => void;
 	readonly windows: boolean;
 }) {
@@ -386,71 +431,53 @@ function KeyRow({
 		const text = await navigator.clipboard?.readText().catch(() => "");
 		type(text ?? "");
 	};
-	const KEYS = [
-		["esc", 0x29],
-		["tab", 0x2b],
-		["←", 0x50],
-		["↑", 0x52],
-		["↓", 0x51],
-		["→", 0x4f],
-	] as const;
-	const HELD = windows
-		? ([
-				["Ctrl", CTRL],
-				["Alt", ALT],
-				["⇧", SHIFT],
-				["Win", CMD],
-			] as const)
-		: ([
-				["⌘", CMD],
-				["⌃", CTRL],
-				["⌥", ALT],
-				["⇧", SHIFT],
-			] as const);
 	// A press must not take the focus from the field: the phone's keyboard would go.
-	const stay = { onPointerDown: (event: { preventDefault(): void }) => event.preventDefault() };
+	const stay = (event: { preventDefault(): void }) => event.preventDefault();
+	const key = (name: string, onClick: () => void, isHeld?: boolean) => (
+		<Button
+			aria-pressed={isHeld}
+			className={styles.key}
+			density="compact"
+			hierarchy={isHeld === true ? "secondary" : "tertiary"}
+			key={name}
+			onClick={onClick}
+			onPointerDown={stay}
+		>
+			{name}
+		</Button>
+	);
 	return (
-		<div className={styles.keys} data-screen-keys="">
-			<button
-				onClick={() => {
-					use();
-					field.current?.focus({ preventScroll: true });
-				}}
-				type="button"
-			>
-				{t("keyboard")}
-			</button>
-			{/* A screen without fingers has no use for it. */}
-			{matchMedia("(any-pointer: coarse)").matches ? (
-				<button
-					aria-pressed={touch === "trackpad"}
-					data-screen-trackpad=""
-					onClick={() => setTouch(touch === "trackpad" ? "direct" : "trackpad")}
-					type="button"
-					{...stay}
-				>
-					{t("trackpad")}
-				</button>
-			) : null}
-			{KEYS.map(([name, usage]) => (
-				<button key={name} onClick={() => send(usage)} type="button" {...stay}>
-					{name}
-				</button>
-			))}
-			{HELD.map(([name, bit]) => (
-				<button
-					aria-pressed={(held & bit) !== 0}
-					key={name}
-					onClick={() => setHeld(held ^ bit)}
-					type="button"
-					{...stay}
-				>
-					{name}
-				</button>
-			))}
-			<button onClick={() => void paste()} type="button" {...stay}>
-				{t("paste")}
-			</button>
+		<div className={styles.keys} data-screen-keys="" role="toolbar">
+			{key("esc", () => send(0x29))}
+			{key("tab", () => send(0x2b))}
+			{HELD_KEYS[windows ? "windows" : "macos"].map(([name, bit]) =>
+				key(name, () => setHeld(held ^ bit), (held & bit) !== 0),
+			)}
+			{ARROWS.map(([name, usage]) => key(name, () => send(usage)))}
+			{key(t("paste"), () => void paste())}
 		</div>
 	);
 }
+
+const ARROWS = [
+	["←", 0x50],
+	["↑", 0x52],
+	["↓", 0x51],
+	["→", 0x4f],
+] as const;
+
+/** The modifiers, as the computer's own keyboard names them. */
+const HELD_KEYS = {
+	macos: [
+		["⌘", CMD],
+		["⌃", CTRL],
+		["⌥", ALT],
+		["⇧", SHIFT],
+	],
+	windows: [
+		["Ctrl", CTRL],
+		["Alt", ALT],
+		["⇧", SHIFT],
+		["Win", CMD],
+	],
+} as const;

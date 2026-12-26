@@ -49,8 +49,8 @@ export function OwnPointer({
 	readonly holds: boolean;
 }) {
 	return (
-		<div className={styles.own} data-holds={holds} data-screen-pointer="" ref={element}>
-			<svg aria-hidden="true" height="34" viewBox="0 0 14 20" width="24">
+		<div className={styles.own} data-holds={holds} data-screen-pointer="" hidden ref={element}>
+			<svg aria-hidden="true" height="24" viewBox="0 0 14 20" width="17">
 				<path d="M1 1v15l4-3.6L7.6 19l2.6-1.1L7.6 11.6H13z" />
 			</svg>
 		</div>
@@ -60,6 +60,8 @@ export function OwnPointer({
 /** Puts `pointer` at `at` of the picture: as fast as fingers move, so not through React. */
 export function drawPointer(pointer: HTMLElement | null, at: Spot): void {
 	if (pointer === null) return;
+	// Until fingers moved it nobody knows where it is: the computer's own is in the picture.
+	pointer.hidden = false;
 	pointer.style.left = `${at.x * 100}%`;
 	pointer.style.top = `${at.y * 100}%`;
 }

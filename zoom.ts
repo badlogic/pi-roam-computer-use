@@ -34,9 +34,20 @@ function held(value: number, least: number, most: number, give: number): number 
  */
 const most = (length: number, room: number): number => Math.abs(length - room) / 2;
 
-/** `zoom` as it may stay: over the pane or inside it, and in the middle once it is no larger than the pane. */
+/** How much higher than the middle an unzoomed picture stands: upright on a phone two thirds of the empty room are below. */
+const raised = ({ pane, picture }: Room): number =>
+	pane.height > pane.width ? Math.max(0, pane.height - picture.height) / 6 : 0;
+
+/** `zoom` that fills the pane's height, `spot` of the picture in sight. */
+export function filling(spot: Point, room: Room): Zoom {
+	const { pane, picture } = room;
+	const scale = Math.min(Math.max(pane.height / Math.max(1, picture.height), 1), ZOOM_MAX);
+	return resting({ scale, x: (0.5 - spot.x) * picture.width * scale, y: 0 }, room);
+}
+
+/** `zoom` as it may stay: over the pane or inside it, and at its place once it is no larger than the pane. */
 export function resting(zoom: Zoom, { pane, picture, below = 0 }: Room): Zoom {
-	if (zoom.scale < HARDLY && below === 0) return UNZOOMED;
+	if (zoom.scale < HARDLY && below === 0) return { ...UNZOOMED, y: -raised({ pane, picture }) };
 	const scale = Math.min(zoom.scale, ZOOM_MAX);
 	// Smaller again around the pane's middle, where it was too large.
 	const less = scale / zoom.scale;

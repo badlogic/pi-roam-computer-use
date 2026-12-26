@@ -3,7 +3,7 @@
 // once it rests: at each other size its video starts over.
 
 import type { Point } from "./gestures.ts";
-import { followed, inSight, lifted, pinched, type Room, resting, UNZOOMED, type Zoom } from "./zoom.ts";
+import { filling, followed, inSight, lifted, pinched, type Room, resting, UNZOOMED, type Zoom } from "./zoom.ts";
 
 /** How long it takes back to where it may stay, and how long it rests before the computer hears its size. */
 const BACK_MS = 160;
@@ -56,6 +56,24 @@ export class ZoomedPicture {
 		this.#start = undefined;
 		this.#set(resting(this.#zoom, this.#room()), true);
 		this.changed();
+	}
+
+	/** Fills the pane's height with it, `spot` in sight; filled already, all of it shows again. */
+	fit(spot: Point): void {
+		this.#set(this.isFitted ? resting(UNZOOMED, this.#room()) : filling(spot, this.#room()), true);
+		this.changed();
+	}
+
+	get isFitted(): boolean {
+		const { pane, picture } = this.#room();
+		return this.#zoom.scale > 1 && Math.abs(picture.height * this.#zoom.scale - pane.height) < 2;
+	}
+
+	/** The picture has its size now: unzoomed it goes to its place at once. */
+	placed(): void {
+		if (this.#start !== undefined || this.#zoom.scale !== 1) return;
+		this.#set(resting(this.#zoom, this.#room()));
+		this.#draw();
 	}
 
 	/** Magnifies it by `scale` around `at`, as a wheel does. */

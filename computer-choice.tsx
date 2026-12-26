@@ -1,32 +1,64 @@
-// The computers whose screen a person may open in a session, a button on each. Each is asked anything only once it is chosen.
+// Which computer a new tab shows: those the person may use whose screen can be shown, as rows to press. What a computer runs is
+// known from the last time, or looked at now; one that is off is there, greyed, once it is known to be one.
 
-import { Button } from "@earendil-works/elanor-react";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { RowHeading, RowList, RowNote, useMessages, ValueRow } from "@earendil-works/pi-roam/v1/web";
+import {
+	ChoiceRow,
+	ComputerIcon,
+	ErrorLine,
+	RowHeading,
+	RowList,
+	RowNote,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { messages } from "./messages.ts";
+import styles from "./screen.module.css";
 
-/** `computers`, a button on each. */
+/** A computer to choose. */
+export type Computer = {
+	readonly machine: MachineId;
+	readonly name: string;
+	readonly system: "macos" | "windows";
+	readonly isOffline: boolean;
+	/** Someone shows it in this session already. */
+	readonly isOpen: boolean;
+};
+
+const SYSTEMS = { macos: "macOS", windows: "Windows" } as const;
+
+/** `computers` to choose from; `undefined`: not known yet. */
 export function ComputerChoice({
 	computers,
+	error,
 	onPick,
 }: {
-	readonly computers: readonly { readonly machine: MachineId; readonly name: string }[];
+	readonly computers: readonly Computer[] | undefined;
+	readonly error: string | undefined;
 	readonly onPick: (machine: MachineId) => void;
 }) {
 	const { t } = useMessages(messages);
+	if (computers === undefined) {
+		return error === undefined ? <RowNote>{t("choosing")}</RowNote> : <ErrorLine text={error} />;
+	}
 	return (
-		<div data-screen-choice="">
-			{computers.length === 0 ? <RowNote>{t("noScreens")}</RowNote> : <RowHeading>{t("chooseMachine")}</RowHeading>}
+		<div className={styles.choice} data-screen-choice="">
+			{computers.length === 0 ? <RowNote>{t("noScreens")}</RowNote> : <RowHeading>{t("chooseTitle")}</RowHeading>}
 			<RowList>
-				{computers.map(({ machine, name }) => (
-					<ValueRow
-						control={<Button onClick={() => onPick(machine)}>{t("choose")}</Button>}
+				{computers.map(({ machine, name, system, isOffline, isOpen }) => (
+					<ChoiceRow
+						Icon={ComputerIcon}
 						data={{ "data-screen-machine": machine }}
+						description={[SYSTEMS[system], isOffline ? t("offline") : isOpen ? t("openHere") : ""]
+							.filter((word) => word !== "")
+							.join(" · ")}
+						disabled={isOffline}
 						key={machine}
-						label={name}
+						name={name}
+						onChoose={() => onPick(machine)}
 					/>
 				))}
 			</RowList>
+			<ErrorLine text={error} />
 		</div>
 	);
 }
