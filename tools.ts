@@ -29,7 +29,8 @@ import { type Command, Permission } from "./protocol.ts";
 
 /** The namespace's one line in every request. */
 export const COMPUTER_DESCRIPTION =
-	"Computer use: read and operate the apps of a Mac in the background, by element, while a person goes on using it.";
+	"Computer use: read and operate the apps of a Mac in the background, by element, while a person goes on using it; " +
+	"only where a person added these tools.";
 
 /** How to use the tools, on demand (`api("badlogic__mac_cu__tools")`). */
 export const COMPUTER_INSTRUCTIONS =
