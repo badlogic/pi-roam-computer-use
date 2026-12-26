@@ -10,18 +10,18 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach } from "node:test";
-import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
 import {
 	ids,
 	type OpenedPage,
 	type OpenPageOptions,
 	openPage,
 	owner,
+	TEST_MODEL_PROVIDER,
+	testHarness,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type ScreenId, ScreenKind } from "../contract.ts";
-import { passForMac, pluginCopy } from "./world.ts";
+import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
 export const BROWSER = { timeout: 60_000, skip: process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : false };
 
@@ -48,6 +48,8 @@ beforeEach(async () => {
 	process.env.STAND_IN_NEWS = join(folder, "news");
 });
 afterEach(async () => {
+	await harness?.close(context);
+	harness = undefined;
 	await page?.close(context);
 	delete process.env.STAND_IN_LOG;
 	delete process.env.STAND_IN_MISSING;
@@ -61,24 +63,24 @@ export async function openWith(options: OpenPageOptions): Promise<void> {
 	skipped = 0;
 }
 
-/** Opens the page at `viewport` on a new screen in the Pi, as its owner. */
-export async function openScreen(viewport: Viewport): Promise<ScreenId> {
-	await openWith({ plugins: [plugin], as: (server, ctx) => owner(server, ctx), viewport });
-	const pi = await page.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-	const link = await page.server.client(page.as, context);
-	const screen = await link.root(async (ctx) => {
-		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "make")!;
-		const made = await place.makeThing({ kind: ScreenKind.name, name: "My Mac", input: {} }, ctx);
-		return ids.thing(made.thing, ScreenKind);
-	}, context);
-	await page.open(`/at/w/${pi}/t/${screen}`);
-	return screen;
+/** The session the page is on. */
+export let session: SessionId;
+let harness: Awaited<ReturnType<typeof testHarness>> | undefined;
+
+/** Opens the page of `as` (its owner, unless another) at `viewport` on a session's remote desktop. */
+export async function openScreen(viewport: Viewport, as: OpenPageOptions["as"] = (server, ctx) => owner(server, ctx)) {
+	await openWith({ plugins: [plugin, TEST_MODEL_PROVIDER], as, viewport });
+	const { server } = page;
+	const machine = await server.host.root(thisDevice, context);
+	const location = { machine, folder: ids.folder(server.home) };
+	harness = await testHarness(server, { plugins: [plugin], location }, context);
+	session = harness.session;
+	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.screen`);
 }
 
-/** Chooses This device and waits for its whole recording to be drawn. */
+/** Waits for the one computer, open at once, and for its whole recording to be drawn. */
 export async function showScreen(): Promise<void> {
 	const b = page.browser;
-	await b.click("[data-screen-machine] button");
 	await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
 	await b.wait(`document.querySelector("[data-screen-note]") === null`);
 	await until(async () => (await log()).some((line) => line.startsWith("drawn 6 4")), "the last picture drawn");

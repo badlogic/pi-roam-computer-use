@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import {
 	BACKGROUND_CONTEXT as context,
 	type PersonId,
+	type SessionId,
 	type SignInId,
-	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
-import type { ScreenId } from "../contract.ts";
 import { type Point, parsePoint, screenPath } from "../own.ts";
 import type { Person } from "../people.ts";
 import { encodeFeedback } from "../picture.ts";
@@ -21,7 +21,7 @@ import { moveTo } from "../screen-input.ts";
 export type Who = { readonly person: PersonId; readonly name: string };
 
 /** The screen it opens. */
-type At = { readonly server: TestServer; readonly workspace: WorkspaceId; readonly screen: ScreenId };
+type At = { readonly server: TestServer; readonly session: SessionId; readonly machine: MachineId };
 
 export async function until(done: () => boolean | Promise<boolean>, what: string): Promise<void> {
 	const deadline = Date.now() + 10_000;
@@ -32,14 +32,14 @@ export async function until(done: () => boolean | Promise<boolean>, what: string
 }
 
 /** A page of person `who`, signed in anew, with the screen's socket open and everything it brought. */
-export async function plainPage({ server, workspace, screen }: At, who: Who) {
+export async function plainPage({ server, session, machine }: At, who: Who) {
 	const { signIn, url } = await server.host.root(async (ctx) => {
 		const signIns = await ctx.get(SignIns, {});
 		const said = { provider: "test", subject: who.person, label: "a page", kind: "browser" } as const;
 		const issued = await signIns.issue({ ...who, ...said }, ctx);
 		return {
 			...issued,
-			...(await signIns.urlToken({ signIn: issued.signIn, path: screenPath(workspace, screen) }, ctx)),
+			...(await signIns.urlToken({ signIn: issued.signIn, path: screenPath(session, machine) }, ctx)),
 		};
 	}, context);
 	const socket = new WebSocket(`ws://127.0.0.1:${server.port}${url}`);

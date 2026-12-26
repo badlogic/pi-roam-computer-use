@@ -1,34 +1,33 @@
-// The plugin on the page: the tools kind's page (its switches, and below them what each computer lets the plugin do), a
-// computer's screen as a view of its own and as a pane beside a session, and its texts.
+// The plugin on the page: the tools kind's page (its switches, and below them what each computer lets the plugin do), the
+// remote desktop as a pane beside a session, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { CheckRow, ComputerIcon, plugin, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { ScreenMake } from "./computer-choice.tsx";
 import { ComputersPart } from "./computers-part.tsx";
-import { COMPUTER_SWITCHES, ComputerToolsKind, ScreenKind, ScreenView as ScreenViewId } from "./contract.ts";
+import { COMPUTER_SWITCHES, ComputerToolsKind, OldScreenKind, OldScreenView } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { OldScreen } from "./old-screen.tsx";
 import { computerPlugin } from "./plugin.ts";
-import { SCREEN_READ, ScreenView } from "./screen-view.tsx";
-import { SessionScreen } from "./session-screen.tsx";
+import { SessionScreen, screenRoute } from "./session-screen.tsx";
 
 /** The pane beside a session. */
-const ScreenPane = plugin(computerPlugin.name).sidePart<undefined>("screen");
+const ScreenPane = plugin(computerPlugin.name).sidePart<MachineId | undefined>("screen");
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
-	thingPage(self, ScreenKind, {
+	thingPage(self, OldScreenKind, {
 		title: messages.message("screenTitle"),
 		icon: ComputerIcon,
-		make: { component: ScreenMake },
 		views: [
 			{
-				id: ScreenViewId,
+				id: OldScreenView,
 				title: messages.message("screenView"),
 				area: "main",
-				component: ScreenView,
-				read: SCREEN_READ,
+				component: OldScreen,
+				read: [],
 			},
 		],
 	});
@@ -38,6 +37,7 @@ export default defineFacet((_host, self) => {
 			title: messages.message("screenTitle"),
 			icon: ComputerIcon,
 			component: SessionScreen,
+			route: screenRoute,
 		}),
 	]);
 	switchesPage(self, ComputerToolsKind, {

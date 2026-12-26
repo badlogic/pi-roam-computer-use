@@ -3,23 +3,11 @@
 // that asks for it there.
 
 import { Button } from "@earendil-works/elanor-react";
-import { type Context, oneOf, type Static, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { oneOf, type Static, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
-import {
-	plugin,
-	RowList,
-	RowNote,
-	type ThingViewProps,
-	useAction,
-	useHeld,
-	useMessages,
-	useMessageText,
-	usePageSlot,
-} from "@earendil-works/pi-roam/v1/web";
+import { plugin, RowList, useHeld, useMessages, useMessageText, usePageSlot } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import { ComputerChoice } from "./computer-choice.tsx";
 import { ComputerRow } from "./computers-part.tsx";
-import type { ScreenKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Meter } from "./meter.tsx";
 import { ComputerChecks } from "./own.ts";
@@ -28,11 +16,9 @@ import { computerPlugin } from "./plugin.ts";
 import styles from "./screen.module.css";
 import { Cursors } from "./screen-cursors.tsx";
 import { ALT, CMD, CTRL, pressKey, SHIFT } from "./screen-input.ts";
+import type { Attach, Run } from "./screen-link.ts";
 import { OPENING, type Problem, ScreenSession, type ScreenState } from "./screen-session.ts";
 import { ScreenStage } from "./screen-stage.tsx";
-
-/** What the view reads of a screen, with Watch. */
-export const SCREEN_READ = ["machine"] as const;
 
 /** What fingers on the picture do: move the pointer from where it is, or point where they touch. */
 const Touching = oneOf("trackpad", "direct");
@@ -56,55 +42,28 @@ const DROPPED = {
 	slow: "droppedSlow",
 } as const;
 
-type Props = ThingViewProps<typeof ScreenKind, typeof SCREEN_READ>;
-
-/** The view: the machines to choose from, or the chosen one's screen. */
-export function ScreenView({ held, thing, workspace }: Props) {
-	const { t } = useMessages(messages);
-	const [choosing, setChoosing] = useState(false);
-	const { machine } = held.data;
-	const choose = held.can.control?.choose;
-	if (machine !== "" && !choosing) {
-		// Another machine is another screen: nothing of the last one stays.
-		return (
-			<OpenScreen change={choose && (() => setChoosing(true))} held={held} key={machine} {...{ thing, workspace }} />
-		);
-	}
-	if (choose === undefined) return <RowNote>{t("notChosen")}</RowNote>;
-	return <MachineChoice choose={choose} done={() => setChoosing(false)} held={held} workspace={workspace} />;
-}
-
-/** The computers to choose another one from, for this screen. */
-function MachineChoice({
-	choose,
-	done,
-	held,
+/** `machine`'s screen in a session, for as long as it is mounted. */
+export function OpenScreen({
+	machine,
 	workspace,
+	mayUse,
+	attach,
+	overlap,
+	closeForAll,
+	onLeft,
+	other,
 }: {
-	readonly choose: NonNullable<Props["held"]["can"]["control"]>["choose"];
-	readonly done: () => void;
-	readonly held: Props["held"];
+	readonly machine: MachineId;
 	readonly workspace: WorkspaceId;
-}) {
-	const { run, pending, error } = useAction(held);
-	const pick = async (machine: MachineId) => {
-		if ((await run((ctx) => choose({ machine }, ctx))).kind === "done") done();
-	};
-	return (
-		<ComputerChoice error={error} onPick={(one) => void pick(one.machine)} pending={pending} workspace={workspace} />
-	);
-}
-
-/** The chosen machine's screen. */
-function OpenScreen({
-	held,
-	workspace,
-	change,
-}: {
-	readonly held: Props["held"];
-	readonly thing: ThingId;
-	readonly workspace: WorkspaceId;
-	readonly change: (() => void) | undefined;
+	/** The person may use the machine: they work the screen; else they see it for as long as someone shows it. */
+	readonly mayUse: boolean;
+	readonly attach: Attach;
+	readonly overlap: Run;
+	readonly closeForAll: () => void;
+	/** It was closed for everyone, or nobody shows it any more. */
+	readonly onLeft: () => void;
+	/** Leads to the other computers, where there are any. */
+	readonly other: (() => void) | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -114,8 +73,8 @@ function OpenScreen({
 	const [keys, setKeys] = useState(0);
 	const [touch, setTouch] = usePageSlot(Touch);
 	const [metered, setMetered] = useState(false);
-	const { overlap } = useAction(held);
-	const attach = useEffectEvent((ctx: Context) => held.can.watch!.attach({}, ctx));
+	const ask = useEffectEvent(attach);
+	const left = useEffectEvent(onLeft);
 	const runOf = useEffectEvent(() => overlap);
 	useEffect(() => {
 		const shown = () => {
@@ -128,15 +87,17 @@ function OpenScreen({
 		};
 		const opened = new ScreenSession(
 			canvas.current!,
-			{ attach: (ctx) => attach(ctx), runOf: () => runOf() },
+			{ attach: (ctx) => ask(ctx), runOf: () => runOf() },
 			shown,
-			setState,
+			(next) => {
+				setState(next);
+				if (next.link === "closed") left();
+			},
 		);
 		session.current = opened;
 		opened.start();
 		return () => opened.stop();
 	}, []);
-	const mayUse = held.can.control !== undefined;
 	const { controls, displays } = state;
 	const input = (record: Uint8Array) => session.current?.input(record);
 	const use = () => {
@@ -145,17 +106,17 @@ function OpenScreen({
 	const root = useRef<HTMLDivElement>(null);
 	const isInUse = controls || state.taking;
 	// As a terminal: what is done elsewhere, in Pi or in another window, is not for the computer any more.
-	const left = useEffectEvent((to: EventTarget | null) => {
+	const went = useEffectEvent((to: EventTarget | null) => {
 		const isHere = to instanceof Node && root.current?.contains(to) === true;
 		if (isInUse && !isHere) void session.current?.control(false);
 	});
 	useEffect(() => {
-		const pressed = (event: PointerEvent) => left(event.target);
+		const pressed = (event: PointerEvent) => went(event.target);
 		const focused = ({ target }: FocusEvent) => {
 			// What holds the picture gets the focus with it: a pane does so at each press.
-			if (!(target instanceof Node && target.contains(root.current))) left(target);
+			if (!(target instanceof Node && target.contains(root.current))) went(target);
 		};
-		const away = () => left(null);
+		const away = () => went(null);
 		document.addEventListener("pointerdown", pressed, { capture: true });
 		document.addEventListener("focusin", focused);
 		window.addEventListener("blur", away);
@@ -200,11 +161,16 @@ function OpenScreen({
 						))}
 					</select>
 				) : null}
-				{change === undefined ? null : (
-					<Button hierarchy="tertiary" onClick={change}>
+				{other === undefined ? null : (
+					<Button hierarchy="tertiary" onClick={other}>
 						{t("change")}
 					</Button>
 				)}
+				{mayUse ? (
+					<Button data-screen-close="" hierarchy="tertiary" onClick={closeForAll}>
+						{t("closeForAll")}
+					</Button>
+				) : null}
 			</div>
 			<div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
 				<ScreenStage
@@ -246,7 +212,7 @@ function OpenScreen({
 						await session.current?.view();
 						await control(true);
 					}}
-					machine={held.data.machine as MachineId}
+					machine={machine}
 					state={state}
 					watch={() => void session.current?.control(false)}
 					workspace={workspace}
@@ -313,6 +279,7 @@ function Notice({
 		case "forbidden":
 			return note(t("notAllowed"));
 		case "gone":
+		case "closed":
 			return note(t("gone"));
 		case "open":
 			break;

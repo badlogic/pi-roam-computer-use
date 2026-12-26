@@ -1,10 +1,9 @@
 // The plugin's kinds. The computer use tools (`badlogic.mac-cu.tools`): whether the agents at and below a place may work
-// with the apps of the machines they may work on, one switch per tool. Nobody has them until an Admin adds one: with
-// them an agent operates every app of that computer's user. And a computer's screen (`badlogic.mac-cu.screen`), for people
-// alone: seen and controlled from the page. Neither gives the other. Data only: every facet imports it.
+// with the apps of the machines they may work on, one switch per tool, by the rules of Pi Roam's own terminal tools: whoever
+// has a shell on a computer has this power there already. Seeded with every switch on. A screen is no thing: it belongs to
+// the session it is open in (`own.ts`). Data only: every facet imports it.
 
-import { admin, type IdOf, method, nul, obj, opt, type Static, str } from "@earendil-works/pi-roam/v1";
-import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { admin, type IdOf } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { computerPlugin } from "./plugin.ts";
@@ -23,69 +22,20 @@ export const COMPUTER_SWITCHES = [
 	"close_menu",
 ] as const;
 
-const { seed: _seed, ticks, ...switches } = toolSwitches(COMPUTER_SWITCHES, "Computer use");
-
-/**
- * The computer use tools: one switch per tool; Use gives the agents those switched on. Not seeded: an Admin makes them,
- * and only an Admin switches, moves or removes them. What was left off stays off for everyone below.
- */
-export const ComputerToolsKind = computerPlugin.thing("tools", {
-	...switches,
-	make: { atLeast: admin, for: "people" },
-	placeAtLeast: admin,
-	ticks: { ...ticks, edit: { ...ticks.edit, atLeast: admin } },
-});
+/** The computer use tools: one switch per tool; Use gives the agents those switched on (`toolSwitches`). */
+export const ComputerToolsKind = computerPlugin.thing("tools", toolSwitches(COMPUTER_SWITCHES, "Computer use tools"));
 
 /** A computer use tools thing's id. */
 export type ComputerToolsId = IdOf<typeof ComputerToolsKind>;
 
-/** The roles that let someone watch a screen, and control it, without being an Admin: Share offers them on a screen. */
-export const Watching = computerPlugin.role("watching", { label: messages.message("roleWatching") });
-export const Controlling = computerPlugin.role("controlling", { label: messages.message("roleControlling") });
-
-/** A screen's one view. */
-export const ScreenView = computerPlugin.view("screen");
-
-/** What a make of a screen hands over: the machine it shows. Left out, someone who controls it chooses one later. */
-export const ScreenInput = obj({ machine: opt(MachineId) });
-
-/** What a make of a screen hands over (see `ScreenInput`). */
-export type ScreenInput = Static<typeof ScreenInput>;
-
 /**
- * A computer's screen: which machine (`""`: none chosen yet). Watch shows it, Control also works
- * its mouse and keyboard and chooses the machine: an Admin has both, anyone else what a role of the screen's own gives
- * them (`Watching`, `Controlling`). A person also needs Use on the machine. No right is an agent's.
+ * What a screen was until 0.3: a thing. Nobody makes one any more; those that were made stay, say so, and can be removed.
  */
-export const ScreenKind = computerPlugin.thing("screen", {
-	version: 1,
-	make: { atLeast: admin, for: "people" },
-	input: ScreenInput,
-	state: { machine: str() },
-	methods: {
-		/** Where a browser opens the screen's socket: signed in as the caller for one use, for this screen only. */
-		attach: method(obj({}), obj({ url: str() })),
-		/** Shows machine `machine` from now on; refused for one without a driver. */
-		choose: method(obj({ machine: MachineId }), nul()),
-	},
-	ticks: {
-		watch: {
-			label: messages.message("tickWatch"),
-			for: "people",
-			gives: ["machine", "attach"],
-			atLeast: [admin, Watching],
-		},
-		control: {
-			label: messages.message("tickControl"),
-			for: "people",
-			gives: ["watch", "choose"],
-			atLeast: [admin, Controlling],
-		},
-	},
+export const OldScreenKind = computerPlugin.thing("screen", {
+	version: 2,
+	state: {},
+	ticks: { read: { label: messages.message("tickWatch"), for: "people", gives: [], atLeast: admin } },
 });
 
-/** A screen's id. */
-export type ScreenId = IdOf<typeof ScreenKind>;
-
-/** A screen's id's schema (see `ScreenId`). */
-export const ScreenId = str<ScreenId>({ min: 1, max: 200 });
+/** Its one view. */
+export const OldScreenView = computerPlugin.view("screen");

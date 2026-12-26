@@ -1,57 +1,81 @@
-// The computer's screen in a pane beside a session: the screens the person may watch there, the nearest first, those of
-// the project and of the Pi among them. Several: a choice above the picture. None: the computers, and a press on one makes
-// its screen there and opens it.
+// The remote desktop beside a session: a computer's screen, as a terminal is the session's too. Whoever may use a computer
+// there opens and works its screen; whoever may only read sees one that is open. With one computer it is open at once; which
+// one is in the address, so it comes back with the page.
 
-import { idOf, type SessionId, ThingsList, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { HostedView, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { checkValue, idOf, type SessionId } from "@earendil-works/pi-roam/v1";
+import { MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { NotAvailable, type RouteShape, useAction, useHeld, useThing, useThings } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
-import { FirstScreen } from "./computer-choice.tsx";
-import { type ScreenId, ScreenKind, ScreenView as ScreenViewId } from "./contract.ts";
-import { messages } from "./messages.ts";
+import { ComputerChoice } from "./computer-choice.tsx";
+import { SessionScreens } from "./own.ts";
+import { OpenScreen } from "./screen-view.tsx";
+
+/** The pane's piece of the address: the machine shown, or none. */
+export const screenRoute: RouteShape<MachineId | undefined> = {
+	parse: ([machine, ...rest]) => {
+		if (machine === undefined) return { value: undefined, inner: [] };
+		// A segment of the address: checked before it is taken as an id.
+		if (rest.length > 0 || checkValue(MachineId, machine) !== undefined) return undefined;
+		return { value: machine as MachineId, inner: [] };
+	},
+	format: (machine) => (machine === undefined ? [] : [machine]),
+};
 
 /** The pane. */
-export function SessionScreen({ session }: SidePartProps<undefined>) {
-	const { t } = useMessages(messages);
-	const workspace = placeOf(session);
-	const list = useHeld(ThingsList, { workspace, kind: ScreenKind.name, from: "" }, ["list"]);
-	const [picked, setPicked] = useState<ScreenId>();
-	if (list.kind !== "ready") return null;
-	const screens = list.held.data.list.rows.flatMap((row) => {
-		const thing = idOf(ScreenKind, row);
-		return thing === undefined ? [] : [{ thing, name: row.name }];
-	});
-	const shown = screens.find(({ thing }) => thing === picked) ?? screens[0];
-	if (shown === undefined) {
-		return <FirstScreen onMade={(thing) => setPicked(thing as ScreenId)} workspace={workspace} />;
+export function SessionScreen({ session, route }: SidePartProps<MachineId | undefined>) {
+	const machines = useHeld(Machines, { workspace: session as never }, ["machines"]);
+	const screens = useHeld(SessionScreens, { session }, ["open"]);
+	const { run, overlap, error } = useAction(screens.kind === "ready" ? screens.held : undefined);
+	const own = useSessionMachine(session);
+	/** Closed here by the person, or for everyone: a single computer does not open by itself again. */
+	const [isLeft, setLeft] = useState(false);
+	if (screens.kind === "unavailable" || machines.kind === "unavailable") return <NotAvailable />;
+	if (screens.kind !== "ready" || machines.kind !== "ready") return null;
+	const { open } = screens.held.data;
+	const rows = machines.held.data.machines.rows;
+	const computers = rows
+		.filter(({ machine, access }) => access === "use" || (access === "read" && open.includes(machine)))
+		.map(({ machine, name }) => ({ machine, name, isOpen: open.includes(machine) }))
+		// The one the session works on first.
+		.sort((a, b) => Number(b.machine === own) - Number(a.machine === own));
+	const [first, second] = computers;
+	const machine = route.value ?? (isLeft || second !== undefined ? undefined : first?.machine);
+	const shown = rows.find((row) => row.machine === machine);
+	const leave = () => {
+		setLeft(true);
+		route.replace(undefined);
+	};
+	if (shown === undefined || shown.access === "none") {
+		return <ComputerChoice computers={computers} error={error} onPick={(one) => route.go(one)} />;
 	}
+	const { plain } = screens.held;
 	return (
-		<div style={{ display: "flex", flexDirection: "column", flex: 1, height: "100%", minHeight: 0, minWidth: 0 }}>
-			{screens.length > 1 ? (
-				<select
-					aria-label={t("screenTitle")}
-					onChange={(event) => setPicked(event.target.value as ScreenId)}
-					value={shown.thing}
-				>
-					{screens.map(({ thing, name }) => (
-						<option key={thing} value={thing}>
-							{name}
-						</option>
-					))}
-				</select>
-			) : null}
-			<HostedView
-				key={shown.thing}
-				onPiece={() => {}}
-				piece={[]}
-				target={{ kind: "thing", workspace, thing: shown.thing }}
-				view={ScreenViewId}
-			/>
-		</div>
+		<OpenScreen
+			attach={(ctx) => plain.attach({ machine: shown.machine }, ctx)}
+			closeForAll={() => void run((ctx) => plain.close({ machine: shown.machine }, ctx))}
+			// Another machine, or a right that is another now, is another screen: nothing of the last one stays.
+			key={`${shown.machine} ${shown.access}`}
+			machine={shown.machine}
+			mayUse={shown.access === "use"}
+			onLeft={leave}
+			overlap={overlap}
+			other={computers.length > 1 ? leave : undefined}
+			workspace={session as never}
+		/>
 	);
 }
 
-/** Session `session` as the workspace it is, by the same id. */
-function placeOf(session: SessionId): WorkspaceId {
-	return session as unknown as WorkspaceId;
+/** What is read of the session's agent. */
+const LOCATION = ["location"] as const;
+
+/** The machine session `session` works on, once it is known. */
+function useSessionMachine(session: SessionId): MachineId | undefined {
+	const agents = useThings(session, { kind: AgentKind });
+	// Rows come nearest last: the session's own is linked right there.
+	const nearest = agents.kind === "ready" ? agents.rows.at(-1) : undefined;
+	const own = nearest?.from === null ? idOf(AgentKind, nearest) : undefined;
+	const agent = useThing(AgentKind, session, own, LOCATION);
+	return agent.kind === "ready" ? agent.held.data.location?.machine : undefined;
 }

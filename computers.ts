@@ -23,6 +23,7 @@ import {
 	MachineConnections,
 	type MachineHost,
 	type MachineKeep,
+	machineAccess,
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { whileAllowed } from "./agent-rights.ts";
@@ -44,17 +45,21 @@ const ADMITTED = allow({});
 /** A machine a caller may use now, and its name. */
 type Computer = { readonly host: MachineHost; readonly name: string };
 
-/** Machine `machine` for `caller` in `workspace`: refused unless the machine rule lets them use it now. */
+/**
+ * Machine `machine` for `caller` in `workspace`: refused unless the machine rule lets them use it now. With `sees` Read is
+ * enough: they only see its screen, and whoever calls this made sure that someone shows it there.
+ */
 export async function reachFor(
 	{ things, keep }: { readonly things: Reference<typeof Things>; readonly keep: MachineKeep },
 	workspace: WorkspaceId,
 	machine: MachineId,
 	caller: Caller,
 	context: Context,
+	sees = false,
 ): Promise<Computer> {
 	const answer = await things.answerOf({ workspace, thing: machine, callerKey: callerKeyOf(caller) }, context);
 	const given = answer !== null && answer.implements === Machine.name ? answer : undefined;
-	checkMachine(machine, caller, given);
+	if (!sees || machineAccess(caller, given) === "none") checkMachine(machine, caller, given);
 	// The rule let the caller in, so there is an answer (the server itself never calls).
 	const name = given?.name ?? machine;
 	const host = await reachMachine(things, keep, workspace, machine, context).catch((error: unknown) => {

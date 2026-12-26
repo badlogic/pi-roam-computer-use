@@ -29,8 +29,7 @@ import { type Command, Permission, Place, SCROLL_MAX, Scroll } from "./protocol.
 
 /** The namespace's one line in every request. */
 export const COMPUTER_DESCRIPTION =
-	"Computer use: read and operate the apps of a computer (macOS or Windows) in the background, by element, while a person goes on using it; " +
-	"only where a person added these tools.";
+	"Computer use: read and operate the apps of a computer (macOS or Windows) in the background, by element, while a person goes on using it.";
 
 /** How to use the tools, on demand (`api("badlogic__mac_cu__tools")`). */
 export const COMPUTER_INSTRUCTIONS =

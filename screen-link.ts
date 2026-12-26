@@ -14,13 +14,13 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { Action } from "@earendil-works/pi-roam/v1/web";
-import { CLOSE_FORBIDDEN, CLOSE_GONE, type Point, parsePoint, type ScreenRequest } from "./own.ts";
+import { CLOSE_CLOSED, CLOSE_FORBIDDEN, CLOSE_GONE, type Point, parsePoint, type ScreenRequest } from "./own.ts";
 import type { Person } from "./people.ts";
 import { Decoder, encode, KIND, type Message } from "./protocol.ts";
 import type { Why } from "./turns.ts";
 
 /** How a connection stands. */
-export type LinkState = "connecting" | "open" | "lost" | "forbidden" | "gone";
+export type LinkState = "connecting" | "open" | "lost" | "forbidden" | "gone" | "closed";
 
 /** What the link tells its screen. */
 export type LinkEvents = {
@@ -70,6 +70,7 @@ const SILENCE_MS = 25_000;
 const FINAL_CLOSES: ReadonlyMap<number, LinkState> = new Map([
 	[CLOSE_FORBIDDEN, "forbidden"],
 	[CLOSE_GONE, "gone"],
+	[CLOSE_CLOSED, "closed"],
 ]);
 const FINAL_REFUSALS: ReadonlyMap<ChordErrorCode, LinkState> = new Map([
 	["forbidden", "forbidden"],

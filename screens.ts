@@ -1,46 +1,33 @@
-// A computer's screen on the server: the kind (which machine it shows), and the socket each open page has. The
-// socket is a sign-in's: it follows that sign-in, the person's rights on the screen and their Use of the machine for as
-// long as it is open. When one goes it is over in the same moment: nothing goes either way any more, whatever the socket
+// A computer's screen on the server: the socket each open page has. It is a sign-in's: it follows that sign-in and what
+// the person may do with the machine in the session, as an attached terminal does: with Use they see and control it, with
+// Read alone they see it while someone with Use has it open there. When one goes it is over in the same moment: nothing goes either way any more, whatever the socket
 // still brings while it closes. The driver's frames pass through as they are; from the page only input and feedback go to
 // the driver, input only while the person controls the screen and may. Any number of people see and control a computer at
 // once: whose turn it is with its one pointer and keyboard is in `turns.ts`.
 
 import {
-	type Caller,
 	type Ctx,
 	checkValue,
 	contribute,
 	type FacetHost,
-	forbidden,
-	invalid,
 	isChordError,
 	type MessageData,
 	type PersonId,
 	type PiRoamPrincipal,
 	type Reference,
+	SessionId,
 	type SignInId,
-	str,
 	until,
-	WorkspaceId,
-	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
-import {
-	callerOfPrincipal,
-	Http,
-	type HttpRequest,
-	Things,
-	thingServer,
-	type WebSocketHandle,
-} from "@earendil-works/pi-roam/v1/server";
+import { MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
+import { Http, type HttpRequest, Things, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
-import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type DriversNow, reachFor } from "./computers.ts";
-import { ScreenId, ScreenKind } from "./contract.ts";
-import { type Driver, DriverFailure, refusal } from "./driver-process.ts";
-import { messages } from "./messages.ts";
+import { type Driver, DriverFailure } from "./driver-process.ts";
+import { OpenScreens, type Shower } from "./open-screens.ts";
 import {
 	CLOSE_AGAIN,
+	CLOSE_CLOSED,
 	CLOSE_FORBIDDEN,
 	CLOSE_GONE,
 	type Display,
@@ -49,7 +36,6 @@ import {
 	parsePoint,
 	SCREEN_PATH,
 	ScreenRequest,
-	screenPath,
 } from "./own.ts";
 import { type Member, People, type Person } from "./people.ts";
 import { hasDrawn } from "./picture.ts";
@@ -57,80 +43,23 @@ import { computerPlugin } from "./plugin.ts";
 import { Decoder, encode, frameBody, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
 import { SaidError } from "./said-error.ts";
 import { parseHeld } from "./screen-input.ts";
+import { placeOf, serveSessionScreens } from "./session-screens.ts";
 import { SignInLives } from "./sign-in-lives.ts";
 import { type Seat, Turns, type Why } from "./turns.ts";
 
-/** A screen's machine: none until chosen. */
-const Shown = computerPlugin.thingValue(ScreenKind, "machine", { version: 1, schema: str(), empty: "" });
-
 /** Serves the screens on `host`. */
 export function serveScreens(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void {
-	/** What a make reads, from the object below: a registry has no other reader. */
-	let rooms: Rooms | undefined;
-	serveKind(host, drivers, () => rooms);
+	const screens = new OpenScreens();
+	serveSessionScreens(host, screens);
 	contribute(host, computerPlugin.id("screens"), (self) => {
 		const keep = self.registry(MachineConnections);
 		const things = self.get(Things, {});
-		const served: Rooms = { drivers, things, keep: () => keep.value, computers: new Map() };
-		rooms = served;
+		const rooms: Rooms = { drivers, things, keep: () => keep.value, computers: new Map(), screens };
 		self.contribute(Http, {
 			sockets: {
-				[`${SCREEN_PATH}/:workspace/:screen`]: (socket, request, ctx) => attach(served, socket, request, ctx),
+				[`${SCREEN_PATH}/:session/:machine`]: (socket, request, ctx) => attach(rooms, socket, request, ctx),
 			},
 		});
-	});
-}
-
-/** Refuses a machine `caller` may not use at `workspace`, or one without a driver: a screen would show nothing of it. */
-async function needComputer(
-	{ drivers, things, keep }: Pick<Rooms, "drivers" | "things" | "keep">,
-	{ workspace, machine }: { readonly workspace: WorkspaceId; readonly machine: MachineId },
-	caller: Caller,
-	ctx: Ctx,
-): Promise<void> {
-	const at = await reachFor({ things, keep: keep() }, workspace, machine, caller, ctx);
-	const found = await drivers().find(at.host, ctx);
-	if (found.kind === "none") throw refusal(found.why(at.name));
-}
-
-function serveKind(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow, rooms: () => Rooms | undefined): void {
-	thingServer(host, ScreenKind, {
-		values: [Shown],
-		implement: ({ thing, workspace, caller, self }) => {
-			const shown = Shown.at(self, thing);
-			const things = self.get(Things, {});
-			const keep = self.registry(MachineConnections);
-			const signIns = self.get(SignIns, {});
-			return {
-				machine: () => shown.value,
-				attach: async (_args, ctx) => {
-					// The calling sign-in: one object serves every sign-in of the person.
-					const signedIn = ctx.principal;
-					if (signedIn?.kind !== "person" || signedIn.signIn === undefined) {
-						throw forbidden("computer use: a screen opens for a signed-in person", {
-							message: messages.message("noSignIn"),
-						});
-					}
-					return signIns.urlToken({ signIn: signedIn.signIn, path: screenPath(workspace, thing) }, ctx);
-				},
-				choose: async ({ machine }, ctx) => {
-					await needComputer({ drivers, things, keep: () => keep.value }, { workspace, machine }, caller, ctx);
-					await shown.update(() => machine, ctx);
-					return null;
-				},
-			};
-		},
-		making: async ({ thing, workspace, input: { machine } }, ctx) => {
-			if (machine === undefined) return;
-			const served = rooms();
-			if (served === undefined || ctx.principal === undefined) {
-				throw invalid("args", "computer use: the plugin is starting: try again", {
-					message: messages.message("restarts"),
-				});
-			}
-			await needComputer(served, { workspace, machine }, callerOfPrincipal(ctx.principal), ctx);
-			await Shown.start(thing, machine, ctx);
-		},
 	});
 }
 
@@ -141,6 +70,7 @@ type Rooms = {
 	keep(): MachineKeep;
 	/** The computers someone has a screen of open: several screens may show the same. */
 	readonly computers: Map<MachineId, Computer>;
+	readonly screens: OpenScreens;
 };
 
 /** Everyone at one computer: who they are, and whose turn it is with its pointer and keyboard. */
@@ -153,8 +83,8 @@ function computerOf({ computers }: Rooms, machine: MachineId): Computer {
 	return known;
 }
 
-/** What a socket's person may do now; `unsure` while it is being worked out anew, as at each change of a role. */
-type Right = "none" | "watch" | "control" | "unsure";
+/** What a socket's person may do with the machine now: use it, only read, or neither; `unsure` while it is being worked out anew, as at each change of a role. */
+type Right = "none" | "read" | "control" | "unsure";
 
 /** Opens `socket` as `open` does. What the page sends before anyone listens waits. */
 async function attach(rooms: Rooms, socket: WebSocketHandle, request: HttpRequest, ctx: Ctx): Promise<void> {
@@ -168,33 +98,26 @@ async function attach(rooms: Rooms, socket: WebSocketHandle, request: HttpReques
 
 /** Opens `socket` for the person `request` is signed in as, for as long as they may see the screen it names. */
 async function open(rooms: Rooms, socket: WebSocketHandle, request: HttpRequest, ctx: Ctx): Promise<void> {
-	const { workspace, screen: thing } = request.params;
+	const { session, machine } = request.params;
 	// The socket is signed in by the address's token: Pi Roam's principals (Chord types any app's).
 	const principal = ctx.principal as PiRoamPrincipal | undefined;
 	// The address is the page's: checked against the brands' schemas.
-	if (checkValue(WorkspaceId, workspace) !== undefined || checkValue(ScreenId, thing) !== undefined) {
+	if (checkValue(SessionId, session) !== undefined || checkValue(MachineId, machine) !== undefined) {
 		return socket.close(CLOSE_GONE, "gone");
 	}
 	if (principal?.kind !== "person" || principal.signIn === undefined) {
 		return socket.close(CLOSE_FORBIDDEN, "forbidden");
 	}
-	const at = { workspace: workspace as WorkspaceId, thing: thing as ScreenId };
+	const at = { session: session as SessionId, machine: machine as MachineId };
 	const held = await holdFor(at, { person: principal.person, signIn: principal.signIn }, ctx);
 	if (held === undefined) return socket.close(CLOSE_FORBIDDEN, "forbidden");
-	const { machine } = held;
-	const right = () => rightOf(held, machine);
-	if (machine === "" || socket.readyState !== socket.OPEN) {
-		held.release();
-		return socket.close(CLOSE_GONE, "gone");
-	}
-	const viewer = new Viewer(rooms, socket, at, machine as MachineId, principal, right, ctx);
+	if (socket.readyState !== socket.OPEN) return held.release();
+	const viewer = new Viewer(rooms, socket, at, principal, () => rightOf(held, at.machine), ctx);
 	socket.once("close", () => {
 		viewer.close();
 		held.release();
 	});
-	const { screen, machines, signedIn, listed } = held;
-	follow(screen.state.watch(ctx), viewer, ctx);
-	follow(screen.machine!.watch(ctx), viewer, ctx);
+	const { machines, signedIn, listed } = held;
 	follow(machines.state.watch(ctx), viewer, ctx);
 	follow(Promise.resolve(listed), viewer, ctx);
 	follow(signedIn.state.watch(ctx), viewer, ctx);
@@ -208,22 +131,18 @@ type Watch = {
 	readonly closed: Promise<unknown>;
 };
 
-/** What lets a socket's person see and control a screen, held as they are. */
+/** What lets a socket's person see and control a machine's screen, held as they are. */
 type Held = {
-	readonly screen: Reference<typeof ScreenKind.contract>;
 	readonly machines: Reference<typeof Machines>;
 	readonly signedIn: Reference<typeof SignInLives>;
 };
 
-/**
- * What lets a person see screen `thing`, held as the request's person, with the machine it shows; none when they may not
- * watch it.
- */
+/** What lets a person see `machine`'s screen in `session`, held as the request's person; none when they may not read it. */
 async function holdFor(
-	{ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ScreenId },
+	{ session, machine }: { readonly session: SessionId; readonly machine: MachineId },
 	who: { readonly person: PersonId; readonly signIn: SignInId },
 	ctx: Ctx,
-): Promise<(Held & { readonly machine: string; readonly listed: Watch; release(): void }) | undefined> {
+): Promise<(Held & { readonly listed: Watch; release(): void }) | undefined> {
 	const references: { release(): void }[] = [];
 	const release = () => {
 		for (const reference of references) reference.release();
@@ -234,17 +153,13 @@ async function holdFor(
 	};
 	try {
 		const signedIn = kept(await ctx.get(SignInLives, who));
-		const screen = kept(await ctx.get(ScreenKind.contract, { workspace, thing }));
-		const machines = kept(await ctx.get(Machines, { workspace }));
-		const held = { screen, machines, signedIn };
+		const machines = kept(await ctx.get(Machines, { workspace: placeOf(session) }));
 		// The list has a value only while something follows it: from here on.
 		const listed = await machines.machines.watch(ctx);
 		references.push({ release: () => void listed.stop() });
 		await until(signedIn.lives, () => true, ctx);
-		const machine = withTicks(screen, "watch")?.machine.value;
-		if (machine === "" || (machine !== undefined && ["watch", "control"].includes(rightOf(held, machine)))) {
-			return { ...held, listed, machine, release };
-		}
+		const held = { machines, signedIn };
+		if (["read", "control"].includes(rightOf(held, machine))) return { ...held, listed, release };
 	} catch (error) {
 		if (!isForbidden(error)) {
 			release();
@@ -259,18 +174,23 @@ function isForbidden(error: unknown): boolean {
 	return isChordError(error) && error.code === "forbidden";
 }
 
-/** What a person may do with a screen that shows `machine`, by what is held of it now. */
-function rightOf({ screen, machines, signedIn }: Held, machine: string): Right {
-	const states = [screen, machines, signedIn].map(({ state }) => state.value);
+/** What a person may do with `machine`, by what is held of it now: the machine rule, as for a terminal there. */
+function rightOf({ machines, signedIn }: Held, machine: MachineId): Right {
+	const states = [machines, signedIn].map(({ state }) => state.value);
 	// Refused, or gone for good.
 	if (states.some((state) => state.kind === "ended" || (state.kind === "failed" && isForbidden(state.cause.error)))) {
 		return "none";
 	}
 	if (states.some(({ kind }) => kind !== "live")) return "unsure";
-	const uses = machines.machines.value.rows.some((row) => row.machine === machine && row.access === "use");
-	const watched = withTicks(screen, "watch")?.machine.value;
-	if (!signedIn.lives.value || !uses || watched !== machine) return "none";
-	return screen.granted.has("control") ? "control" : "watch";
+	if (!signedIn.lives.value) return "none";
+	switch (machines.machines.value.rows.find((row) => row.machine === machine)?.access) {
+		case "use":
+			return "control";
+		case "read":
+			return "read";
+		default:
+			return "none";
+	}
 }
 
 /** Tells `viewer` of each change `watching` sees in what its rights come from, and of its end. */
@@ -323,11 +243,11 @@ type View = {
 let lastView = 0;
 
 /** One page with a screen open. It has a seat among those who control the computer while its person does. */
-class Viewer implements Member, Seat {
+class Viewer implements Member, Seat, Shower {
 	readonly #rooms: Rooms;
 	readonly #socket: WebSocketHandle;
-	readonly #at: { readonly workspace: WorkspaceId; readonly thing: ScreenId };
-	readonly #machine: MachineId;
+	readonly session: SessionId;
+	readonly machine: MachineId;
 	readonly #watcher: { readonly person: PersonId; readonly name: string; controls: boolean };
 	readonly #right: () => Right;
 	readonly #ctx: Ctx;
@@ -357,16 +277,15 @@ class Viewer implements Member, Seat {
 	constructor(
 		rooms: Rooms,
 		socket: WebSocketHandle,
-		at: { readonly workspace: WorkspaceId; readonly thing: ScreenId },
-		machine: MachineId,
+		{ session, machine }: { readonly session: SessionId; readonly machine: MachineId },
 		{ person, name }: Pick<Extract<PiRoamPrincipal, { kind: "person" }>, "person" | "name">,
 		right: () => Right,
 		ctx: Ctx,
 	) {
 		this.#rooms = rooms;
 		this.#socket = socket;
-		this.#at = at;
-		this.#machine = machine;
+		this.session = session;
+		this.machine = machine;
 		this.#watcher = { person, name, controls: false };
 		this.#right = right;
 		this.#ctx = ctx;
@@ -435,12 +354,22 @@ class Viewer implements Member, Seat {
 		else if (right === "unsure") {
 			this.#doubt ??= setTimeout(() => this.#end(CLOSE_AGAIN, "again"), UNSURE_MS);
 			return;
-		} else if (right === "watch" && this.#watcher.controls) {
-			this.#giveBack();
-			this.#answer(KIND.event, 0, { controls: false });
+		} else {
+			if (right === "read" && this.#watcher.controls) {
+				this.#giveBack();
+				this.#answer(KIND.event, 0, { controls: false });
+			}
+			this.#rooms.screens.note(this, right === "control");
+			// Who only reads sees what others show.
+			if (right === "read" && !this.#rooms.screens.isOpen(this.session, this.machine)) this.closed();
 		}
 		clearTimeout(this.#doubt);
 		this.#doubt = undefined;
+	}
+
+	/** The screen is closed here, for everyone or because nobody shows it any more. */
+	closed(): void {
+		this.#end(CLOSE_CLOSED, "closed");
 	}
 
 	/** A part of what the person may do can't be followed any further: over, and the page asks anew. */
@@ -471,8 +400,9 @@ class Viewer implements Member, Seat {
 		this.#setControls(false);
 		this.#endStream();
 		this.#controlTurn++;
+		this.#rooms.screens.leave(this);
 		this.#computer.people.leave(this.#id);
-		if (this.#computer.people.isEmpty) this.#rooms.computers.delete(this.#machine);
+		if (this.#computer.people.isEmpty) this.#rooms.computers.delete(this.machine);
 	}
 
 	/** Whether the person controls the screen now, once the driver gave them its mouse and keyboard, or why not. */
@@ -566,7 +496,10 @@ class Viewer implements Member, Seat {
 		const turn = this.#turn;
 		const { drivers, things, keep } = this.#rooms;
 		const caller = { kind: "person", person: this.#watcher.person } as const;
-		const at = await reachFor({ things, keep: keep() }, this.#at.workspace, this.#machine, caller, this.#ctx);
+		const right = this.#now();
+		const sees = right === "read" && this.#rooms.screens.isOpen(this.session, this.machine);
+		const reach = { things, keep: keep() };
+		const at = await reachFor(reach, placeOf(this.session), this.machine, caller, this.#ctx, sees);
 		const driver = await drivers().driver(at.host, at.name, this.#ctx);
 		if (turn !== this.#turn) return;
 		const release = drivers().keep(at.host);

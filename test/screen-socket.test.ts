@@ -12,15 +12,26 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type PersonId,
 	type Reference,
+	type Role,
+	type SessionId,
+	type ThingId,
+	until as untilHeld,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { Machine, type MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { ids, owner, person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { Controlling, type ScreenId, ScreenKind, Watching } from "../contract.ts";
-import { encodePoint } from "../own.ts";
+import {
+	ids,
+	owner,
+	person,
+	TEST_MODEL_PROVIDER,
+	type TestServer,
+	testHarness,
+	testServer,
+} from "@earendil-works/pi-roam/v1/testing";
+import { encodePoint, SessionScreens } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
 import { encodeHeld, press, pressKey, typeText } from "../screen-input.ts";
 import { type PlainPage, plainPage, until, type Who } from "./plain-page.ts";
@@ -40,29 +51,20 @@ after(async () => {
 const NAMES = ["LOG", "MISSING", "NEWS", "SLOW", "TYPES", "GRANTS"];
 let folder: string;
 let server: TestServer;
-let pi: WorkspaceId;
-let machine: Awaited<ReturnType<typeof thisDevice>>;
-let screen: ScreenId;
+let session: SessionId;
+let machine: MachineId;
+let harness: Awaited<ReturnType<typeof testHarness>>;
 beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "screen-socket-"));
 	for (const name of NAMES) process.env[`STAND_IN_${name}`] = join(folder, name.toLowerCase());
-	server = await testServer({ plugins: [plugin] }, context);
-	pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-	machine = await server.host.root(thisDevice, context);
-	const link = await server.client(await owner(server, context), context);
-	screen = await link.root(async (ctx) => {
-		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "make")!;
-		const { thing } = await place.makeThing({ kind: ScreenKind.name, name: "My Mac", input: {} }, ctx);
-		const made = ids.thing(thing, ScreenKind);
-		const held = withTicks(await ctx.get(ScreenKind.contract, { workspace: pi, thing: made }), "control")!;
-		await held.choose(
-			{ machine: ids.thing(machine, (await import("@earendil-works/pi-roam/v1/environments")).Machine) },
-			ctx,
-		);
-		return made;
-	}, context);
+	server = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
+	machine = ids.thing(await server.host.root(thisDevice, context), Machine);
+	const location = { machine, folder: ids.folder(server.home) };
+	harness = await testHarness(server, { plugins: [plugin], location }, context);
+	session = harness.session;
 });
 afterEach(async () => {
+	await harness?.close(context);
 	await server?.close(context);
 	for (const name of NAMES) delete process.env[`STAND_IN_${name}`];
 	await rm(folder, { recursive: true, force: true });
@@ -73,24 +75,29 @@ const log = async () => (await readFile(join(folder, "log"), "utf8").catch(() =>
 const inputs = async () => (await log()).filter((line) => line.startsWith("input ")).map((line) => line.slice(6));
 const news = (event: object) => appendFile(join(folder, "news"), `${JSON.stringify(event)}\n`);
 
-/** Does `act` with the place's Share as its owner does it. */
-const share = (act: (place: Shared, ctx: Ctx) => Promise<unknown>) => async () => {
+/** The session as the workspace it is. */
+const place = () => session as unknown as WorkspaceId;
+
+/** Gives person `who` role `role` in the session, or on `thing` there. */
+async function setRole(who: PersonId, role: Role | "none", thing?: ThingId): Promise<void> {
 	const link = await server.client(await owner(server, context), context);
-	await link.root(async (ctx) => act(withTicks(await ctx.get(Workspace, { workspace: pi }), "share")!, ctx), context);
-};
-type Shared = NonNullable<Reference<typeof Workspace>> &
-	Required<Pick<Reference<typeof Workspace>, "setRole" | "setRoleExtra">>;
+	await link.root(async (ctx) => {
+		const held = withTicks(await ctx.get(Workspace, { workspace: place() }), "share")!;
+		await held.setRole({ party: { kind: "person", person: who }, role, ...(thing && { thing }) }, ctx);
+	}, context);
+}
 
-/** Gives person `who` a role of the screen's own, or takes it. */
-const role = (who: PersonId, extra: { readonly name: string }, on: boolean) =>
-	share((place, ctx) =>
-		place.setRoleExtra({ party: { kind: "person", person: who }, extra: extra.name, on, thing: screen }, ctx),
-	)();
+/** A page of person `who` without a browser, on this session's screen of the machine. */
+const page = (who: Who) => plainPage({ server, session, machine }, who);
 
-/** A page of person `who` without a browser, on this test's screen. */
-const page = (who: Who) => plainPage({ server, workspace: pi, screen }, who);
+const ann = (role: Role = "editor") => person(server, { name: "Ann", in: [place()], role }, context);
 
-const ann = () => person(server, { name: "Ann", in: [pi], role: "editor" }, context);
+/** What `who` may ask of the session's screens. */
+async function screensOf<T>(who: Awaited<ReturnType<typeof ann>>, act: (held: Screens, ctx: Ctx) => Promise<T>) {
+	const link = await server.client(who, context);
+	return link.root(async (ctx) => act(await ctx.get(SessionScreens, { session }), ctx), context);
+}
+type Screens = Reference<typeof SessionScreens>;
 
 /** Goes on sending input until `opened` is closed, and longer; then nothing of it may have come after the release. */
 async function nothingAfterTheEnd(opened: PlainPage, end: () => Promise<unknown>, code: number): Promise<void> {
@@ -109,48 +116,79 @@ async function nothingAfterTheEnd(opened: PlainPage, end: () => Promise<unknown>
 	assert.deepEqual((await inputs()).at(-1), "07");
 }
 
-describe("a role of the screen's own", () => {
-	it("lets someone watch, who then can't control it whatever their page sends", async () => {
-		const who = await ann();
-		const refused = await page(who);
-		await until(() => refused.state.code !== 0, "the refusal");
-		assert.equal(refused.state.code, 4403);
-		await role(who.person, Watching, true);
-		const watching = await page(who);
-		await watching.view();
-		await until(() => watching.state.pictures > 5, "the pictures");
-		assert.deepEqual(await watching.ask({ do: "control", on: true }), { controls: false, failed: false });
-		watching.input(0.5);
-		await watching.ask({ do: "ping" });
-		assert.deepEqual(await inputs(), []);
-		assert.equal((await log()).includes("control on"), false);
-	});
+describe("someone who may only read the session", () => {
+	for (const role of ["viewer", "participant"] as const)
+		it(`sees a screen only while someone who may use the machine shows it, and controls nothing: ${role}`, async () => {
+			const who = await ann(role);
+			await assert.rejects(
+				screensOf(who, (held, ctx) => held.attach({ machine }, ctx)),
+				{ code: "forbidden" },
+			);
+			// Nor over an address of their own making.
+			const refused = await page(who);
+			await until(() => refused.state.code !== 0, "the refusal");
+			assert.equal(refused.state.code, 4410);
+			assert.deepEqual(await log(), []);
 
-	it("lets someone control it, which gives watching too, and tells them each time it is taken away", async () => {
+			const shows = await page(await owner(server, context));
+			await shows.view();
+			await screensOf(who, async (held, ctx) => assert.match((await held.attach({ machine }, ctx)).url, /screen/));
+			const watching = await page(who);
+			await watching.view();
+			await until(() => watching.state.pictures > 5, "the pictures");
+			assert.deepEqual(await watching.ask({ do: "control", on: true }), { controls: false, failed: false });
+			watching.input(0.5);
+			watching.does(press(0, true, 1, { x: 0.5, y: 0.5 }), typeText("no") as Uint8Array);
+			await watching.ask({ do: "ping" });
+			assert.deepEqual(await inputs(), []);
+			assert.equal((await log()).includes("control on"), false);
+			await assert.rejects(
+				screensOf(who, (held, ctx) => held.close({ machine }, ctx)),
+				{ code: "forbidden" },
+			);
+			assert.equal(watching.state.code, 0);
+			shows.socket.close();
+			await until(() => watching.state.code !== 0, "the end with the last who shows it");
+			assert.equal(watching.state.code, 4410);
+		});
+});
+
+describe("someone who may use the machine in the session", () => {
+	it("opens its screen, controls it, and closes it for everyone", async () => {
 		const who = await ann();
-		await role(who.person, Controlling, true);
 		const opened = await page(who);
 		await opened.view();
-		await role(who.person, Watching, true);
-		for (const turn of [1, 2]) {
-			await role(who.person, Controlling, true);
-			// The role is there once the page is given the control.
-			await until(async () => (await opened.ask({ do: "control", on: true })).controls === true, "the control");
-			opened.does(pressKey(0xe1, true, 0));
-			await until(async () => (await inputs()).at(-1) === "0401e10000", "input");
-			await role(who.person, Controlling, false);
-			await until(
-				() => opened.events.filter(({ controls }) => controls === false).length === turn,
-				"the news of it",
-			);
-			// The driver is a process of its own: it may write that down a moment later.
-			await until(async () => (await inputs()).at(-1) === "07", "what was held to come up");
-			const before = await inputs();
-			opened.input(0.5);
-			await opened.ask({ do: "ping" });
-			assert.deepEqual(await inputs(), before);
-			assert.equal(opened.state.code, 0);
-		}
+		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
+		const other = await page(await owner(server, context));
+		await other.view();
+		await screensOf(who, async (held, ctx) => {
+			assert.deepEqual(held.open.value, [machine]);
+			await held.close({ machine }, ctx);
+		});
+		await until(() => opened.state.code !== 0 && other.state.code !== 0, "both closed");
+		assert.deepEqual([opened.state.code, other.state.code], [4410, 4410]);
+		await screensOf(who, async (held, ctx) => {
+			await untilHeld(held.open, (open) => open.length === 0, ctx);
+		});
+	});
+
+	it("goes on watching what others show when they may only read from now on, and controls nothing", async () => {
+		const who = await ann();
+		const opened = await page(who);
+		await opened.view();
+		const other = await page(await owner(server, context));
+		await other.view();
+		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
+		opened.does(pressKey(0xe1, true, 0));
+		await until(async () => (await inputs()).at(-1) === "0401e10000", "input");
+		await setRole(who.person, "viewer");
+		await until(() => opened.events.some(({ controls }) => controls === false), "the news of it");
+		await until(async () => (await inputs()).at(-1) === "07", "what was held to come up");
+		const before = await inputs();
+		opened.input(0.5);
+		assert.equal((await opened.ask({ do: "control", on: true })).controls, false);
+		assert.deepEqual(await inputs(), before);
+		assert.equal(opened.state.code, 0);
 	});
 });
 
@@ -161,7 +199,6 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 		readonly opened: PlainPage;
 	}> {
 		const who = await ann();
-		await role(who.person, Controlling, true);
 		const opened = await page(who);
 		await opened.view();
 		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
@@ -185,16 +222,14 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 		await until(() => other.state.people?.length === 0, "the news that they left");
 	});
 
-	it("when the role on the screen is taken away", async () => {
+	it("when the use of the machine is taken away, and nobody else shows it", async () => {
 		const { who, opened } = await controlling();
-		await nothingAfterTheEnd(opened, () => role(who.person, Controlling, false), 4403);
+		await nothingAfterTheEnd(opened, () => setRole(who.person, "viewer"), 4410);
 	});
 
-	it("when the use of the machine is taken away", async () => {
+	it("when the machine is taken away, or they are out of the session", async () => {
 		const { who, opened } = await controlling();
-		const party = { kind: "person", person: who.person } as const;
-		const taken = share((place, ctx) => place.setRole({ party, role: "viewer", thing: machine }, ctx));
-		await nothingAfterTheEnd(opened, taken, 4403);
+		await nothingAfterTheEnd(opened, () => setRole(who.person, "none"), 4403);
 	});
 
 	it("when it sends input in pieces, which would leave the driver everyone shares waiting", async () => {
@@ -254,19 +289,6 @@ describe("the person at the computer wins:", () => {
 		assert.deepEqual([answer.failed, answer.code, answer.permission], [true, "not_permitted", "Accessibility"]);
 		assert.equal(opened.state.code, 0);
 	});
-});
-
-it("is made for a computer, and not for one its maker may not use or that has no driver", async () => {
-	const link = await server.client(await owner(server, context), context);
-	await link.root(async (ctx) => {
-		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "make")!;
-		const make = (input: object) => place.makeThing({ kind: ScreenKind.name, name: "My Mac", input }, ctx);
-		const made = ids.thing((await make({ machine })).thing, ScreenKind);
-		const held = withTicks(await ctx.get(ScreenKind.contract, { workspace: pi, thing: made }), "watch")!;
-		assert.equal(held.machine.value, machine);
-		await assert.rejects(make({ machine: "no-such-machine" }));
-		await assert.rejects(make({ machine: 5 }));
-	}, context);
 });
 
 describe("a view", () => {
@@ -333,7 +355,6 @@ describe("several people at one computer", () => {
 	/** Two people who both control the screen, each on a page of their own. */
 	async function two() {
 		const who = await ann();
-		await role(who.person, Controlling, true);
 		const pages = [await page(await owner(server, context)), await page(who)] as const;
 		for (const one of pages) {
 			await one.view();

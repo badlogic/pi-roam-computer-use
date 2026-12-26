@@ -19,7 +19,6 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import type { ScreenId } from "./contract.ts";
 import { computerPlugin } from "./plugin.ts";
 import { Command, Permission } from "./protocol.ts";
 
@@ -69,17 +68,35 @@ export const ComputerChecks = computerPlugin.remote("computer-checks", {
 	},
 });
 
-/** The screens' socket: below it, the workspace a screen is opened through and its id. */
+/**
+ * A session's screens, for the people present in it: `open` names the machines whose screens someone who may use them has
+ * open there. `attach` answers where a page opens one (the screens' socket), signed in for one use: with Use of the machine,
+ * or with Read alone one that is open. `close` closes one for everyone there, with Use.
+ */
+export const SessionScreens = computerPlugin.remote("session-screens", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { open: arr(MachineId) },
+	methods: {
+		attach: method(obj({ machine: MachineId }), obj({ url: str() })),
+		close: method(obj({ machine: MachineId })),
+	},
+});
+
+/** The screens' socket: below it, the session a screen is opened in and its machine. */
 export const SCREEN_PATH = computerPlugin.route("screen");
 
-/** The socket's address of `screen` in `workspace`: both in the path, so a single-use sign-in is for it alone. */
-export function screenPath(workspace: WorkspaceId, screen: ScreenId): string {
-	return `${SCREEN_PATH}/${encodeURIComponent(workspace)}/${encodeURIComponent(screen)}`;
+/** The socket's address of `machine`'s screen in `session`: both in the path, so a single-use sign-in is for it alone. */
+export function screenPath(session: SessionId, machine: MachineId): string {
+	return `${SCREEN_PATH}/${encodeURIComponent(session)}/${encodeURIComponent(machine)}`;
 }
 
-/** The close codes after which the page opens no socket again: no longer allowed, and gone. */
+/** The close codes after which the page opens no socket again: no longer allowed, no such screen, and closed for everyone. */
 export const CLOSE_FORBIDDEN = 4403;
 export const CLOSE_GONE = 4404;
+export const CLOSE_CLOSED = 4410;
 
 /** Closed because the person's rights could not be followed: the page opens another, which reads them anew. */
 export const CLOSE_AGAIN = 4408;
