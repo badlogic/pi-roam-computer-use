@@ -2,20 +2,16 @@
 // remote desktop as a pane beside a session, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, ComputerIcon, plugin, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { CheckRow, ComputerIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { ComputersPart } from "./computers-part.tsx";
 import { COMPUTER_SWITCHES, ComputerToolsKind, OldScreenKind, OldScreenView } from "./contract.ts";
+import { DesktopTab } from "./desktop-tab.ts";
 import { messages } from "./messages.ts";
 import { OldScreen } from "./old-screen.tsx";
-import type { TabId } from "./own.ts";
-import { computerPlugin } from "./plugin.ts";
 import { ScreenTabName, SessionScreen, screenRoute } from "./session-screen.tsx";
 import { nameOfTab } from "./tab-names.ts";
-
-/** The pane beside a session. */
-const ScreenPane = plugin(computerPlugin.name).sidePart<TabId | undefined>("screen");
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
@@ -34,7 +30,7 @@ export default defineFacet((_host, self) => {
 	});
 	self.contribute(SessionParts, [
 		sidePart({
-			token: ScreenPane,
+			token: DesktopTab,
 			title: messages.message("screenTitle"),
 			icon: ComputerIcon,
 			component: SessionScreen,

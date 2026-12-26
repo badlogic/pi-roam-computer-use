@@ -21,6 +21,7 @@ import {
 	testHarness,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
+import { makeComputer, secondComputerPlugin } from "./second-computer.ts";
 import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
 export const BROWSER = { timeout: 60_000, skip: process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : false };
@@ -67,15 +68,24 @@ export async function openWith(options: OpenPageOptions): Promise<void> {
 export let session: SessionId;
 let harness: Awaited<ReturnType<typeof testHarness>> | undefined;
 
-/** Opens the page of `as` (its owner, unless another) at `viewport` on a session's remote desktop. */
-export async function openScreen(viewport: Viewport, as: OpenPageOptions["as"] = (server, ctx) => owner(server, ctx)) {
-	await openWith({ plugins: [plugin, TEST_MODEL_PROVIDER], as, viewport });
+/**
+ * Opens the page of `as` (its owner, unless another) at `viewport` on a session's remote desktop; `second`: with another
+ * computer of that name.
+ */
+export async function openScreen(
+	viewport: Viewport,
+	as: OpenPageOptions["as"] = (server, ctx) => owner(server, ctx),
+	second?: string,
+) {
+	const more = second === undefined ? [] : [await secondComputerPlugin()];
+	await openWith({ plugins: [plugin, TEST_MODEL_PROVIDER, ...more], as, viewport });
 	const { server } = page;
+	if (second !== undefined) await makeComputer(server, second, context);
 	const machine = await server.host.root(thisDevice, context);
 	const location = { machine, folder: ids.folder(server.home) };
 	harness = await testHarness(server, { plugins: [plugin], location }, context);
 	session = harness.session;
-	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.screen/one`);
+	await page.open(`/at/w/${session}/-/~side/badlogic.mac-cu.desktop/one`);
 }
 
 /** Waits for the one computer, open at once, and for its whole recording to be drawn. */
