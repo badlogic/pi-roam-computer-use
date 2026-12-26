@@ -6,11 +6,13 @@
 // once: whose turn it is with its one pointer and keyboard is in `turns.ts`.
 
 import {
+	type Caller,
 	type Ctx,
 	checkValue,
 	contribute,
 	type FacetHost,
 	forbidden,
+	invalid,
 	isChordError,
 	type MessageData,
 	type PersonId,
@@ -23,7 +25,14 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
-import { Http, type HttpRequest, Things, thingServer, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerOfPrincipal,
+	Http,
+	type HttpRequest,
+	Things,
+	thingServer,
+	type WebSocketHandle,
+} from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type DriversNow, reachFor } from "./computers.ts";
@@ -56,20 +65,35 @@ const Shown = computerPlugin.thingValue(ScreenKind, "machine", { version: 1, sch
 
 /** Serves the screens on `host`. */
 export function serveScreens(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void {
-	serveKind(host, drivers);
+	/** What a make reads, from the object below: a registry has no other reader. */
+	let rooms: Rooms | undefined;
+	serveKind(host, drivers, () => rooms);
 	contribute(host, computerPlugin.id("screens"), (self) => {
 		const keep = self.registry(MachineConnections);
 		const things = self.get(Things, {});
-		const rooms: Rooms = { drivers, things, keep: () => keep.value, computers: new Map() };
+		const served: Rooms = { drivers, things, keep: () => keep.value, computers: new Map() };
+		rooms = served;
 		self.contribute(Http, {
 			sockets: {
-				[`${SCREEN_PATH}/:workspace/:screen`]: (socket, request, ctx) => attach(rooms, socket, request, ctx),
+				[`${SCREEN_PATH}/:workspace/:screen`]: (socket, request, ctx) => attach(served, socket, request, ctx),
 			},
 		});
 	});
 }
 
-function serveKind(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void {
+/** Refuses a machine `caller` may not use at `workspace`, or one without a driver: a screen would show nothing of it. */
+async function needComputer(
+	{ drivers, things, keep }: Pick<Rooms, "drivers" | "things" | "keep">,
+	{ workspace, machine }: { readonly workspace: WorkspaceId; readonly machine: MachineId },
+	caller: Caller,
+	ctx: Ctx,
+): Promise<void> {
+	const at = await reachFor({ things, keep: keep() }, workspace, machine, caller, ctx);
+	const found = await drivers().find(at.host, ctx);
+	if (found.kind === "none") throw refusal(found.why(at.name));
+}
+
+function serveKind(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow, rooms: () => Rooms | undefined): void {
 	thingServer(host, ScreenKind, {
 		values: [Shown],
 		implement: ({ thing, workspace, caller, self }) => {
@@ -90,13 +114,22 @@ function serveKind(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void 
 					return signIns.urlToken({ signIn: signedIn.signIn, path: screenPath(workspace, thing) }, ctx);
 				},
 				choose: async ({ machine }, ctx) => {
-					const at = await reachFor({ things, keep: keep.value }, workspace, machine, caller, ctx);
-					const found = await drivers().find(at.host, ctx);
-					if (found.kind === "none") throw refusal(found.why(at.name));
+					await needComputer({ drivers, things, keep: () => keep.value }, { workspace, machine }, caller, ctx);
 					await shown.update(() => machine, ctx);
 					return null;
 				},
 			};
+		},
+		making: async ({ thing, workspace, input: { machine } }, ctx) => {
+			if (machine === undefined) return;
+			const served = rooms();
+			if (served === undefined || ctx.principal === undefined) {
+				throw invalid("args", "computer use: the plugin is starting: try again", {
+					message: messages.message("restarts"),
+				});
+			}
+			await needComputer(served, { workspace, machine }, callerOfPrincipal(ctx.principal), ctx);
+			await Shown.start(thing, machine, ctx);
 		},
 	});
 }

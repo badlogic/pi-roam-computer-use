@@ -5,6 +5,7 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { CheckRow, ComputerIcon, plugin, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { ScreenMake } from "./computer-choice.tsx";
 import { ComputersPart } from "./computers-part.tsx";
 import { COMPUTER_SWITCHES, ComputerToolsKind, ScreenKind, ScreenView as ScreenViewId } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -20,6 +21,7 @@ export default defineFacet((_host, self) => {
 	thingPage(self, ScreenKind, {
 		title: messages.message("screenTitle"),
 		icon: ComputerIcon,
+		make: { component: ScreenMake },
 		views: [
 			{
 				id: ScreenViewId,

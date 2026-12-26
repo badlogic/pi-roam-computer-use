@@ -6,9 +6,7 @@ import { Button } from "@earendil-works/elanor-react";
 import { type Context, oneOf, type Static, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import {
-	ErrorLine,
 	plugin,
-	RowHeading,
 	RowList,
 	RowNote,
 	type ThingViewProps,
@@ -17,9 +15,9 @@ import {
 	useMessages,
 	useMessageText,
 	usePageSlot,
-	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { ComputerChoice } from "./computer-choice.tsx";
 import { ComputerRow } from "./computers-part.tsx";
 import type { ScreenKind } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -75,7 +73,7 @@ export function ScreenView({ held, thing, workspace }: Props) {
 	return <MachineChoice choose={choose} done={() => setChoosing(false)} held={held} workspace={workspace} />;
 }
 
-/** The machines the person may use at the place; each is asked only once it is chosen. */
+/** The computers to choose another one from, for this screen. */
 function MachineChoice({
 	choose,
 	done,
@@ -87,34 +85,12 @@ function MachineChoice({
 	readonly held: Props["held"];
 	readonly workspace: WorkspaceId;
 }) {
-	const { t } = useMessages(messages);
-	const machines = useHeld(Machines, { workspace }, ["machines"]);
 	const { run, pending, error } = useAction(held);
-	if (machines.kind !== "ready") return null;
-	const usable = machines.held.data.machines.rows.filter(({ access }) => access === "use");
 	const pick = async (machine: MachineId) => {
 		if ((await run((ctx) => choose({ machine }, ctx))).kind === "done") done();
 	};
 	return (
-		<div data-screen-choice="">
-			<RowHeading>{t("chooseMachine")}</RowHeading>
-			<RowNote>{usable.length === 0 ? t("noComputers") : t("chooseNote")}</RowNote>
-			<RowList>
-				{usable.map(({ machine, name }) => (
-					<ValueRow
-						control={
-							<Button disabled={pending} onClick={() => void pick(machine)}>
-								{t("choose")}
-							</Button>
-						}
-						data={{ "data-screen-machine": machine }}
-						key={machine}
-						label={name}
-					/>
-				))}
-			</RowList>
-			<ErrorLine text={error} />
-		</div>
+		<ComputerChoice error={error} onPick={(one) => void pick(one.machine)} pending={pending} workspace={workspace} />
 	);
 }
 

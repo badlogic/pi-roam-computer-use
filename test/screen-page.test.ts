@@ -8,17 +8,26 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	ThingsList,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import {
 	DESKTOP,
 	ids,
 	type OpenedPage,
+	type OpenPageOptions,
 	openPage,
 	owner,
 	PHONE,
 	person,
+	TEST_MODEL_PROVIDER,
+	testHarness,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
 import { type ScreenId, ScreenKind } from "../contract.ts";
@@ -26,7 +35,7 @@ import { encodePoint } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
 import { press } from "../screen-input.ts";
 import { plainPage } from "./plain-page.ts";
-import { passForMac, pluginCopy } from "./world.ts";
+import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
 const BROWSER = { timeout: 60_000, skip: process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : false };
 
@@ -650,6 +659,69 @@ it("tells when the computer did not take a click", BROWSER, async () => {
 	await b.click("[data-screen] canvas");
 	await b.wait(`document.querySelector('[data-screen-dropped="refused"]') !== null`);
 	assert.deepEqual(b.errors, []);
+});
+
+describe("a session's pane without a screen", () => {
+	/** Opens a session of the owner's beside which "Remote desktop" is open; the session. */
+	async function openPane(as: OpenPageOptions["as"] = (server, ctx) => owner(server, ctx)): Promise<WorkspaceId> {
+		page = await openPage({ plugins: [plugin, TEST_MODEL_PROVIDER], as, viewport: DESKTOP }, context);
+		const { server } = page;
+		const machine = await server.host.root(thisDevice, context);
+		const harness = await testHarness(
+			server,
+			{ plugins: [plugin], location: { machine, folder: ids.folder(server.home) } },
+			context,
+		);
+		const { person: who } = page.as;
+		await server.host.root(async (ctx) => {
+			const party = { kind: "person", person: who } as const;
+			const link = await server.client(await owner(server, context), context);
+			await link.root(async (mine) => {
+				const place = withTicks(await mine.get(Workspace, { workspace: harness.workspace }), "share");
+				if (who !== (await owner(server, context)).person) await place!.setRole({ party, role: "editor" }, mine);
+			}, ctx);
+		}, context);
+		const b = page.browser;
+		await page.open(`/at/w/${harness.workspace}`);
+		await b.click('[aria-label^="Add a view"]');
+		await b.wait(
+			`[...document.querySelectorAll('[role="menuitem"]')].some((one) => one.textContent.includes("Remote desktop"))`,
+		);
+		await b.evaluate(
+			`[...document.querySelectorAll('[role="menuitem"]')].find((one) => one.textContent.includes("Remote desktop")).click()`,
+		);
+		return harness.workspace;
+	}
+
+	it("offers the computers at once, and one press makes the screen and shows it, watching", BROWSER, async () => {
+		const session = await openPane();
+		const b = page.browser;
+		await b.wait(`document.querySelector("[data-screen-choice] [data-screen-machine] button") !== null`);
+		await shot("7-first-screen");
+		const name = await b.text("[data-screen-machine]");
+		await b.click("[data-screen-machine] button");
+		await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-screen-stage]").dataset.controls`), "false");
+		const link = await page.server.client(page.as, context);
+		await link.root(async (ctx) => {
+			const { list } = await ctx.get(ThingsList, { workspace: session, kind: ScreenKind.name, from: "" });
+			const listed = await list.watch(ctx);
+			assert.deepEqual(
+				listed.value.rows.map((row) => name.startsWith(row.name)),
+				[true],
+			);
+		}, context);
+		assert.deepEqual(b.errors, []);
+	});
+
+	it("says who can add one to someone who may not", BROWSER, async () => {
+		await openPane((server, ctx) => person(server, { name: "Ann" }, ctx));
+		const b = page.browser;
+		await b.wait(`document.querySelector("[data-screen-who]") !== null`);
+		const { name } = await owner(page.server, context);
+		assert.match(await b.text("[data-screen-who]"), new RegExp(`Who can add one: .*${name}`));
+		assert.deepEqual(b.errors, []);
+	});
 });
 
 it("is not for an Editor without a role, and ends for a person at once when their right goes", BROWSER, async () => {

@@ -46,7 +46,8 @@ Then add what you want, as an Admin of a place (a project, or Global for all of 
 
 - **New, Computer use tools**: agents at and below that place get the tools, one switch for each. Only an Admin turns the
   switches; agents have no tool for it, whatever "Agents pick their own tools" says there.
-- **New, Computer screen**: opens the screen; choose the Mac in it. In a session it is also a pane: **+**, Computer screen.
+- **+, Remote desktop** in a session: press a computer you may use, and its screen is made there and opens. **New, Remote
+  desktop** makes one for a project or all of Pi. Either takes an Admin of that place.
 
 ## Permissions on the Mac
 
@@ -119,7 +120,7 @@ whatever is in front there. **Stop** gives them back; a lost connection does too
 - **Trackpad** in the row below turns that off, for this device: then a tap clicks where it touches, a long press clicks
   right, and one finger moves the zoomed picture. The row also has the keyboard, Esc, Tab, arrows and ⌘ ⌃ ⌥ ⇧.
 - Watching and controlling are two rights. An Admin has both. Anyone else gets them in **Share** on the screen, under "More
-  roles": **Watch the computer's screen** or **Control the computer's screen**; and they need Use of the machine (Editor).
+  roles": **Watch the remote desktop** or **Control the remote desktop**; and they need Use of the machine (Editor).
   All of it is checked while the screen is open: take a role away or end the sign-in, and it is over at once. The bar says
   who else is there.
 - **Several people at once**: whoever may control the screen does, nobody takes it from another. You see where the others

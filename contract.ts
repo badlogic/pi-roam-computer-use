@@ -3,7 +3,7 @@
 // them an agent operates every app of that computer's user. And a computer's screen (`badlogic.mac-cu.screen`), for people
 // alone: seen and controlled from the page. Neither gives the other. Data only: every facet imports it.
 
-import { admin, type IdOf, method, nul, obj, str } from "@earendil-works/pi-roam/v1";
+import { admin, type IdOf, method, nul, obj, opt, type Static, str } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -46,6 +46,12 @@ export const Controlling = computerPlugin.role("controlling", { label: messages.
 /** A screen's one view. */
 export const ScreenView = computerPlugin.view("screen");
 
+/** What a make of a screen hands over: the machine it shows. Left out, someone who controls it chooses one later. */
+export const ScreenInput = obj({ machine: opt(MachineId) });
+
+/** What a make of a screen hands over (see `ScreenInput`). */
+export type ScreenInput = Static<typeof ScreenInput>;
+
 /**
  * A computer's screen: which machine (`""`: none chosen yet). Watch shows it, Control also works
  * its mouse and keyboard and chooses the machine: an Admin has both, anyone else what a role of the screen's own gives
@@ -54,6 +60,7 @@ export const ScreenView = computerPlugin.view("screen");
 export const ScreenKind = computerPlugin.thing("screen", {
 	version: 1,
 	make: { atLeast: admin, for: "people" },
+	input: ScreenInput,
 	state: { machine: str() },
 	methods: {
 		/** Where a browser opens the screen's socket: signed in as the caller for one use, for this screen only. */

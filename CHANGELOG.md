@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.1]
+
+### Added
+
+- **+**, Remote desktop in a session without one shows the computers you may use: a press on one makes its screen there and
+  opens it, watching. Someone who may not add one reads who can.
+
+### Changed
+
+- Computer screen is called Remote desktop now.
+
 ## [0.3.0]
 
 ### Added

@@ -1,10 +1,12 @@
 // The computer's screen in a pane beside a session: the screens the person may watch there, the nearest first, those of
-// the project and of the Pi among them. Several: a choice above the picture.
+// the project and of the Pi among them. Several: a choice above the picture. None: the computers, and a press on one makes
+// its screen there and opens it.
 
 import { idOf, type SessionId, ThingsList, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { HostedView, RowNote, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { HostedView, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
+import { FirstScreen } from "./computer-choice.tsx";
 import { type ScreenId, ScreenKind, ScreenView as ScreenViewId } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -20,7 +22,9 @@ export function SessionScreen({ session }: SidePartProps<undefined>) {
 		return thing === undefined ? [] : [{ thing, name: row.name }];
 	});
 	const shown = screens.find(({ thing }) => thing === picked) ?? screens[0];
-	if (shown === undefined) return <RowNote>{t("noScreens")}</RowNote>;
+	if (shown === undefined) {
+		return <FirstScreen onMade={(thing) => setPicked(thing as ScreenId)} workspace={workspace} />;
+	}
 	return (
 		<div style={{ display: "flex", flexDirection: "column", flex: 1, height: "100%", minHeight: 0, minWidth: 0 }}>
 			{screens.length > 1 ? (

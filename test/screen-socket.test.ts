@@ -256,6 +256,19 @@ describe("the person at the computer wins:", () => {
 	});
 });
 
+it("is made for a computer, and not for one its maker may not use or that has no driver", async () => {
+	const link = await server.client(await owner(server, context), context);
+	await link.root(async (ctx) => {
+		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "make")!;
+		const make = (input: object) => place.makeThing({ kind: ScreenKind.name, name: "My Mac", input }, ctx);
+		const made = ids.thing((await make({ machine })).thing, ScreenKind);
+		const held = withTicks(await ctx.get(ScreenKind.contract, { workspace: pi, thing: made }), "watch")!;
+		assert.equal(held.machine.value, machine);
+		await assert.rejects(make({ machine: "no-such-machine" }));
+		await assert.rejects(make({ machine: 5 }));
+	}, context);
+});
+
 describe("a view", () => {
 	const moves = async () => (await inputs()).filter((hex) => hex.startsWith("01")).length;
 
