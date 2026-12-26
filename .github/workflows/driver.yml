@@ -1,0 +1,35 @@
+# Releases the macOS driver: a pushed tag driver-v<n> is built, checked and published with its SHA-256. The plugin takes it
+# only once driver.json names the tag and that hash (README.md, "Release a driver").
+name: Driver
+
+on:
+  push:
+    tags: ['driver-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+      - run: npm ci --ignore-scripts
+      - run: scripts/build-driver.sh
+      - run: node scripts/check-driver.mjs "$GITHUB_REF_NAME"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd driver/bin
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes "SHA-256: $(cut -d ' ' -f 1 computer-use-driver-macos.sha256)" \
+            computer-use-driver-macos computer-use-driver-macos.sha256

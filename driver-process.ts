@@ -1,0 +1,222 @@
+// A running driver: one process on the computer it operates, started over the machine's own connection with plain pipes,
+// spoken to in frames (`protocol.ts`). Requests are answered by id; a stream's messages go to its listener.
+
+import { spawn } from "node:child_process";
+import { type Context, invalid } from "@earendil-works/pi-roam/v1";
+import { NodeExecutionEnv, openProcess, RemoteExecutionEnv } from "@earendil-works/pi-roam/v1/server";
+import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
+import { Decoder, encode, KIND, type Message, PROTOCOL } from "./protocol.ts";
+
+/** A program running on a machine: bytes in, bytes out. */
+export type Program = {
+	write(bytes: Uint8Array): void;
+	close(): void;
+	/** Resolves or rejects once it ended. */
+	readonly exited: Promise<unknown>;
+};
+
+/** Where a program's output goes. */
+export type ProgramOutput = {
+	readonly onStdout: (bytes: Uint8Array) => void;
+	readonly onStderr: (bytes: Uint8Array) => void;
+};
+
+/** Starts `argv` on the machine behind `host`: through its pi-env connection, or here where the server runs on it. */
+export async function startProgram(
+	host: MachineHost,
+	argv: readonly string[],
+	output: ProgramOutput,
+): Promise<Program> {
+	const { env } = host;
+	if (env instanceof RemoteExecutionEnv) return openProcess(env.connection, { cwd: host.home, argv, ...output });
+	if (env instanceof NodeExecutionEnv) return startHere(host.home, argv, output);
+	throw new Error("this kind of machine offers no way to start a program with binary input and output");
+}
+
+/** Starts `argv` on the server's own machine. */
+function startHere(cwd: string, argv: readonly string[], output: ProgramOutput): Promise<Program> {
+	const child = spawn(argv[0]!, argv.slice(1), { cwd, stdio: "pipe" });
+	child.stdout.on("data", output.onStdout);
+	child.stderr.on("data", output.onStderr);
+	// A write after its end: `exited` says so.
+	child.stdin.on("error", () => {});
+	const exited = new Promise((resolve, reject) => {
+		child.once("close", resolve);
+		child.once("error", reject);
+	});
+	exited.catch(() => {});
+	return new Promise((resolve, reject) => {
+		child.once("error", reject);
+		child.once("spawn", () =>
+			resolve({ write: (bytes) => void child.stdin.write(bytes), close: () => void child.kill(), exited }),
+		);
+	});
+}
+
+/** An answer: its fields, and its picture's bytes where it has one. */
+export type DriverAnswer = {
+	readonly fields: Readonly<Record<string, unknown>>;
+	readonly picture?: Uint8Array<ArrayBuffer>;
+};
+
+/** Why a driver refused a request, with everything it said. */
+export class DriverFailure extends Error {
+	readonly fields: Readonly<Record<string, unknown>>;
+	constructor(fields: Readonly<Record<string, unknown>>) {
+		super(String(fields.message));
+		this.fields = fields;
+	}
+}
+
+/** How long a driver may take to say hello, and to answer. */
+const HELLO_MS = 20_000;
+const ANSWER_MS = 45_000;
+
+/** The end of what a driver wrote to its log, for the reason it ended. */
+const LOG_MAX = 2000;
+
+type Waiting = {
+	picture?: Uint8Array<ArrayBuffer>;
+	resolve(answer: DriverAnswer): void;
+	reject(error: Error): void;
+};
+
+/** One running driver. */
+export class Driver {
+	readonly #waiting = new Map<number, Waiting>();
+	readonly #streams = new Map<number, (message: Message) => void>();
+	readonly #hello = Promise.withResolvers<{ readonly version: string }>();
+	readonly #ended = Promise.withResolvers<void>();
+	#program: Program | undefined;
+	#last = 0;
+	#log = "";
+	#over = false;
+
+	private constructor() {}
+
+	/** Starts the driver with `start` and waits for its hello. */
+	static async start(start: (output: ProgramOutput) => Promise<Program>): Promise<Driver> {
+		const driver = new Driver();
+		driver.#hello.promise.catch(() => {});
+		const decoder = new Decoder((message) => driver.#take(message));
+		driver.#program = await start({
+			onStdout: (bytes) => {
+				try {
+					if (!driver.#over) decoder.push(bytes);
+				} catch (error) {
+					driver.#end(`the driver broke its protocol: ${String(error)}`);
+				}
+			},
+			onStderr: (bytes) => {
+				driver.#log = (driver.#log + Buffer.from(bytes).toString()).slice(-LOG_MAX);
+			},
+		});
+		const ended = () => driver.#end(`the driver ended${driver.#log === "" ? "" : `: ${driver.#log.trim()}`}`);
+		driver.#program.exited.then(ended, ended);
+		const timer = setTimeout(() => driver.#end("the driver did not start in time"), HELLO_MS);
+		try {
+			await driver.#hello.promise;
+		} finally {
+			clearTimeout(timer);
+		}
+		return driver;
+	}
+
+	/** Resolves once it ended, for any reason. */
+	get ended(): Promise<void> {
+		return this.#ended.promise;
+	}
+
+	/** Asks it `request`; rejects with its `DriverFailure`, or once it ended. A caller giving up only stops waiting. */
+	ask(request: object, context: Context): Promise<DriverAnswer> {
+		context.abortSignal?.throwIfAborted();
+		if (this.#over) return Promise.reject(new Error("the driver ended: try again"));
+		const id = ++this.#last;
+		return new Promise((resolve, reject) => {
+			const settle = (act: () => void) => {
+				clearTimeout(timer);
+				context.abortSignal?.removeEventListener("abort", aborted);
+				this.#waiting.delete(id);
+				act();
+			};
+			const aborted = () => settle(() => reject(context.abortSignal?.reason));
+			const timer = setTimeout(
+				() => settle(() => reject(new Error("the computer did not answer in time"))),
+				ANSWER_MS,
+			);
+			context.abortSignal?.addEventListener("abort", aborted, { once: true });
+			this.#waiting.set(id, {
+				resolve: (answer) => settle(() => resolve(answer)),
+				reject: (error) => settle(() => reject(error)),
+			});
+			this.send(KIND.request, id, new TextEncoder().encode(JSON.stringify(request)));
+		});
+	}
+
+	/** Sends message `kind` of `id`; dropped once it ended. */
+	send(kind: number, id: number, body: Uint8Array): void {
+		if (!this.#over) this.#program?.write(encode(kind, id, body));
+	}
+
+	/** Gives the messages of stream `id` to `listener` until the answer is called. */
+	listen(id: number, listener: (message: Message) => void): () => void {
+		this.#streams.set(id, listener);
+		return () => void this.#streams.delete(id);
+	}
+
+	/** Ends it. */
+	close(): void {
+		this.#end("the driver was stopped");
+	}
+
+	#take({ kind, id, body }: Message): void {
+		switch (kind) {
+			case KIND.hello: {
+				const hello = parsed(body);
+				if (hello.protocol === PROTOCOL) this.#hello.resolve({ version: String(hello.version) });
+				else this.#end(`the driver speaks protocol ${hello.protocol}, this plugin ${PROTOCOL}`);
+				return;
+			}
+			case KIND.answer: {
+				const waiting = this.#waiting.get(id);
+				waiting?.resolve({ fields: parsed(body), ...(waiting.picture && { picture: waiting.picture }) });
+				return;
+			}
+			case KIND.failure:
+				this.#waiting.get(id)?.reject(new DriverFailure(parsed(body)));
+				return;
+			case KIND.bytes: {
+				const waiting = this.#waiting.get(id);
+				if (waiting !== undefined) waiting.picture = body;
+				return;
+			}
+			default:
+				this.#streams.get(id)?.({ kind, id, body });
+		}
+	}
+
+	#end(why: string): void {
+		if (this.#over) return;
+		this.#over = true;
+		const error = new Error(why);
+		this.#hello.reject(error);
+		for (const waiting of [...this.#waiting.values()]) waiting.reject(error);
+		this.#program?.close();
+		this.#ended.resolve();
+	}
+}
+
+/** A JSON body: an object, by the protocol. */
+function parsed(body: Uint8Array): Readonly<Record<string, unknown>> {
+	return JSON.parse(new TextDecoder().decode(body));
+}
+
+/** `error` as a refusal a person or an agent reads, a driver's own with everything it said. */
+export function refusal(error: unknown) {
+	const said = error instanceof DriverFailure ? JSON.stringify(error.fields) : reason(error);
+	return invalid("args", `computer use: ${said}`);
+}
+
+function reason(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
