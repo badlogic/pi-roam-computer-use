@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "badlogic.mac-cu",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Computer use",
 	"description": "Agents work with the apps of a Mac in the background, without its pointer or its focus. People see and control its screen from their Pi.",
 	"icon": "computer",
