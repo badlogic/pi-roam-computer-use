@@ -3,11 +3,14 @@
 // once it rests: at each other size its video starts over.
 
 import type { Point } from "./gestures.ts";
-import { followed, inSight, pinched, type Room, resting, UNZOOMED, type Zoom } from "./zoom.ts";
+import { followed, inSight, lifted, pinched, type Room, resting, UNZOOMED, type Zoom } from "./zoom.ts";
 
 /** How long it takes back to where it may stay, and how long it rests before the computer hears its size. */
 const BACK_MS = 160;
 const RESTED_MS = 250;
+
+/** So much lower a pane gets by nothing but a keyboard, in the page's pixels. */
+const KEYBOARD = 110;
 
 /** The picture's element and its pane's; none before React made them. */
 type Elements = () => { readonly picture: HTMLElement; readonly pane: HTMLElement } | undefined;
@@ -19,6 +22,9 @@ export class ZoomedPicture {
 	#zoom = UNZOOMED;
 	/** What it was when the fingers got it; none while they don't have it. */
 	#start: Zoom | undefined;
+	/** The pane when it last rested. A keyboard is up since then, and how it was before; whether the person moved it since. */
+	#calm: Room | undefined;
+	#typing: { readonly before: Zoom; readonly room: Room; isMoved: boolean } | undefined;
 	#frame: number | undefined;
 	#rested: ReturnType<typeof setTimeout> | undefined;
 
@@ -35,6 +41,7 @@ export class ZoomedPicture {
 	pinch(begins: boolean, from: Point, to: Point, scale: number): void {
 		if (begins || this.#start === undefined) this.#start = this.#zoom;
 		clearTimeout(this.#rested);
+		if (this.#typing !== undefined) this.#typing.isMoved = true;
 		this.#set(pinched(this.#start, this.#fromMiddle(from), this.#fromMiddle(to), scale, this.#room()));
 	}
 
@@ -64,12 +71,39 @@ export class ZoomedPicture {
 		return inSight(this.#zoom, spot, this.#room());
 	}
 
-	/** The pane or the picture is another size: the computer hears it, once the fingers left and nothing changes any more. */
+	/**
+	 * The pane is another size. Where a keyboard took a part of it while the person types, what they type at `typed` stays in
+	 * sight, as large as it was; and all is as before once the keyboard is gone. The computer hears nothing of either.
+	 */
+	resized(typed: Point | undefined): void {
+		const [calm, now] = [this.#calm, this.#room()];
+		if (this.#typing !== undefined && now.pane.height > this.#typing.room.pane.height - KEYBOARD) {
+			const { before, isMoved } = this.#typing;
+			this.#typing = undefined;
+			if (!isMoved) this.#set(before, true);
+		} else if (
+			typed !== undefined &&
+			calm !== undefined &&
+			now.pane.width === calm.pane.width &&
+			now.pane.height <= calm.pane.height - KEYBOARD
+		) {
+			this.#typing ??= { before: this.#zoom, room: calm, isMoved: false };
+			const { before, room } = this.#typing;
+			const scale = before.scale * (room.picture.width / Math.max(1, now.picture.width));
+			this.#set(lifted({ ...before, scale }, typed, this.#room()), true);
+			return;
+		}
+		this.changed();
+	}
+
+	/** The picture may be another size: the computer hears it, once the fingers left and nothing changes any more. */
 	changed(): void {
 		clearTimeout(this.#rested);
 		this.#rested = setTimeout(() => {
 			if (this.#start !== undefined) return;
 			this.#set(resting(this.#zoom, this.#room()));
+			if (this.#typing !== undefined) return;
+			this.#calm = this.#room();
 			this.#onRested();
 		}, RESTED_MS);
 	}
@@ -105,6 +139,7 @@ export class ZoomedPicture {
 		return {
 			pane: { width: pane.clientWidth, height: pane.clientHeight },
 			picture: { width: picture.offsetWidth, height: picture.offsetHeight },
+			...(this.#typing !== undefined && { below: pane.clientHeight / 2 }),
 		};
 	}
 

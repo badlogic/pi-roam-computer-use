@@ -8,8 +8,11 @@ export type Zoom = { readonly scale: number; readonly x: number; readonly y: num
 
 export type Size = { readonly width: number; readonly height: number };
 
-/** The pane, and the picture as large as it is there unzoomed. */
-export type Room = { readonly pane: Size; readonly picture: Size };
+/**
+ * The pane, and the picture as large as it is there unzoomed. `below`: how much of the pane may stay empty below it, where
+ * what is at its foot has to be seen over a keyboard.
+ */
+export type Room = { readonly pane: Size; readonly picture: Size; readonly below?: number };
 
 export const UNZOOMED: Zoom = { scale: 1, x: 0, y: 0 };
 
@@ -32,14 +35,14 @@ function held(value: number, least: number, most: number, give: number): number 
 const most = (length: number, room: number): number => Math.abs(length - room) / 2;
 
 /** `zoom` as it may stay: over the pane or inside it, and in the middle once it is no larger than the pane. */
-export function resting(zoom: Zoom, { pane, picture }: Room): Zoom {
-	if (zoom.scale < HARDLY) return UNZOOMED;
+export function resting(zoom: Zoom, { pane, picture, below = 0 }: Room): Zoom {
+	if (zoom.scale < HARDLY && below === 0) return UNZOOMED;
 	const scale = Math.min(zoom.scale, ZOOM_MAX);
 	// Smaller again around the pane's middle, where it was too large.
 	const less = scale / zoom.scale;
 	const x = most(picture.width * scale, pane.width);
 	const y = most(picture.height * scale, pane.height);
-	return { scale, x: held(zoom.x * less, -x, x, 0), y: held(zoom.y * less, -y, y, 0) };
+	return { scale, x: held(zoom.x * less, -x, x, 0), y: held(zoom.y * less, -y - below, y, 0) };
 }
 
 /** `start` with what was at `from` (from the pane's middle) at `to`, and `scale` times as large; gives a little at its limits. */
@@ -78,6 +81,19 @@ export function followed(zoom: Zoom, spot: Point, room: Room): Zoom {
 	const x = along(zoom.x, spot.x, picture.width, pane.width);
 	const y = along(zoom.y, spot.y, picture.height, pane.height);
 	return resting({ scale: zoom.scale, x, y }, room);
+}
+
+/** How far down what is typed may be over a keyboard, as a part of what is left of the pane. */
+const TYPED = 2 / 3;
+
+/** `zoom` with `spot`, where something is typed, no lower than it is seen well in a pane that a keyboard made low. */
+export function lifted(zoom: Zoom, spot: Point, room: Room): Zoom {
+	const { pane, picture } = room;
+	const lowest = pane.height * (TYPED - 0.5);
+	const at = placed(spot.y, picture.height, zoom.scale, zoom.y);
+	const isSeen = at <= lowest && at > pane.height * (EDGE - 0.5);
+	const y = isSeen ? zoom.y : zoom.y + lowest - at;
+	return followed({ ...zoom, y }, { x: spot.x, y: spot.y }, room);
 }
 
 /** `spot` of the picture, or the nearest one that `zoom` shows and `followed` leaves alone. */

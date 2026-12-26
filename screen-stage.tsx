@@ -99,6 +99,10 @@ export function ScreenStage({
 }) {
 	const stage = useRef<HTMLDivElement>(null);
 	const picture = useRef<HTMLDivElement>(null);
+	/** Where the person's pointer is, by the last they did here; drawn while fingers move it. */
+	const pointer = useRef<Spot>({ x: 0.5, y: 0.5 });
+	/** Where they clicked last: what they type goes there. */
+	const clicked = useRef<Spot>(undefined);
 	// A larger zoom shows more of the picture's pixels: the computer sends them, once it rests.
 	const rested = useEffectEvent(resized);
 	const [zoomed] = useState(
@@ -109,13 +113,16 @@ export function ScreenStage({
 			),
 	);
 	useEffect(() => {
-		const observer = new ResizeObserver(() => zoomed.changed());
+		const observer = new ResizeObserver(() => {
+			const isTyping = document.activeElement === field.current;
+			zoomed.resized(isTyping ? (clicked.current ?? pointer.current) : undefined);
+		});
 		observer.observe(stage.current!);
 		return () => {
 			observer.disconnect();
 			zoomed.close();
 		};
-	}, [zoomed]);
+	}, [zoomed, field]);
 
 	const spot = ({ x, y }: Point): Spot => {
 		const box = canvas.current!.getBoundingClientRect();
@@ -131,6 +138,7 @@ export function ScreenStage({
 	};
 	const click = (at: Point, button: MouseButton, clicks: number) =>
 		withHeld(() => {
+			clicked.current = spot(at);
 			input(press(button, true, clicks, spot(at)));
 			input(press(button, false, clicks, spot(at)));
 		});
@@ -155,9 +163,6 @@ export function ScreenStage({
 				return zoomed.leave();
 		}
 	};
-	const middle: Spot = { x: 0.5, y: 0.5 };
-	/** Where the person's pointer is, by the last they did here; drawn while fingers move it. */
-	const pointer = useRef(middle);
 	const [holds, setHolds] = useState(false);
 	const drawnPointer = useRef<HTMLDivElement>(null);
 	/** Puts the person's pointer at `at`, there and here. */
@@ -179,6 +184,7 @@ export function ScreenStage({
 				return zoomed.follow(pointer.current);
 			}
 			case "click":
+				clicked.current = pointer.current;
 				return withHeld(() => {
 					input(press(what.button, true, what.clicks, pointer.current));
 					input(press(what.button, false, what.clicks, pointer.current));
@@ -292,6 +298,7 @@ export function ScreenStage({
 			if (down === ((buttonsDown.current & bit) !== 0)) continue;
 			input(press(button, down, lastDown.current.clicks, spot({ x: clientX, y: clientY })));
 		}
+		if (buttons !== 0) clicked.current = spot({ x: clientX, y: clientY });
 		buttonsDown.current = buttons;
 	};
 	const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
