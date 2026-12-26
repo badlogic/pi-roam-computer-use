@@ -5,7 +5,7 @@
 // events of the view it shows, `half` a picture's first piece and `rest` what is left of it; a view asked while `STAND_IN_SLOW` is there is never answered, one asked while `STAND_IN_MUTE` is gets no picture, one while `STAND_IN_LOCKS` is finds the screen just locked.
 
 import { randomFillSync } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
@@ -101,7 +101,8 @@ const { STAND_IN_NEWS: news } = process.env;
 if (news !== undefined) {
 	const read = () => (existsSync(news) ? readFileSync(news, "utf8") : "");
 	let said = read().length;
-	watchFile(news, { interval: 10 }, () => {
+	// Read again and again: a watch would miss what comes before it has looked for the first time.
+	const look = () => {
 		const text = read();
 		for (const line of text.slice(said).split("\n").filter(Boolean)) {
 			// A key frame's pieces, with whatever the test puts between them.
@@ -112,7 +113,8 @@ if (news !== undefined) {
 			send(6, shown, Buffer.from(line));
 		}
 		said = text.length;
-	});
+	};
+	setInterval(look, 10).unref();
 }
 
 function view(id, { codecs, width, height }) {
