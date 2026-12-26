@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { followed } from "../gestures.ts";
 import { type PadAct, Trackpad } from "../trackpad.ts";
 
 let acts: PadAct[];
@@ -99,14 +98,15 @@ describe("more fingers", () => {
 		assert.deepEqual(acts, []);
 	});
 
-	it("scroll or zoom, one of them for as long as they are down, also from one that moved already", () => {
+	it("scroll or have the picture, also from one that moved already, and the one that stays does nothing", () => {
 		pad.down(1, at(10, 100), 0);
 		pad.move(1, at(30, 100), 20);
 		pad.down(2, at(130, 100), 40);
 		acts = [];
 		for (let turn = 1; turn <= 4; turn++) {
 			pad.move(1, at(30, 100 - turn * 10), 40 + turn * 20);
-			pad.move(2, at(130, 100 - turn * 10), 50 + turn * 20);
+			pad.move(2, at(130, 100 - turn * 10), 40 + turn * 20);
+			pad.frame();
 		}
 		assert.deepEqual(new Set(kinds()), new Set(["scroll"]));
 		assert.equal(
@@ -116,25 +116,16 @@ describe("more fingers", () => {
 		pad.up(1, 200);
 		acts = [];
 		pad.move(2, at(10, 10), 220);
+		pad.frame();
 		pad.up(2, 240);
 		assert.deepEqual(acts, []);
 		pad.down(1, at(100, 100), 1000);
 		pad.down(2, at(140, 100), 1000);
 		pad.move(2, at(200, 100), 1020);
+		pad.frame();
 		pad.move(2, at(200, 180), 1040);
-		assert.deepEqual(new Set(kinds()), new Set(["zoom"]));
+		pad.frame();
+		pad.up(2, 1060);
+		assert.deepEqual(kinds(), ["zoom", "zoom", "leave"]);
 	});
-});
-
-it("a zoomed picture follows the pointer only at the edge, and no farther than its own", () => {
-	const picture = { width: 400, height: 250 };
-	const pane = { width: 400, height: 600 };
-	const zoom = { scale: 4, x: 0, y: 0 };
-	assert.deepEqual(followed(zoom, at(0.55, 0.5), picture, pane), zoom);
-	// At 0.65 it is 240 from the middle, of 140 it may be: so much farther goes the picture.
-	assert.equal(Math.round(followed(zoom, at(0.65, 0.5), picture, pane).x), -100);
-	assert.equal(followed(zoom, at(1, 0.5), picture, pane).x, -600);
-	// As large as the pane or smaller it stays in the middle.
-	const { x, y } = followed({ scale: 1, x: 0, y: 0 }, at(1, 1), picture, pane);
-	assert.deepEqual([Math.abs(x), Math.abs(y)], [0, 0]);
 });

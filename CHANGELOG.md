@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.2]
+
+### Added
+
+- A press on the words "Watching" or "Controlling" shows how the pictures come: how many a second, how much, how long the
+  server takes to answer. There a person can also record what their fingers do for a minute and copy it as a text, to send on
+  when something feels wrong. It holds times and places, nothing of the picture.
+
+### Changed
+
+- While you only watch, or with **Trackpad** off and the picture zoomed, two fingers move and magnify the picture together.
+
+### Fixed
+
+- Spreading two fingers zooms though the hand drifts or one finger does it all; it was often taken for scrolling.
+- The zoomed picture stays under the fingers. At its edges it gives a little, and goes back once they leave.
+- The video no longer starts over again and again during a zoom: the computer hears the new size once the fingers left.
+- A finger that lands beside the picture no longer makes the whole page zoom.
+- The last of two fingers to leave moves nothing, and the pointer comes along with the zoomed picture.
+
 ## [0.3.1]
 
 ### Added

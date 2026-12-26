@@ -21,6 +21,7 @@ import { ComputerChoice } from "./computer-choice.tsx";
 import { ComputerRow } from "./computers-part.tsx";
 import type { ScreenKind } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { Meter } from "./meter.tsx";
 import { ComputerChecks } from "./own.ts";
 import type { Person } from "./people.ts";
 import { computerPlugin } from "./plugin.ts";
@@ -112,6 +113,7 @@ function OpenScreen({
 	const [state, setState] = useState<ScreenState>(OPENING);
 	const [keys, setKeys] = useState(0);
 	const [touch, setTouch] = usePageSlot(Touch);
+	const [metered, setMetered] = useState(false);
 	const { overlap } = useAction(held);
 	const attach = useEffectEvent((ctx: Context) => held.can.watch!.attach({}, ctx));
 	const runOf = useEffectEvent(() => overlap);
@@ -144,11 +146,17 @@ function OpenScreen({
 	return (
 		<div className={styles.screen} data-screen="" data-screen-link={state.link}>
 			<div className={styles.bar} data-controls={controls}>
-				<span className={styles.who}>
+				<button
+					aria-expanded={metered}
+					className={styles.who}
+					data-screen-status=""
+					onClick={() => setMetered(!metered)}
+					type="button"
+				>
 					<span className={styles.dot} />
 					{controls ? t("controlling") : t("watchOnly")}
 					<Others people={state.people} />
-				</span>
+				</button>
 				{displays.length > 1 ? (
 					<select
 						aria-label={t("screenView")}
@@ -188,13 +196,12 @@ function OpenScreen({
 					input={input}
 					isTrackpad={touch === "trackpad"}
 					label={t("screenView")}
-					over={(zoom) =>
+					over={
 						session.current === undefined ? null : (
 							<Cursors
 								onPoints={session.current.onPoints}
 								people={state.people}
 								points={session.current.points}
-								zoom={zoom}
 							/>
 						)
 					}
@@ -209,6 +216,7 @@ function OpenScreen({
 						{t(DROPPED[state.dropped.why], state.dropped.by)}
 					</output>
 				)}
+				{metered && session.current !== undefined ? <Meter session={session.current} /> : null}
 				<Notice
 					again={() => void session.current?.view()}
 					controlAgain={async () => {

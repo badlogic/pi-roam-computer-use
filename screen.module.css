@@ -6,6 +6,8 @@
 	min-height: 0;
 	width: 100%;
 	height: 100%;
+	/* A finger that lands beside the picture must not make a pinch of it that zooms the page. */
+	touch-action: pan-x pan-y;
 	color: var(--semantic-color-text-primary);
 	font-size: var(--semantic-typography-ui-secondary-font-size);
 }
@@ -23,7 +25,12 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	padding: 0;
+	border: 0;
+	font: inherit;
+	text-align: start;
 	color: var(--semantic-color-text-secondary);
+	background: none;
 }
 .dot {
 	display: inline-block;
@@ -64,8 +71,9 @@
 }
 .cursor {
 	position: absolute;
-	/* Its tip is where they point. */
+	/* Its tip is where they point, and it stays as large however much the picture is zoomed. */
 	transform-origin: 0 0;
+	transform: scale(calc(1 / var(--zoom, 1)));
 	display: flex;
 	pointer-events: none;
 	transition:
@@ -90,9 +98,13 @@
 .own {
 	position: absolute;
 	transform-origin: 0 0;
+	transform: scale(calc(1 / var(--zoom, 1)));
 	display: flex;
 	pointer-events: none;
 	filter: drop-shadow(0 1px 2px rgb(0 0 0 / 50%));
+}
+.own[data-holds="true"] {
+	transform: scale(calc(1.3 / var(--zoom, 1)));
 }
 .own path {
 	fill: #fff;
@@ -110,6 +122,24 @@
 	pointer-events: none;
 	color: #fff;
 	background: rgb(20 20 20 / 85%);
+}
+.meter {
+	position: absolute;
+	inset: 6px auto auto 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-width: calc(100% - 12px);
+	padding: 6px 10px;
+	border-radius: 8px;
+	font-variant-numeric: tabular-nums;
+	color: #fff;
+	background: rgb(20 20 20 / 85%);
+}
+.meter textarea {
+	width: 220px;
+	height: 60px;
+	font-size: 11px;
 }
 .typed {
 	position: absolute;

@@ -3,18 +3,20 @@
 // scroll or zoom, and tap for the right button, three for the middle one. A state machine without a page, as
 // `gestures.ts`: it takes fingers and times, and says what to do.
 
-import { apart, LONG_MS, modeOf, type Point, spread, type Two } from "./gestures.ts";
+import { LONG_MS, type Point } from "./gestures.ts";
 import type { MouseButton } from "./screen-input.ts";
+import { apart, type TwoAct, TwoFingers } from "./two-fingers.ts";
 
-/** What fingers ask for; all but `zoom` where the pointer is. */
+/** What fingers ask for; all but `zoom` where the pointer is, scrolling too. */
 export type PadAct =
 	/** Moves the pointer by so many of the page's pixels. */
 	| { readonly do: "by"; readonly dx: number; readonly dy: number }
 	| { readonly do: "click"; readonly button: MouseButton; readonly clicks: number }
 	/** The left button goes down, or up. */
 	| { readonly do: "hold" | "release" }
-	| { readonly do: "scroll"; readonly dx: number; readonly dy: number }
-	| { readonly do: "zoom"; readonly from: Point; readonly to: Point; readonly scale: number };
+	| TwoAct
+	/** The fingers let go of the picture. */
+	| { readonly do: "leave" };
 
 /** How far fingers move before it is no tap, how long one takes at most, and how soon another counts with it. */
 const SLOP = 8;
@@ -35,7 +37,9 @@ type State =
 	| { readonly kind: "moving" }
 	/** The left button is down, for as long as finger `by` is. */
 	| { readonly kind: "dragging"; readonly by: number }
-	| ({ readonly kind: "two" } & Two)
+	| { readonly kind: "two"; readonly fingers: TwoFingers }
+	/** One of two left: the other does nothing, but may get company again. */
+	| { readonly kind: "left" }
 	/** Fingers are leaving, or there are more than mean anything: nothing until all are up. */
 	| { readonly kind: "done" };
 
@@ -61,9 +65,12 @@ export class Trackpad {
 			this.#state = { kind: "resting", since: time, most: 1, again };
 		} else if (state.kind === "resting") {
 			this.#state = count > TAPS.length ? { kind: "done" } : { ...state, most: Math.max(state.most, count) };
-		} else if (state.kind === "moving" && count === 2) this.#state = { kind: "two", ...spread(this.#places()) };
+		} else if ((state.kind === "moving" || state.kind === "left") && count === 2) this.#two("at");
 		// A drag stays its finger's, whatever else touches the picture.
-		else if (state.kind !== "dragging") this.#state = { kind: "done" };
+		else if (state.kind !== "dragging") {
+			this.#leave();
+			this.#state = { kind: "done" };
+		}
 	}
 
 	/** One finger has rested for `LONG_MS`: call it that long after each `down`. */
@@ -71,6 +78,7 @@ export class Trackpad {
 		if (this.#state.kind === "resting" && this.#state.most === 1) this.#hold();
 	}
 
+	/** A finger moved. Two of them count together, at the next `frame`: each comes in an event of its own. */
 	move(id: number, at: Point, time: number): void {
 		const finger = this.#fingers.get(id);
 		if (finger === undefined) return;
@@ -79,7 +87,6 @@ export class Trackpad {
 		switch (state.kind) {
 			case "resting":
 				if (apart(finger.from, at) >= SLOP) this.#begin(state);
-				if (this.#state.kind === "two") this.#two(this.#state);
 				return;
 			case "moving":
 				this.#by(finger, at, time);
@@ -87,14 +94,20 @@ export class Trackpad {
 			case "dragging":
 				if (id === state.by) this.#by(finger, at, time);
 				return;
-			case "two":
-				this.#two(state);
-				return;
 		}
 	}
 
+	/** Everything that moved is told: call it once for each picture the page draws, while fingers move. */
+	frame(): void {
+		if (this.#state.kind !== "two" || this.#fingers.size !== 2) return;
+		const act = this.#state.fingers.at(this.#places("at"));
+		if (act !== undefined) this.#act(act);
+	}
+
 	up(id: number, time: number): void {
-		if (!this.#fingers.delete(id)) return;
+		if (!this.#fingers.has(id)) return;
+		this.frame();
+		this.#fingers.delete(id);
 		const state = this.#state;
 		const isLast = this.#fingers.size === 0;
 		if (state.kind === "dragging") {
@@ -105,12 +118,17 @@ export class Trackpad {
 			this.#tap(state, time);
 		}
 		if (state.kind !== "resting") this.#lastTap = undefined;
-		this.#state = isLast ? { kind: "none" } : { kind: "done" };
+		this.#leave();
+		if (isLast) this.#state = { kind: "none" };
+		else if (this.#fingers.size === 1 && (state.kind === "two" || state.kind === "left"))
+			this.#state = { kind: "left" };
+		else this.#state = { kind: "done" };
 	}
 
 	/** The system took the fingers away: what was held is let go. */
 	cancel(): void {
 		if (this.#state.kind === "dragging") this.#act({ do: "release" });
+		this.#leave();
 		this.#fingers.clear();
 		this.#state = { kind: "none" };
 		this.#lastTap = undefined;
@@ -129,7 +147,7 @@ export class Trackpad {
 		// One of them has left already: what is still down moves nothing.
 		if (this.#fingers.size < most) this.#state = { kind: "done" };
 		// From where they came down: what they did until now is a part of it.
-		else if (this.#fingers.size === 2) this.#state = { kind: "two", ...spread(this.#places("from")) };
+		else if (this.#fingers.size === 2) this.#two("from");
 		else if (this.#fingers.size > 2) this.#state = { kind: "done" };
 		else if (again) this.#hold();
 		else this.#state = { kind: "moving" };
@@ -147,19 +165,17 @@ export class Trackpad {
 		this.#act({ do: "by", dx: (at.x - before.at.x) * farther, dy: (at.y - before.at.y) * farther });
 	}
 
-	#two(before: Extract<State, { kind: "two" }>): void {
-		const { middle, distance } = spread(this.#places());
-		const mode = before.mode ?? modeOf(before, { middle, distance });
-		if (mode === undefined) return;
-		if (mode === "zoom") {
-			this.#act({ do: "zoom", from: before.middle, to: middle, scale: distance / before.distance });
-			// The page follows the fingers: they move up to see what is below.
-		} else this.#act({ do: "scroll", dx: before.middle.x - middle.x, dy: before.middle.y - middle.y });
-		this.#state = { kind: "two", middle, distance, mode };
+	/** Two fingers begin, from where they are or came down. */
+	#two(which: "at" | "from"): void {
+		this.#state = { kind: "two", fingers: new TwoFingers(this.#places(which), false) };
+	}
+
+	#leave(): void {
+		if (this.#state.kind === "two" && this.#state.fingers.zooms) this.#act({ do: "leave" });
 	}
 
 	/** Where the two fingers are, or came down. */
-	#places(which: "at" | "from" = "at"): readonly [Point, Point] {
+	#places(which: "at" | "from"): readonly [Point, Point] {
 		const [a, b] = [...this.#fingers.values()] as [Finger, Finger];
 		return [a[which], b[which]];
 	}

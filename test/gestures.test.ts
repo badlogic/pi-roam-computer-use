@@ -1,9 +1,9 @@
 // Fingers become what the person means: a tap, two in a row, a tap held and drawn, a long press, two fingers that scroll
-// or spread; and the zoomed picture stays under the fingers and over its pane.
+// or spread (`two-fingers.test.ts` has more of those).
 
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { type Act, Gestures, keptIn, pinched, UNZOOMED } from "../gestures.ts";
+import { type Act, Gestures } from "../gestures.ts";
 
 let acts: Act[];
 let pans: boolean;
@@ -56,14 +56,20 @@ describe("one finger", () => {
 		assert.deepEqual(acts, [{ do: "right", at: at(10, 10) }]);
 	});
 
-	it("moves the pointer, or the picture where it is zoomed", () => {
+	it("moves the pointer; the picture where it is zoomed, from where it came down", () => {
 		gestures.down(1, at(0, 0), 0);
 		gestures.move(1, at(30, 0));
+		gestures.up(1, at(30, 0), 50);
 		pans = true;
+		gestures.down(1, at(0, 0), 1000);
+		gestures.move(1, at(30, 0));
 		gestures.move(1, at(30, 20));
+		gestures.up(1, at(30, 20), 1100);
 		assert.deepEqual(acts, [
 			{ do: "move", at: at(30, 0) },
-			{ do: "pan", dx: 0, dy: 20 },
+			{ do: "zoom", begins: true, from: at(0, 0), to: at(30, 0), scale: 1 },
+			{ do: "zoom", begins: false, from: at(0, 0), to: at(30, 20), scale: 1 },
+			{ do: "leave" },
 		]);
 	});
 });
@@ -72,51 +78,43 @@ describe("two fingers", () => {
 	const both = (y: number, apart: number) => {
 		gestures.move(1, at(100 - apart, y));
 		gestures.move(2, at(100 + apart, y));
+		gestures.frame();
 	};
-	beforeEach(() => {
+
+	it("scroll the computer, or have the picture at once where it is zoomed", () => {
 		gestures.down(1, at(60, 100), 0);
 		gestures.down(2, at(140, 100), 10);
-	});
-
-	it("scroll the way a page follows them, and never zoom once they scroll", () => {
 		both(80, 40);
-		both(60, 60);
-		const moved = acts.reduce((sum, act) => sum + (act.do === "scroll" ? act.dy : Number.NaN), 0);
-		assert.equal(moved, 40);
-	});
-
-	it("zoom when they spread, and never scroll once they zoom", () => {
-		both(100, 80);
-		both(60, 80);
-		assert.ok(acts.every((act) => act.do === "zoom"));
-		const scale = acts.reduce((product, act) => product * (act.do === "zoom" ? act.scale : 1), 1);
-		assert.ok(Math.abs(scale - 2) < 0.03, String(scale));
-	});
-
-	it("leave no finger behind that clicks", () => {
-		both(80, 40);
+		both(60, 42);
+		assert.deepEqual(
+			acts.map((act) => act.do),
+			["scroll", "scroll"],
+		);
+		gestures.cancel();
 		acts = [];
-		gestures.up(1, at(60, 80), 300);
+		pans = true;
+		gestures.down(1, at(60, 100), 0);
+		gestures.down(2, at(140, 100), 10);
+		both(97, 40);
+		assert.deepEqual(acts, [{ do: "zoom", begins: true, from: at(100, 100), to: at(100, 97), scale: 1 }]);
+	});
+
+	it("leave none behind that does anything, until another joins it", () => {
+		pans = true;
+		gestures.down(1, at(60, 100), 0);
+		gestures.down(2, at(140, 100), 10);
+		both(80, 60);
+		acts = [];
+		gestures.up(1, at(40, 80), 300);
 		gestures.move(2, at(10, 10));
-		gestures.up(2, at(10, 10), 400);
-		assert.deepEqual(acts, []);
-	});
-});
-
-describe("the zoom", () => {
-	const picture = { width: 400, height: 250 };
-	const pane = { width: 400, height: 600 };
-
-	it("keeps what is under the fingers there", () => {
-		const zoom = pinched(UNZOOMED, at(50, 20), at(50, 20), 2);
-		// A point p of the picture shows at p * scale + shift.
-		assert.deepEqual([50 * zoom.scale + zoom.x, 20 * zoom.scale + zoom.y], [50, 20]);
-		assert.deepEqual([zoom.x, zoom.y], [-50, -20]);
-	});
-
-	it("never leaves the pane's edge bare where the picture is larger, centres it where not, and has its limits", () => {
-		assert.deepEqual(keptIn({ scale: 2, x: 900, y: 90 }, picture, pane), { scale: 2, x: 200, y: 0 });
-		assert.deepEqual(keptIn({ scale: 0.4, x: 5, y: 5 }, picture, pane), { scale: 1, x: 0, y: 0 });
-		assert.equal(keptIn({ scale: 99, x: 0, y: 0 }, picture, pane).scale, 8);
+		gestures.frame();
+		assert.deepEqual(acts, [{ do: "leave" }]);
+		gestures.down(3, at(110, 10), 400);
+		gestures.move(3, at(210, 10));
+		gestures.frame();
+		assert.deepEqual(acts.at(-1), { do: "zoom", begins: true, from: at(60, 10), to: at(110, 10), scale: 2 });
+		gestures.up(3, at(210, 10), 500);
+		gestures.up(2, at(10, 10), 510);
+		assert.equal(acts.filter((act) => act.do === "tap").length, 0);
 	});
 });

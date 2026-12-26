@@ -13,9 +13,9 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { type Act, followed, Gestures, keptIn, LONG_MS, type Point, pinched, UNZOOMED, type Zoom } from "./gestures.ts";
+import { type Act, Gestures, LONG_MS, type Point } from "./gestures.ts";
 import styles from "./screen.module.css";
-import { OwnPointer } from "./screen-cursors.tsx";
+import { drawPointer, OwnPointer } from "./screen-cursors.tsx";
 import {
 	forWindows,
 	keyRecord,
@@ -30,6 +30,7 @@ import {
 } from "./screen-input.ts";
 import type { Size } from "./screen-session.ts";
 import { type PadAct, Trackpad } from "./trackpad.ts";
+import { ZoomedPicture } from "./zoomed-picture.ts";
 
 /** Keys held on the page's own key row: added to the next key, letter or click, then let go. */
 export type HeldKeys = { readonly value: number; clear(): void };
@@ -84,23 +85,31 @@ export function ScreenStage({
 	readonly label: string;
 	/** Nobody else controls it: the pointer in the picture is the person's own. */
 	readonly alone: boolean;
-	readonly over: (zoom: number) => ReactNode;
+	readonly over: ReactNode;
 	/** Fingers move the pointer from where it is, instead of pointing where they touch; once the person controls it. */
 	readonly isTrackpad: boolean;
 	/** The computer runs Windows. */
 	readonly windows: boolean;
 }) {
 	const stage = useRef<HTMLDivElement>(null);
-	const [zoom, setZoom] = useState<Zoom>(UNZOOMED);
-	const changed = useEffectEvent(resized);
+	const picture = useRef<HTMLDivElement>(null);
+	// A larger zoom shows more of the picture's pixels: the computer sends them, once it rests.
+	const rested = useEffectEvent(resized);
+	const [zoomed] = useState(
+		() =>
+			new ZoomedPicture(
+				() => (stage.current && picture.current ? { pane: stage.current, picture: picture.current } : undefined),
+				() => rested(),
+			),
+	);
 	useEffect(() => {
-		const observer = new ResizeObserver(() => changed());
+		const observer = new ResizeObserver(() => zoomed.changed());
 		observer.observe(stage.current!);
-		return () => observer.disconnect();
-	}, []);
-	// A larger zoom shows more of the picture's pixels: the computer sends them.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: told at each change of the zoom.
-	useEffect(() => changed(), [zoom.scale]);
+		return () => {
+			observer.disconnect();
+			zoomed.close();
+		};
+	}, [zoomed]);
 
 	const spot = ({ x, y }: Point): Spot => {
 		const box = canvas.current!.getBoundingClientRect();
@@ -119,16 +128,6 @@ export function ScreenStage({
 			input(press(button, true, clicks, spot(at)));
 			input(press(button, false, clicks, spot(at)));
 		});
-	const fromMiddle = ({ x, y }: Point): Point => {
-		const box = stage.current!.getBoundingClientRect();
-		return { x: x - box.left - box.width / 2, y: y - box.top - box.height / 2 };
-	};
-	/** Changes the zoom from what it is by then: fingers move more often than the page draws. */
-	const zoomTo = (next: (before: Zoom) => Zoom) => {
-		const { offsetWidth: width, offsetHeight: height } = canvas.current!;
-		const { clientWidth, clientHeight } = stage.current!;
-		setZoom((before) => keptIn(next(before), { width, height }, { width: clientWidth, height: clientHeight }));
-	};
 	const act = (what: Act) => {
 		switch (what.do) {
 			case "tap":
@@ -143,18 +142,24 @@ export function ScreenStage({
 				return input(press(0, what.do === "down", 1, spot(what.at)));
 			case "scroll":
 				return input(scrollBy(what.dx * pixels(), what.dy * pixels(), spot(what.at)));
-			case "pan":
-				return zoomTo((before) => ({ ...before, x: before.x + what.dx, y: before.y + what.dy }));
-			case "zoom": {
-				const [from, to] = [fromMiddle(what.from), fromMiddle(what.to)];
-				return zoomTo((before) => pinched(before, from, to, what.scale));
-			}
+			case "zoom":
+				return zoomed.pinch(what.begins, what.from, what.to, what.scale);
+			case "leave":
+				return zoomed.leave();
 		}
 	};
 	const middle: Spot = { x: 0.5, y: 0.5 };
 	/** Where the person's pointer is, by the last they did here; drawn while fingers move it. */
 	const pointer = useRef(middle);
-	const [shown, setShown] = useState({ at: middle, holds: false });
+	const [holds, setHolds] = useState(false);
+	const drawnPointer = useRef<HTMLDivElement>(null);
+	/** Puts the person's pointer at `at`, there and here. */
+	const pointTo = (at: Spot) => {
+		pointer.current = at;
+		drawPointer(drawnPointer.current, at);
+		point(at);
+		input(moveTo(at));
+	};
 	const padAct = (what: PadAct) => {
 		switch (what.do) {
 			case "by": {
@@ -162,14 +167,8 @@ export function ScreenStage({
 				const along = (from: number, by: number, length: number) =>
 					Math.min(Math.max(from + by / Math.max(1, length), 0), 1);
 				const { x, y } = pointer.current;
-				const at = { x: along(x, what.dx, box.width), y: along(y, what.dy, box.height) };
-				pointer.current = at;
-				setShown((before) => ({ ...before, at }));
-				point(at);
-				input(moveTo(at));
-				const { offsetWidth: width, offsetHeight: height } = canvas.current!;
-				const pane = { width: stage.current!.clientWidth, height: stage.current!.clientHeight };
-				return setZoom((before) => followed(before, at, { width, height }, pane));
+				pointTo({ x: along(x, what.dx, box.width), y: along(y, what.dy, box.height) });
+				return zoomed.follow(pointer.current);
 			}
 			case "click":
 				return withHeld(() => {
@@ -178,12 +177,20 @@ export function ScreenStage({
 				});
 			case "hold":
 			case "release":
-				setShown((before) => ({ ...before, holds: what.do === "hold" }));
+				setHolds(what.do === "hold");
 				return input(press(0, what.do === "hold", 1, pointer.current));
 			case "scroll":
 				return input(scrollBy(what.dx * pixels(), what.dy * pixels(), pointer.current));
 			case "zoom":
 				return act(what);
+			case "leave": {
+				zoomed.leave();
+				// The picture went on without the pointer: it comes along, or the next move would jump back to it.
+				const { current: before } = pointer;
+				const at = zoomed.inSight(before);
+				if (at.x !== before.x || at.y !== before.y) pointTo(at);
+				return;
+			}
 		}
 	};
 	/** How far the picture scrolls for a pixel of the page: it follows the finger. */
@@ -194,7 +201,7 @@ export function ScreenStage({
 	useEffect(() => {
 		doAct.current = act;
 		doPadAct.current = padAct;
-		doPans.current = () => zoom.scale > 1 || !controls;
+		doPans.current = () => zoomed.zoom.scale > 1 || !controls;
 	});
 	const [gestures] = useState(
 		() =>
@@ -206,14 +213,25 @@ export function ScreenStage({
 	const [pad] = useState(() => new Trackpad((what) => doPadAct.current(what)));
 	/** Whether the fingers down now are the trackpad's: decided by the first, whatever changes meanwhile. */
 	const onPad = useRef(false);
+	const fingersDown = useRef(new Set<number>());
 	const showsPointer = controls && isTrackpad;
 	const pointNowhere = useEffectEvent(() => point(undefined));
 	useEffect(() => {
 		if (!showsPointer) return;
-		setShown({ at: pointer.current, holds: false });
+		setHolds(false);
+		drawPointer(drawnPointer.current, pointer.current);
 		// Fingers that are up point nowhere of their own: the pointer stays where they left it, until it is no longer theirs.
 		return () => pointNowhere();
 	}, [showsPointer]);
+	/** Two fingers move in an event each: what they do is worked out once both are heard, as the page draws. */
+	const drawing = useRef<number>(undefined);
+	const atFrame = () => {
+		drawing.current ??= requestAnimationFrame(() => {
+			drawing.current = undefined;
+			gestures.frame();
+			pad.frame();
+		});
+	};
 	const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const pointed = useRef<ReturnType<typeof setTimeout>>(undefined);
 	/** The mouse's buttons as they were said last, as the browser's bits. */
@@ -226,7 +244,14 @@ export function ScreenStage({
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
 			clearTimeout(pointed.current);
-			if (event.isPrimary) onPad.current = showsPointer;
+			// The first finger on the picture. One that is there still was lost somewhere: with it no two would ever be two.
+			if (event.isPrimary || fingersDown.current.size === 0) {
+				gestures.cancel();
+				pad.cancel();
+				fingersDown.current.clear();
+				onPad.current = showsPointer;
+			}
+			fingersDown.current.add(event.pointerId);
 			const fingers = onPad.current ? pad : gestures;
 			fingers.down(event.pointerId, at, event.timeStamp);
 			resting.current = setTimeout(() => fingers.rested(), LONG_MS);
@@ -259,6 +284,7 @@ export function ScreenStage({
 	};
 	const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
+		if (event.pointerType === "touch") atFrame();
 		if (event.pointerType === "touch" && onPad.current) return pad.move(event.pointerId, at, event.timeStamp);
 		point(spot(at));
 		if (event.pointerType === "touch") gestures.move(event.pointerId, at);
@@ -273,6 +299,7 @@ export function ScreenStage({
 		const at = { x: event.clientX, y: event.clientY };
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
+			fingersDown.current.delete(event.pointerId);
 			if (onPad.current) return pad.up(event.pointerId, event.timeStamp);
 			pointed.current = setTimeout(() => point(undefined), TOUCHED_MS);
 			gestures.up(event.pointerId, at, event.timeStamp);
@@ -285,8 +312,7 @@ export function ScreenStage({
 		event.preventDefault();
 		if (event.ctrlKey) {
 			// A trackpad's pinch comes as a wheel with Ctrl.
-			const at = fromMiddle({ x: event.clientX, y: event.clientY });
-			return zoomTo((before) => pinched(before, at, at, Math.exp(-event.deltaY / 100)));
+			return zoomed.wheel({ x: event.clientX, y: event.clientY }, Math.exp(-event.deltaY / 100));
 		}
 		const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
 		input(scrollBy(event.deltaX * unit, event.deltaY * unit, spot({ x: event.clientX, y: event.clientY })));
@@ -341,6 +367,7 @@ export function ScreenStage({
 				clearTimeout(resting.current);
 				gestures.cancel();
 				pad.cancel();
+				fingersDown.current.clear();
 				buttonsDown.current = 0;
 				input(letGo());
 			}}
@@ -356,16 +383,16 @@ export function ScreenStage({
 		>
 			<div
 				className={styles.picture}
+				ref={picture}
 				style={{
 					// As large as fits the stage both ways: a maximum of its height alone would squash it.
 					width: size === undefined ? "100%" : `min(100cqw, ${(100 * size.width) / size.height}cqh)`,
 					height: size === undefined ? "100%" : `min(100cqh, ${(100 * size.height) / size.width}cqw)`,
-					transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
 				}}
 			>
 				<canvas ref={canvas} />
-				{over(zoom.scale)}
-				{showsPointer ? <OwnPointer {...shown} zoom={zoom.scale} /> : null}
+				{over}
+				{showsPointer ? <OwnPointer element={drawnPointer} holds={holds} /> : null}
 			</div>
 			<textarea
 				aria-label={label}

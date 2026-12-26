@@ -117,6 +117,9 @@ if (news !== undefined) {
 	setInterval(look, 10).unref();
 }
 
+/** How large the page shows the picture. */
+let shownSize = "";
+
 function view(id, { codecs, width, height }) {
 	shown = id;
 	note(`view ${codecs.join(",")} ${width > 0 && height > 0}`);
@@ -245,7 +248,12 @@ process.stdin.on("data", (chunk) => {
 	while (rest.length >= 4 && rest.length >= rest.readUInt32LE(0) + 4) {
 		const length = rest.readUInt32LE(0);
 		if (rest[4] === 9) take(rest.readUInt32LE(5), rest.subarray(9, length + 4));
-		if (rest[4] === 10) note(`drawn ${rest.readUInt32LE(9)} ${rest.readUInt32LE(13)}`);
+		if (rest[4] === 10) {
+			note(`drawn ${rest.readUInt32LE(9)} ${rest.readUInt32LE(13)}`);
+			const size = `size ${rest.readUInt16LE(19)} ${rest.readUInt16LE(21)}`;
+			if (size !== shownSize) note(size);
+			shownSize = size;
+		}
 		if (rest[4] === 2) answer(rest.readUInt32LE(5), JSON.parse(rest.subarray(9, length + 4)));
 		rest = rest.subarray(length + 4);
 	}

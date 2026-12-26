@@ -76,6 +76,9 @@ export const messages = computerPlugin.messages({
 		noScreens: "No remote desktop here yet. An Admin of this place can add one.",
 		whoCan: (names: string) => `No remote desktop here yet. Who can add one: ${names}.`,
 		trackpad: "Trackpad",
+		recordFingers: "Record my fingers for a minute",
+		stopRecording: (events: number) => `Stop (${events})`,
+		copyRecording: "Copy, to send it on",
 		roleWatching: "Watch the remote desktop",
 		roleControlling: "Control the remote desktop",
 		tooOldWindows: (name: string, version: string) =>
@@ -171,6 +174,9 @@ export const messages = computerPlugin.messages({
 		noScreens: "Hier ist noch kein Remote-Desktop. Ein Admin dieses Ortes kann einen hinzufügen.",
 		whoCan: (names: string) => `Hier ist noch kein Remote-Desktop. Hinzufügen kann ihn: ${names}.`,
 		trackpad: "Trackpad",
+		recordFingers: "Meine Finger eine Minute aufzeichnen",
+		stopRecording: (events: number) => `Beenden (${events})`,
+		copyRecording: "Kopieren, zum Weitergeben",
 		roleWatching: "Remote-Desktop sehen",
 		roleControlling: "Remote-Desktop steuern",
 		tooOldWindows: (name: string, version: string) =>

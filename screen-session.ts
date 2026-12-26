@@ -37,6 +37,14 @@ export type ScreenState = {
 	readonly dropped?: { readonly why: Why | "long"; readonly by: string };
 };
 
+/** How the pictures come (`measured`). */
+export type Measured = {
+	readonly pictures: number;
+	readonly bytes: number;
+	readonly answerMs: number;
+	readonly size: Size | undefined;
+};
+
 /** What stands in the way, `code` as the driver's. */
 export type Problem = { readonly code: string; readonly message: string; readonly said?: MessageData };
 
@@ -99,6 +107,7 @@ export class ScreenSession {
 	/** The buttons and keys the person holds, and the timer that says so again and again. */
 	readonly #held = { buttons: new Set<number>(), keys: new Set<number>() };
 	#holding: ReturnType<typeof setInterval> | undefined;
+	#counted = { pictures: 0, bytes: 0 };
 	/** Rises with each asking for control and each loss of it, likewise. */
 	#controlTurn = 0;
 
@@ -133,6 +142,15 @@ export class ScreenSession {
 				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
 			},
 		});
+	}
+
+	/** What came and was drawn since the last time this was asked, and how long the server takes to answer. */
+	async measured(): Promise<Measured> {
+		const { pictures, bytes } = this.#counted;
+		this.#counted = { pictures: 0, bytes: 0 };
+		const asked = performance.now();
+		await this.#link.ask({ do: "ping" });
+		return { pictures, bytes, answerMs: performance.now() - asked, size: this.#state.size };
 	}
 
 	start(): void {
@@ -355,6 +373,8 @@ export class ScreenSession {
 	}
 
 	#take(picture: Coming): void {
+		this.#counted.bytes += picture.body.length;
+		if (picture.kind === "video") this.#counted.pictures++;
 		if (this.#view.kind === "asked") this.#view.early.push(picture);
 		else if (this.#view.kind === "shown" && picture.view === this.#view.number) {
 			void this.#view.player[picture.kind](picture.body);
