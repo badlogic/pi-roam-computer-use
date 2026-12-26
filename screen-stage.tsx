@@ -13,8 +13,9 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { type Act, Gestures, keptIn, LONG_MS, type Point, pinched, UNZOOMED, type Zoom } from "./gestures.ts";
+import { type Act, followed, Gestures, keptIn, LONG_MS, type Point, pinched, UNZOOMED, type Zoom } from "./gestures.ts";
 import styles from "./screen.module.css";
+import { OwnPointer } from "./screen-cursors.tsx";
 import {
 	type KeyLike,
 	keyRecord,
@@ -28,6 +29,7 @@ import {
 	shortcut,
 } from "./screen-input.ts";
 import type { Size } from "./screen-session.ts";
+import { type PadAct, Trackpad } from "./trackpad.ts";
 
 /** Keys held on the page's own key row: added to the next key, letter or click, then let go. */
 export type HeldKeys = { readonly value: number; clear(): void };
@@ -67,6 +69,7 @@ export function ScreenStage({
 	label,
 	alone,
 	over,
+	isTrackpad,
 }: {
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -81,6 +84,8 @@ export function ScreenStage({
 	/** Nobody else controls it: the pointer in the picture is the person's own. */
 	readonly alone: boolean;
 	readonly over: (zoom: number) => ReactNode;
+	/** Fingers move the pointer from where it is, instead of pointing where they touch; once the person controls it. */
+	readonly isTrackpad: boolean;
 }) {
 	const stage = useRef<HTMLDivElement>(null);
 	const [zoom, setZoom] = useState<Zoom>(UNZOOMED);
@@ -143,12 +148,49 @@ export function ScreenStage({
 			}
 		}
 	};
+	const middle: Spot = { x: 0.5, y: 0.5 };
+	/** Where the person's pointer is, by the last they did here; drawn while fingers move it. */
+	const pointer = useRef(middle);
+	const [shown, setShown] = useState({ at: middle, holds: false });
+	const padAct = (what: PadAct) => {
+		switch (what.do) {
+			case "by": {
+				const box = canvas.current!.getBoundingClientRect();
+				const along = (from: number, by: number, length: number) =>
+					Math.min(Math.max(from + by / Math.max(1, length), 0), 1);
+				const { x, y } = pointer.current;
+				const at = { x: along(x, what.dx, box.width), y: along(y, what.dy, box.height) };
+				pointer.current = at;
+				setShown((before) => ({ ...before, at }));
+				point(at);
+				input(moveTo(at));
+				const { offsetWidth: width, offsetHeight: height } = canvas.current!;
+				const pane = { width: stage.current!.clientWidth, height: stage.current!.clientHeight };
+				return setZoom((before) => followed(before, at, { width, height }, pane));
+			}
+			case "click":
+				return withHeld(() => {
+					input(press(what.button, true, what.clicks, pointer.current));
+					input(press(what.button, false, what.clicks, pointer.current));
+				});
+			case "hold":
+			case "release":
+				setShown((before) => ({ ...before, holds: what.do === "hold" }));
+				return input(press(0, what.do === "hold", 1, pointer.current));
+			case "scroll":
+				return input(scrollBy(what.dx * pixels(), what.dy * pixels(), pointer.current));
+			case "zoom":
+				return act(what);
+		}
+	};
 	/** How far the picture scrolls for a pixel of the page: it follows the finger. */
 	const pixels = () => (size === undefined ? 1 : size.width / 2 / canvas.current!.getBoundingClientRect().width);
 	const doAct = useRef(act);
+	const doPadAct = useRef(padAct);
 	const doPans = useRef<() => boolean>(() => false);
 	useEffect(() => {
 		doAct.current = act;
+		doPadAct.current = padAct;
 		doPans.current = () => zoom.scale > 1 || !controls;
 	});
 	const [gestures] = useState(
@@ -158,6 +200,17 @@ export function ScreenStage({
 				() => doPans.current(),
 			),
 	);
+	const [pad] = useState(() => new Trackpad((what) => doPadAct.current(what)));
+	/** Whether the fingers down now are the trackpad's: decided by the first, whatever changes meanwhile. */
+	const onPad = useRef(false);
+	const showsPointer = controls && isTrackpad;
+	const pointNowhere = useEffectEvent(() => point(undefined));
+	useEffect(() => {
+		if (!showsPointer) return;
+		setShown({ at: pointer.current, holds: false });
+		// Fingers that are up point nowhere of their own: the pointer stays where they left it, until it is no longer theirs.
+		return () => pointNowhere();
+	}, [showsPointer]);
 	const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const pointed = useRef<ReturnType<typeof setTimeout>>(undefined);
 	/** The mouse's buttons as they were said last, as the browser's bits. */
@@ -166,15 +219,18 @@ export function ScreenStage({
 
 	const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
-		point(spot(at));
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
 			clearTimeout(pointed.current);
-			gestures.down(event.pointerId, at, event.timeStamp);
-			resting.current = setTimeout(() => gestures.rested(), LONG_MS);
+			if (event.isPrimary) onPad.current = showsPointer;
+			const fingers = onPad.current ? pad : gestures;
+			fingers.down(event.pointerId, at, event.timeStamp);
+			resting.current = setTimeout(() => fingers.rested(), LONG_MS);
+			if (!onPad.current) point(spot(at));
 			return;
 		}
+		point(spot(at));
 		event.preventDefault();
 		field.current?.focus({ preventScroll: true });
 		const { current: last } = lastDown;
@@ -200,9 +256,11 @@ export function ScreenStage({
 	};
 	const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
+		if (event.pointerType === "touch" && onPad.current) return pad.move(event.pointerId, at, event.timeStamp);
 		point(spot(at));
 		if (event.pointerType === "touch") gestures.move(event.pointerId, at);
 		else {
+			pointer.current = spot(at);
 			// A button that went down elsewhere and is dragged in here is no press of the picture.
 			if (buttonsDown.current !== 0) pressed(event);
 			if (controls) input(moveTo(spot(at)));
@@ -212,6 +270,7 @@ export function ScreenStage({
 		const at = { x: event.clientX, y: event.clientY };
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
+			if (onPad.current) return pad.up(event.pointerId, event.timeStamp);
 			pointed.current = setTimeout(() => point(undefined), TOUCHED_MS);
 			gestures.up(event.pointerId, at, event.timeStamp);
 			return;
@@ -277,6 +336,7 @@ export function ScreenStage({
 			onPointerCancel={() => {
 				clearTimeout(resting.current);
 				gestures.cancel();
+				pad.cancel();
 				buttonsDown.current = 0;
 				input(letGo());
 			}}
@@ -301,6 +361,7 @@ export function ScreenStage({
 			>
 				<canvas ref={canvas} />
 				{over(zoom.scale)}
+				{showsPointer ? <OwnPointer {...shown} zoom={zoom.scale} /> : null}
 			</div>
 			<textarea
 				aria-label={label}

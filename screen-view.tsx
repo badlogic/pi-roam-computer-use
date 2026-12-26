@@ -3,10 +3,11 @@
 // that asks for it there.
 
 import { Button } from "@earendil-works/elanor-react";
-import type { Context, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type Context, oneOf, type Static, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import {
 	ErrorLine,
+	plugin,
 	RowHeading,
 	RowList,
 	RowNote,
@@ -15,6 +16,7 @@ import {
 	useHeld,
 	useMessages,
 	useMessageText,
+	usePageSlot,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -23,6 +25,7 @@ import type { ScreenKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ComputerChecks } from "./own.ts";
 import type { Person } from "./people.ts";
+import { computerPlugin } from "./plugin.ts";
 import styles from "./screen.module.css";
 import { Cursors } from "./screen-cursors.tsx";
 import { ALT, CMD, CTRL, pressKey, SHIFT } from "./screen-input.ts";
@@ -31,6 +34,16 @@ import { ScreenStage } from "./screen-stage.tsx";
 
 /** What the view reads of a screen, with Watch. */
 export const SCREEN_READ = ["machine"] as const;
+
+/** What fingers on the picture do: move the pointer from where it is, or point where they touch. */
+const Touching = oneOf("trackpad", "direct");
+type Touching = Static<typeof Touching>;
+
+/** That, as the person chose it on this device. */
+const Touch = plugin(computerPlugin.name).pageSlot<Touching>("touch", {
+	initial: "trackpad",
+	stored: { version: 1, schema: Touching },
+});
 
 /** What a person is told of what was left out. */
 const DROPPED = {
@@ -121,6 +134,7 @@ function OpenScreen({
 	const session = useRef<ScreenSession>(undefined);
 	const [state, setState] = useState<ScreenState>(OPENING);
 	const [keys, setKeys] = useState(0);
+	const [touch, setTouch] = usePageSlot(Touch);
 	const { overlap } = useAction(held);
 	const attach = useEffectEvent((ctx: Context) => held.can.watch!.attach({}, ctx));
 	const runOf = useEffectEvent(() => overlap);
@@ -195,6 +209,7 @@ function OpenScreen({
 					held={{ value: keys, clear: () => setKeys(0) }}
 					alone={!state.people.some((person) => person.controls)}
 					input={input}
+					isTrackpad={touch === "trackpad"}
 					label={t("screenView")}
 					over={(zoom) =>
 						session.current === undefined ? null : (
@@ -235,6 +250,8 @@ function OpenScreen({
 					held={keys}
 					input={input}
 					setHeld={setKeys}
+					setTouch={setTouch}
+					touch={touch}
 					type={(text) => session.current?.type(text)}
 				/>
 			) : null}
@@ -367,12 +384,16 @@ function KeyRow({
 	held,
 	input,
 	setHeld,
+	touch,
+	setTouch,
 	type,
 }: {
 	readonly field: { readonly current: HTMLTextAreaElement | null };
 	readonly held: number;
 	readonly input: (record: Uint8Array) => void;
 	readonly setHeld: (held: number) => void;
+	readonly touch: Touching;
+	readonly setTouch: (touch: Touching) => void;
 	readonly type: (text: string) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -406,6 +427,18 @@ function KeyRow({
 			<button onClick={() => field.current?.focus({ preventScroll: true })} type="button">
 				{t("keyboard")}
 			</button>
+			{/* A screen without fingers has no use for it. */}
+			{matchMedia("(any-pointer: coarse)").matches ? (
+				<button
+					aria-pressed={touch === "trackpad"}
+					data-screen-trackpad=""
+					onClick={() => setTouch(touch === "trackpad" ? "direct" : "trackpad")}
+					type="button"
+					{...stay}
+				>
+					{t("trackpad")}
+				</button>
+			) : null}
 			{KEYS.map(([name, usage]) => (
 				<button key={name} onClick={() => send(usage)} type="button" {...stay}>
 					{name}

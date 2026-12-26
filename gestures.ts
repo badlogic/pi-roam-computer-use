@@ -1,6 +1,6 @@
-// Fingers on a screen's picture: a tap clicks, a tap and a tap held drags, a long press clicks right, two fingers scroll or
-// zoom, one finger moves the zoomed picture, else the pointer. A state machine without a page: it takes fingers and times,
-// and says what to do.
+// Fingers on a screen's picture that point where they touch (`trackpad.ts` is the other way): a tap clicks, a tap and a
+// tap held drags, a long press clicks right, two fingers scroll or zoom, one finger moves the zoomed picture, else the
+// pointer. A state machine without a page: it takes fingers and times, and says what to do.
 
 /** A point on the page, in its pixels. */
 export type Point = { readonly x: number; readonly y: number };
@@ -28,9 +28,23 @@ type State =
 	| { readonly kind: "resting"; readonly start: Point; readonly again: boolean }
 	| { readonly kind: "one"; readonly last: Point }
 	| { readonly kind: "dragging" }
-	| { readonly kind: "two"; readonly middle: Point; readonly distance: number; readonly mode?: "scroll" | "zoom" }
+	| ({ readonly kind: "two" } & Two)
 	// A right click was made, or fingers are leaving: nothing until all are up.
 	| { readonly kind: "done" };
+
+/** Two fingers: the middle of them, how far apart they are, and what they do once that is known. */
+export type Two = { readonly middle: Point; readonly distance: number; readonly mode?: "scroll" | "zoom" };
+
+/** Fingers `a` and `b` as two that begin. */
+export function spread([a, b]: readonly [Point, Point]): Two {
+	return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, apart(a, b)) };
+}
+
+/** What two fingers do that were `before` and are `now`; none while they have hardly moved. */
+export function modeOf(before: Two, now: Two): "scroll" | "zoom" | undefined {
+	if (Math.abs(now.distance / before.distance - 1) > SPREAD) return "zoom";
+	return apart(now.middle, before.middle) > SLOP ? "scroll" : undefined;
+}
 
 /** The fingers down and what they are doing. */
 export class Gestures {
@@ -123,23 +137,18 @@ export class Gestures {
 
 	#two(before: Extract<State, { kind: "two" }>): void {
 		const { middle, distance } = this.#pair();
-		const scale = distance / before.distance;
-		const moved = apart(middle, before.middle);
-		let { mode } = before;
-		if (mode === undefined) {
-			if (Math.abs(scale - 1) > SPREAD) mode = "zoom";
-			else if (moved > SLOP) mode = "scroll";
-			else return;
+		const mode = before.mode ?? modeOf(before, { middle, distance });
+		if (mode === undefined) return;
+		if (mode === "zoom") {
+			this.#act({ do: "zoom", from: before.middle, to: middle, scale: distance / before.distance });
 		}
-		if (mode === "zoom") this.#act({ do: "zoom", from: before.middle, to: middle, scale });
 		// The page follows the fingers: they move up to see what is below.
 		else this.#act({ do: "scroll", at: middle, dx: before.middle.x - middle.x, dy: before.middle.y - middle.y });
 		this.#state = { kind: "two", middle, distance, mode };
 	}
 
-	#pair(): { readonly middle: Point; readonly distance: number } {
-		const [a, b] = [...this.#fingers.values()] as [Point, Point];
-		return { middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, apart(a, b)) };
+	#pair(): Two {
+		return spread([...this.#fingers.values()] as [Point, Point]);
 	}
 
 	/** Where the first finger is. */
@@ -148,7 +157,7 @@ export class Gestures {
 	}
 }
 
-function apart(a: Point, b: Point): number {
+export function apart(a: Point, b: Point): number {
 	return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
@@ -178,4 +187,22 @@ export function pinched(zoom: Zoom, from: Point, to: Point, scale: number): Zoom
 	const next = Math.min(Math.max(zoom.scale * scale, 1), ZOOM_MAX);
 	const grown = next / zoom.scale;
 	return { scale: next, x: to.x - (from.x - zoom.x) * grown, y: to.y - (from.y - zoom.y) * grown };
+}
+
+/** How near the edge of the pane the pointer comes before a zoomed picture moves along, as a part of the pane. */
+const EDGE = 0.15;
+
+/** `zoom` moved just so far that `spot` of `picture` is not at the edge of `pane`: the picture follows the pointer. */
+export function followed(zoom: Zoom, spot: Point, picture: Size, pane: Size): Zoom {
+	const along = (shift: number, at: number, length: number, room: number) => {
+		const from = (at - 0.5) * length * zoom.scale + shift;
+		const most = room * (0.5 - EDGE);
+		return shift + Math.min(Math.max(from, -most), most) - from;
+	};
+	const moved = {
+		scale: zoom.scale,
+		x: along(zoom.x, spot.x, picture.width, pane.width),
+		y: along(zoom.y, spot.y, picture.height, pane.height),
+	};
+	return keptIn(moved, picture, pane);
 }

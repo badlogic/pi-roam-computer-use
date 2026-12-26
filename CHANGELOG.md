@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1]
+
+### Changed
+
+- On a phone the picture of a screen is a trackpad: a finger moves the pointer from where it is, and taps, drags and scrolls
+  there. **Trackpad** below the picture turns it off for this device.
+
 ## [0.2.0]
 
 ### Added

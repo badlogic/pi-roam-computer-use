@@ -104,8 +104,11 @@ whatever is in front there. **Stop** gives them back; a lost connection does too
 
 - Text arrives as you write it, umlauts and emoji too, pasted text as well. A shortcut goes by its letter, on the Mac's own
   keyboard layout. Up to 20,000 bytes go at once, about as many letters. Shortcuts your browser keeps for itself (cmd+W, cmd+T) don't reach the Mac.
-- On a phone: tap to click, tap and hold the second tap to drag, press long for a right click, two fingers to scroll, spread
-  them to zoom, one finger to move the zoomed picture. The row below has Esc, Tab, arrows, ⌘ ⌃ ⌥ ⇧ and the keyboard.
+- On a phone the picture is a trackpad, as in Chrome Remote Desktop: a finger moves the pointer from where it is, wherever
+  it touches. Tap to click, with two fingers for a right click, with three for the middle button. Hold still for a moment,
+  or tap and hold the second tap, to drag. Two fingers scroll, spread they zoom, and the zoomed picture follows the pointer.
+- **Trackpad** in the row below turns that off, for this device: then a tap clicks where it touches, a long press clicks
+  right, and one finger moves the zoomed picture. The row also has the keyboard, Esc, Tab, arrows and ⌘ ⌃ ⌥ ⇧.
 - Watching and controlling are two rights. An Admin has both. Anyone else gets them in **Share** on the screen, under "More
   roles": **Watch the computer's screen** or **Control the computer's screen**; and they need Use of the machine (Editor).
   All of it is checked while the screen is open: take a role away or end the sign-in, and it is over at once. The bar says

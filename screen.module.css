@@ -87,6 +87,18 @@
 	color: #fff;
 	background: var(--colour);
 }
+.own {
+	position: absolute;
+	transform-origin: 0 0;
+	display: flex;
+	pointer-events: none;
+	filter: drop-shadow(0 1px 2px rgb(0 0 0 / 50%));
+}
+.own path {
+	fill: #fff;
+	stroke: #111;
+	stroke-width: 1.1;
+}
 .dropped {
 	position: absolute;
 	inset: auto 12px 14px;

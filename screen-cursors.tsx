@@ -5,6 +5,7 @@ import { type CSSProperties, useSyncExternalStore } from "react";
 import type { Point } from "./own.ts";
 import type { Person } from "./people.ts";
 import styles from "./screen.module.css";
+import type { Spot } from "./screen-input.ts";
 
 /** Colours that stay apart, one after the other for each person: a step around the wheel that meets itself late. */
 const colourOf = (id: number): string => `hsl(${(id * 137) % 360} 75% 42%)`;
@@ -40,4 +41,20 @@ export function Cursors({
 			</div>
 		);
 	});
+}
+
+/** The person's own pointer while fingers move it: large, as a finger never covers it, and larger while it holds. */
+export function OwnPointer({ at, holds, zoom }: { readonly at: Spot; readonly holds: boolean; readonly zoom: number }) {
+	const style: CSSProperties = {
+		left: `${at.x * 100}%`,
+		top: `${at.y * 100}%`,
+		transform: `scale(${(holds ? 1.3 : 1) / zoom})`,
+	};
+	return (
+		<div className={styles.own} data-holds={holds} data-screen-pointer="" style={style}>
+			<svg aria-hidden="true" height="34" viewBox="0 0 14 20" width="24">
+				<path d="M1 1v15l4-3.6L7.6 19l2.6-1.1L7.6 11.6H13z" />
+			</svg>
+		</div>
+	);
 }
