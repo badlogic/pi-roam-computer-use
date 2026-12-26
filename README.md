@@ -16,7 +16,7 @@ Two things for a Mac or a Windows PC that is one of your Pi's machines ([more on
   pictures of it. The pointer stays where it is, nothing comes to the front, and you go on working in your own app.
 - **Remote desktop: you see and control its screen from your Pi**, in a browser on a desktop or a phone, as sharp video.
 
-<img src="docs/1-screen.png" width="640" alt="A session in Pi with a computer's screen beside the chat, in a tab named after the computer">
+<img src="docs/1-screen.png" width="720" alt="A session in Pi with a computer's screen beside the chat, in a tab named after the computer">
 
 ## Before you install it
 
@@ -57,7 +57,7 @@ Then:
 - **Agents** have the tools. Ask one to do something in an app of the computer it works on, or name the computer.
 - **You** open a session, press **+** and then **Remote desktop**, and pick a computer. With one computer it opens at once.
 
-For more than one remote desktop at a time your Pi Roam has to be newer than 1.12: before that, **+** leads to the same tab
+**More than one remote desktop at a time needs a Pi Roam newer than 1.12.** Up to that version **+** leads to the same tab
 each time.
 
 ## Permissions on the Mac

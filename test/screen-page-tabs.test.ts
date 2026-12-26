@@ -3,6 +3,9 @@
 // when all desktops shared one tab is not in the way.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { it } from "node:test";
 import { PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { BROWSER, openScreen, page, shot, showScreen, until } from "./screen-page.ts";
@@ -38,7 +41,12 @@ const picture = () =>
 const inFront = () =>
 	page.browser.evaluate<string>(`document.querySelector('[role="tab"][aria-selected="true"]').textContent`);
 
-it("opens two computers from the list, one tab each, and closes one for good", BROWSER, async () => {
+/** Whether this Pi Roam opens another tab for each pick from "+": 1.12 and older lead to the one there is. */
+const area = createRequire(import.meta.url).resolve("@earendil-works/pi-roam/package.json");
+const HAS_TABS = readFileSync(join(dirname(area), "plugins/coding/area-moves.ts"), "utf8").includes('.tabs === "each"');
+const TWO = HAS_TABS ? BROWSER : { skip: "this Pi Roam opens one tab only" };
+
+it("opens two computers from the list, one tab each, and closes one for good", TWO, async () => {
 	await openScreen(PHONE, undefined, { second: "Windows VM" });
 	const b = page.browser;
 	const start = `location.replace(location.pathname.split("/-/")[0])`;
@@ -57,7 +65,6 @@ it("opens two computers from the list, one tab each, and closes one for good", B
 	await picture();
 	await until(async () => (await inFront()) === "Windows VM", "its name");
 	const both = [...before.filter((title) => title !== "Remote desktop"), "This device", "Windows VM"];
-	console.log(await titles(), before);
 	const own = async () => (await titles()).filter((title) => title !== "Remote desktop");
 	assert.deepEqual(await own(), both);
 	for (const name of ["This device", "Windows VM", "This device", "This device", "Windows VM"]) {
