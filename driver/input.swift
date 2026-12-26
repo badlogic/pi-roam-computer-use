@@ -21,6 +21,7 @@ final class Hands {
 	private let queue = DispatchQueue(label: "input", qos: .userInteractive)
 	private var buttons: Set<UInt8> = []
 	private var keys: Set<CGKeyCode> = []
+	private let releaser = Releaser()
 	private var clicks: UInt8 = 1
 	private var pointer = CGPoint.zero
 	/// Off while the screen is locked: nobody unlocks a Mac through here.
@@ -100,6 +101,7 @@ final class Hands {
 		pointer = at
 		self.clicks = clicks
 		if down { buttons.insert(button) } else { buttons.remove(button) }
+		releaser.holds(buttons: buttons, keys: keys, at: pointer)
 		let types: [(CGEventType, CGEventType)] = [
 			(.leftMouseDown, .leftMouseUp), (.rightMouseDown, .rightMouseUp), (.otherMouseDown, .otherMouseUp),
 		]
@@ -127,6 +129,7 @@ final class Hands {
 	private func key(_ code: CGKeyCode, down: Bool, _ flags: CGEventFlags) {
 		guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
 		if down { keys.insert(code) } else { keys.remove(code) }
+		releaser.holds(buttons: buttons, keys: keys, at: pointer)
 		event.flags = event.flags.union(flags)
 		post(event)
 	}
@@ -166,14 +169,19 @@ final class Hands {
 		for code in keys { key(code, down: false, []) }
 	}
 
-	private func post(_ event: CGEvent) {
-		if let dryRun {
-			dryRun(event)
-		} else {
-			event.post(tap: .cghidEventTap)
-		}
+	private func post(_ event: CGEvent) { postInput(event) }
+}
+
+/// Gives `event` to the Mac as its own mouse's or keyboard's.
+func postInput(_ event: CGEvent) {
+	if let dryRun {
+		dryRun(event)
+	} else {
+		event.post(tap: .cghidEventTap)
 	}
 }
+
+var isDryRun: Bool { dryRun != nil }
 
 /// For tests: says what would have been posted instead of posting it (`COMPUTER_USE_DRY_INPUT=1`).
 private let dryRun: ((CGEvent) -> Void)? = getenv("COMPUTER_USE_DRY_INPUT") == nil
@@ -196,7 +204,10 @@ private let dryRun: ((CGEvent) -> Void)? = getenv("COMPUTER_USE_DRY_INPUT") == n
 			fields["key"] = event.getIntegerValueField(.keyboardEventKeycode)
 			fields["text"] = String(utf16CodeUnits: units, count: length)
 		}
-		output.send(.event, 0, ["posted": fields])
+		// To the log: the second process (`release.swift`) has no other way to be heard.
+		guard let line = try? JSONSerialization.data(withJSONObject: ["posted": fields], options: .sortedKeys) else { return }
+		let text = String(decoding: line, as: UTF8.self) + "\n"
+		_ = Darwin.write(STDERR_FILENO, text, text.utf8.count)
 	}
 
 private func flags(_ modifiers: UInt8) -> CGEventFlags {

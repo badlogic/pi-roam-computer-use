@@ -37,8 +37,12 @@ const macos: System = {
 	has: async (env, path, hash, context) =>
 		(await run(env, ["/usr/bin/shasum", "-a", "256", path], context)).out.startsWith(hash),
 	place: async (env, from, path, hash, context) => {
-		const script =
-			'test "$(/usr/bin/shasum -a 256 "$1" | cut -d " " -f 1)" = "$3" && chmod 755 "$1" && mv -f "$1" "$2"';
+		// Then what is left of others: drivers of other versions and copies cut off halfway, once a day old (another Pi may
+		// be putting its own there now).
+		const script = `test "$(/usr/bin/shasum -a 256 "$1" | cut -d " " -f 1)" = "$3" && chmod 755 "$1" && mv -f "$1" "$2" || exit 1
+folder=$(dirname "$2")
+find "$(dirname "$folder")" -mindepth 1 -maxdepth 1 -type d ! -name "$3" -mtime +0 -exec rm -rf {} + || true
+find "$folder" -type f ! -name "$(basename "$2")" -mtime +0 -exec rm -f {} + || true`;
 		const { code, out } = await run(env, ["/bin/sh", "-c", script, "sh", from, path, hash], context);
 		if (code !== 0) throw new Error(`the driver could not be put on the Mac: ${out || "its copy is damaged"}`);
 	},

@@ -8,6 +8,7 @@ import Cocoa
 /// Answers `request`: what it did or found, or a thrown `Failure`.
 func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 	switch request.do {
+	case "ping": return Answer([:])
 	case "status": return Answer(status())
 	case "permissions": return Answer(requestPermissions(settings: request.settings ?? false))
 	case "apps": return Answer(try apps(request))
@@ -23,6 +24,19 @@ func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 	case "unview": return Answer(stopView(request))
 	default: throw Failure("bad_request", "unknown request \(request.do)")
 	}
+}
+
+/// How long nothing may be heard. A server with a use for the driver says something every two minutes.
+private let mostSilence = Double(getenv("COMPUTER_USE_SILENCE").flatMap { String(cString: $0) } ?? "") ?? 600
+private var heard = Date()
+
+/// Ends the driver: what a viewer held is let go, and an action under way finishes, so that no menu of it stays open.
+func end() {
+	endViews()
+	let done = DispatchSemaphore(value: 0)
+	work.async { done.signal() }
+	_ = done.wait(timeout: .now() + 4)
+	exit(0)
 }
 
 /// Runs requests in their order.
@@ -44,6 +58,7 @@ if CommandLine.arguments.contains("permissions") {
 	print(String(decoding: try JSONSerialization.data(withJSONObject: status()), as: UTF8.self))
 	exit(0)
 }
+if CommandLine.arguments.contains("release") { releaseWhenOver() }
 // A write after the reader is gone fails instead of ending the process halfway.
 signal(SIGPIPE, SIG_IGN)
 // The window server is not there for a program until it asked once.
@@ -53,6 +68,7 @@ output.start()
 output.send(.hello, 0, ["protocol": protocolVersion, "version": driverVersion, "system": "macos", "pid": Int(getpid())])
 Thread.detachNewThread {
 	readFrames { kind, id, body in
+		heard = Date()
 		switch Kind(rawValue: kind) {
 		case .request: work.async { autoreleasepool { reply(id, body) } }
 		case .input: view(id)?.hands.take(body)
@@ -60,8 +76,10 @@ Thread.detachNewThread {
 		default: break
 		}
 	}
-	// Whoever started the helper is gone: what a viewer held is let go first.
-	endViews()
-	exit(0)
+	end()
+}
+// A server that hangs neither speaks nor closes: nothing runs on for it.
+Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
+	if Date().timeIntervalSince(heard) > mostSilence { Thread.detachNewThread(end) }
 }
 RunLoop.main.run()

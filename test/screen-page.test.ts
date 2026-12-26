@@ -201,6 +201,15 @@ it(
 	},
 );
 
+it("stops the driver's pictures and lets everything go when the tab closes", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	await page.browser.click("[data-screen-control]");
+	await page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
+	await page.browser.open("about:blank");
+	await until(async () => (await log()).includes("unview"), "the stream's end");
+});
+
 it("shows who controls it, and ends for a person at once when their right goes", BROWSER, async () => {
 	const screen = await openScreen(DESKTOP);
 	await showScreen();

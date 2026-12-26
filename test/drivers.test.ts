@@ -3,7 +3,7 @@
 // this one, saying it is a Mac; the driver is the stand-in.
 
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -104,6 +104,19 @@ describe("the driver", () => {
 		await writeFile(file, "#!/bin/sh\nexit 1\n");
 		await drivers.driver(mac(), "mac", context);
 		assert.deepEqual(await readFile(file), await readFile(STAND_IN));
+	});
+
+	it("removes drivers of other versions and half copies that are a day old, and leaves newer ones", async () => {
+		const kept = join(home, "Library/Caches/badlogic.mac-cu");
+		const old = new Date(Date.now() - 3 * 24 * 3_600_000);
+		for (const name of ["old", "new"]) {
+			await mkdir(join(kept, name), { recursive: true });
+			await writeFile(join(kept, name, "computer-use-driver"), name);
+		}
+		await utimes(join(kept, "old"), old, old);
+		await drivers.driver(mac(), "mac", context);
+		const names = await readdir(kept);
+		assert.deepEqual([names.length, names.includes("old"), names.includes("new")], [2, false, true]);
 	});
 
 	it("answers with a picture's bytes, and refuses with everything it said", async () => {

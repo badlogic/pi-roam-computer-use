@@ -17,7 +17,9 @@ Both ways, one after the other, all numbers little endian:
 
 A message longer than 64 KiB goes in pieces of 64 KiB. Pieces of different messages may be mixed, so a click never waits
 for a picture. Order holds within one kind and id. A frame outside the bounds ends the connection. Logs go to standard
-error. The driver ends when its input ends.
+error. When its input ends the driver lets go of what a viewer holds down, finishes the action under way, closes a menu it
+opened, and ends. What is held down is let go even when the driver is killed. It also ends itself when it hears nothing at
+all for ten minutes: a plugin with a use for it sends `ping` every two.
 
 | Kind | From | Body |
 | --- | --- | --- |
@@ -43,6 +45,7 @@ id) and optionally `window` (its number, or a part of its title; left out: the a
 
 | `do` | Takes | Answers |
 | --- | --- | --- |
+| `ping` | | `{}` |
 | `status` | | `{ system, osVersion, locked, permissions: [{ id, name, granted }], holder?: { name, path } }` and more a system has to say (`private` on macOS) |
 | `permissions` | `settings?` | brings up the system's own prompts for what is missing, with `settings` also its settings page; answers as `status` |
 | `apps` | `app?` | `{ apps: [{ app, bundle, pid, inFront, windows: [{ window, title, at, onScreen }] }] }` |

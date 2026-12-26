@@ -457,13 +457,17 @@ private func png(_ picture: CVPixelBuffer, _ part: CGRect) -> Data? {
 	defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
 	guard let base = CVPixelBufferGetBaseAddress(picture) else { return nil }
 	let stride = CVPixelBufferGetBytesPerRow(picture)
-	let start = base + Int(part.minY) * stride + Int(part.minX) * 4
-	let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-	guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-		let context = CGContext(
-			data: start, width: Int(part.width), height: Int(part.height), bitsPerComponent: 8, bytesPerRow: stride,
-			space: space, bitmapInfo: info),
-		let image = context.makeImage()
+	let (left, top, width, height) = (Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))
+	// Row by row: an image over the picture's own memory would reach past its end at the last row.
+	var pixels = Data(capacity: width * height * 4)
+	for row in top..<top + height {
+		pixels.append((base + row * stride + left * 4).assumingMemoryBound(to: UInt8.self), count: width * 4)
+	}
+	let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+	guard let space = CGColorSpace(name: CGColorSpace.sRGB), let source = CGDataProvider(data: pixels as CFData),
+		let image = CGImage(
+			width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
+			bitmapInfo: info, provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
 	else { return nil }
 	return try? png(image)
 }

@@ -81,14 +81,15 @@ enum References {
 	private static var names: [Key: String] = [:]
 	private static var elements: [String: (element: AXUIElement, pid: pid_t)] = [:]
 	private static var last = 0
-	/// More than any window shows. Past it the names start over, and an old one reads as gone.
-	private static let most = 50_000
+	/// More than any window shows. Past it the older half is forgotten, and reads as gone.
+	private static let most = 20_000
 
 	static func of(_ element: AXUIElement, pid: pid_t) -> String {
 		if let name = names[Key(element: element)] { return name }
 		if names.count >= most {
-			names.removeAll()
-			elements.removeAll()
+			let from = last - most / 2
+			names = names.filter { Int($0.value.dropFirst())! > from }
+			elements = elements.filter { Int($0.key.dropFirst())! > from }
 		}
 		last += 1
 		let name = "e\(last)"

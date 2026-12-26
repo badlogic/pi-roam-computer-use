@@ -3,7 +3,7 @@
 // "latest". For development an environment variable names a local file in its place (`MAC_CU_DRIVER_MACOS`).
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SystemName } from "./systems.ts";
 
@@ -65,8 +65,13 @@ export class DriverFiles {
 		}
 	}
 
+	/** Whether file `name` of the folder is a driver pinned now. */
+	#pinned(name: string): boolean {
+		return Object.values(this.#pins).some((pin) => name === fileOf(pin));
+	}
+
 	async #load(pin: DriverPin): Promise<Uint8Array> {
-		const kept = join(this.#folder, `${pin.asset}-${pin.sha256}`);
+		const kept = join(this.#folder, fileOf(pin));
 		const known = await readFile(kept).catch(() => undefined);
 		if (known !== undefined) {
 			if (sha256(known) === pin.sha256) return known;
@@ -84,8 +89,17 @@ export class DriverFiles {
 		const part = `${kept}.${crypto.randomUUID()}`;
 		await writeFile(part, bytes);
 		await rename(part, kept);
+		// The drivers of versions before, and downloads cut off halfway.
+		for (const name of await readdir(this.#folder)) {
+			if (!this.#pinned(name)) await rm(join(this.#folder, name), { force: true });
+		}
 		return bytes;
 	}
+}
+
+/** The name a pinned driver is kept under. */
+function fileOf(pin: DriverPin): string {
+	return `${pin.asset}-${pin.sha256}`;
 }
 
 /** The local driver a developer names for `system`, if any. */

@@ -10,7 +10,10 @@ import { Decoder, encode, frameHead, KIND, type Message, PROTOCOL } from "./prot
 /** A program running on a machine: bytes in, bytes out. */
 export type Program = {
 	write(bytes: Uint8Array): void;
-	close(): void;
+	/** Ends its input: it finishes what it does and ends itself. */
+	closeInput(): void;
+	/** Ends it at once. */
+	kill(): void;
 	/** Resolves or rejects once it ended. */
 	readonly exited: Promise<unknown>;
 };
@@ -28,7 +31,15 @@ export async function startProgram(
 	output: ProgramOutput,
 ): Promise<Program> {
 	const { env } = host;
-	if (env instanceof RemoteExecutionEnv) return openProcess(env.connection, { cwd: host.home, argv, ...output });
+	if (env instanceof RemoteExecutionEnv) {
+		const remote = await openProcess(env.connection, { cwd: host.home, argv, ...output });
+		return {
+			write: (bytes) => remote.write(bytes),
+			closeInput: () => remote.closeStdin(),
+			kill: () => remote.close(),
+			exited: remote.exited,
+		};
+	}
 	if (env instanceof NodeExecutionEnv) return startHere(host.home, argv, output);
 	throw new Error("this kind of machine offers no way to start a program with binary input and output");
 }
@@ -48,7 +59,12 @@ function startHere(cwd: string, argv: readonly string[], output: ProgramOutput):
 	return new Promise((resolve, reject) => {
 		child.once("error", reject);
 		child.once("spawn", () =>
-			resolve({ write: (bytes) => void child.stdin.write(bytes), close: () => void child.kill(), exited }),
+			resolve({
+				write: (bytes) => void child.stdin.write(bytes),
+				closeInput: () => void child.stdin.end(),
+				kill: () => void child.kill("SIGKILL"),
+				exited,
+			}),
 		);
 	});
 }
@@ -239,9 +255,21 @@ export class Driver {
 		for (const waiting of [...this.#waiting.values()]) waiting.reject(error);
 		for (const { onEnd } of this.#streams.values()) onEnd(why);
 		this.#streams.clear();
-		this.#program?.close();
+		if (this.#program !== undefined) stop(this.#program);
 		this.#ended.resolve();
 	}
+}
+
+/** How long a driver may take to finish what it does once it is told to end. */
+const FINISH_MS = 6000;
+
+/** Lets `program` end itself, and ends it when it does not. */
+function stop(program: Program): void {
+	program.closeInput();
+	const timer = setTimeout(() => program.kill(), FINISH_MS);
+	timer.unref?.();
+	const over = () => clearTimeout(timer);
+	program.exited.then(over, over);
 }
 
 /** A JSON body: an object, by the protocol. */

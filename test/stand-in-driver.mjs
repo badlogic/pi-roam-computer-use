@@ -92,6 +92,8 @@ function answer(id, request) {
 		return send(3, id, json({}));
 	}
 	switch (request.do) {
+		case "ping":
+			return send(3, id, json({}));
 		case "status":
 			return send(3, id, json(seen));
 		case "permissions":

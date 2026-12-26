@@ -47,6 +47,12 @@ it("downloads the pinned release once for uses at once, and keeps it for the nex
 	assert.equal(asked.length, 1);
 });
 
+it("keeps the pinned driver alone: one of a version before goes once the new one is there", async () => {
+	await writeFile(join(folder, "driver-macos-of-before"), "old");
+	await new DriverFiles(folder, { macos: pin }, releases).file("macos");
+	assert.deepEqual(await readdir(folder), [`driver-macos-${pin.sha256}`]);
+});
+
 it("throws a download with another hash away and says so", async () => {
 	answer.body = Buffer.from("something else");
 	await assert.rejects(new DriverFiles(folder, { macos: pin }, releases).file("macos"), /is not the one this plugin/);

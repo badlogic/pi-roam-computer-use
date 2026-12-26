@@ -1,0 +1,167 @@
+# Computer use
+
+Two things for a Mac that is one of your Pi's machines:
+
+- **Agents work with its apps in the background.** They read a window, press its buttons, type into its fields and take
+  pictures of it. The pointer stays where it is, nothing comes to the front, and you go on working in your own app.
+- **You see and control its screen from your Pi**, in a browser on a desktop or a phone, as sharp video.
+
+Neither gives the other, and nobody has either until an Admin adds it.
+
+<img src="docs/1-screen.png" width="640" alt="A computer's screen in Pi, controlled: the picture, and below it the keys a phone's keyboard lacks">
+
+## Install
+
+```sh
+pi-roam plugin install git:github.com/badlogic/pi-roam-mac-cu
+```
+
+or **Add plugin** on the Plugins page with `git:github.com/badlogic/pi-roam-mac-cu`. It needs Pi Roam 1.11 or newer.
+Nothing is installed on the Mac by hand: it has to be a machine of your Pi (This device, a Radius machine or an SSH host).
+At the first use the Pi's server downloads the driver from this repository's releases, checks it, and puts it on the Mac.
+
+Then add what you want, as an Admin of a place (a project, or Global for all of them):
+
+- **New, Computer use tools**: agents at and below that place get the tools, one switch for each.
+- **New, Computer screen**: opens the screen; choose the Mac in it. In a session it is also a pane: **+**, Computer screen.
+
+## Permissions on the Mac
+
+macOS asks once, and only someone at that Mac can say yes, in **System Settings > Privacy & Security**:
+
+| Permission | For |
+| --- | --- |
+| Accessibility | reading and operating apps, controlling the screen |
+| Screen & System Audio Recording | pictures of windows, seeing the screen |
+
+They belong to the program that runs commands there for your Pi, not to this plugin: **pi-env** for a Radius machine
+or an SSH host, the app or terminal Pi was started from for This device. The computer use tools' Settings list your machines: press
+**Check** to see what is missing, **Ask on that computer** to bring up macOS's own prompt and the right page there. The row
+changes by itself once it is granted. The screen shows the same row when something is missing.
+
+Updating the driver changes nothing about the permissions. Updating pi-env may: it carries no signature that macOS could
+recognize it by, so expect macOS to ask again.
+
+## The agents' tools
+
+Behind code mode, `badlogic__mac_cu__tools__<verb>`, on the machine the conversation works on or the one named by `machine`:
+
+| Tool | Does |
+| --- | --- |
+| `status` | which permissions are missing, whether the screen is locked |
+| `apps` | the running apps and their windows |
+| `tree` | what a window shows: role, label, value, place and states of its elements |
+| `screenshot` | a picture of one window, also while others cover it; never the whole screen |
+| `press` | presses an element, a menu bar item (`menu: "File > Save"`), or takes an item of the menu it opens (`choose`) |
+| `type` | types into a field, or replaces its text |
+| `key` | a key with modifiers; a shortcut with cmd presses its menu item |
+| `click` | a click at a point, for what has no element |
+| `scroll`, `close_menu` | |
+
+```js
+const mac = tools.badlogic.mac_cu.tools;
+const { elements } = await mac.tree({ app: "Notes", role: "TextArea" });
+const done = await mac.type({ app: "Notes", role: "TextArea", text: "Call the dentist", see: "screenshot" });
+image(done.screenshot);
+```
+
+Elements are named by what a person reads on them; no tree is needed first. Several that fit are answered as candidates.
+Every action says who was in front, who had the keyboard, where the pointer was and the order of the windows, before and
+after, and fails if it changed them.
+
+## How it stays in the background
+
+It asks the app itself, through macOS's accessibility interface: press this button, set this field. Keys and scrolling go to
+that one app's process. What can't be done quietly is refused until the agent says `mayDisturb: true`:
+
+- **A click** can bring the app's window above yours.
+- **A native menu or select** takes your keyboard while it is open. It is opened in a pause of your typing, its item is
+  taken at once, and it is closed: about 0.4 seconds, 0.05 when only its items are read. One that opens unasked is closed
+  again. Menus a web page draws itself leave the keyboard alone, and menu bar items are pressed without opening the menu.
+
+An app you have in front is left alone.
+
+## The screen
+
+It opens watching. **Control** gives you its mouse and keyboard, for real: the pointer moves, and what you type goes to
+whatever is in front there. **Stop** gives them back; a lost connection does too, and whatever you held down is let go.
+
+- Text arrives as you write it, umlauts and emoji too, pasted text as well. A shortcut goes by its letter, on the Mac's own
+  keyboard layout. Shortcuts your browser keeps for itself (cmd+W, cmd+T) don't reach the Mac.
+- On a phone: tap to click, tap and hold the second tap to drag, press long for a right click, two fingers to scroll, spread
+  them to zoom, one finger to move the zoomed picture. The row below has Esc, Tab, arrows, ⌘ ⌃ ⌥ ⇧ and the keyboard.
+- Watching and controlling are two rights, both an Admin's unless you give them to someone (**Share**), and both need Use of
+  the machine. They are checked while the screen is open: take one away and it ends at once. The bar says who else is there.
+- macOS shows its own recording sign on that Mac all the while.
+
+<img src="docs/2-phone.png" width="260" alt="The screen on a phone, zoomed in">
+
+The video is encoded by the Mac's hardware (HEVC, or H.264 where the browser lacks it) and decoded by the browser
+(WebCodecs: a current Chrome, Edge, Safari or Firefox over https or on localhost; without it there is no picture). Only what
+changed is sent, and what has been still for a quarter of a second follows without loss, so small text stays sharp.
+
+Measured on an M5 Max, from the change on the screen to the picture's arrival on the same Mac (your network comes on top):
+
+| | Pictures a second | Data | Delay |
+| --- | --- | --- | --- |
+| nothing moves | 0 | 0 | |
+| typing, 1680 by 2000 | 8 | 1.4 Mbit/s and stills | 10 ms |
+| scrolling text, 1680 by 2000 | 50 | 5.2 Mbit/s | 9 ms |
+| a whole 3456 by 2234 screen with some movement | 26 | 1 Mbit/s and stills | 19 ms |
+
+The driver took 5 to 9 % of one processor core meanwhile.
+
+## What it can't do
+
+- **Tested on macOS 26.4 on Apple silicon only.** It is built for macOS 14 and newer; the Intel half ran under Rosetta, not
+  on an Intel Mac. It uses functions of macOS that Apple does not document, so any macOS update may break parts of it.
+- **Shortcuts for the front window** (cmd+S, cmd+B) are disabled by most apps while they are behind. Setting a field's text
+  works, saving a document may not.
+- **A window that was never in front** may take no keys, Electron apps' above all. Replacing a field's text works there.
+- **A key an app has no use for makes the Mac beep.** Where nothing takes keys, none is sent.
+- **Hovering** does nothing in the background, so there is no tool for it.
+- **Electron apps** say what is in their windows only after they are asked; the driver asks, and they stay a little slower
+  until they are restarted. Chrome's pages are not read.
+- **Minimized windows and other desktops** can't be clicked, and macOS often gives no picture of them.
+- **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
+  video and password fields that keep other programs' keys out were not tried.
+- No sound, no files, no second person's pointer. Windows and Linux have no driver.
+
+## Before you add it
+
+- **Whoever can write to an agent with these tools can operate that Mac's apps as its user**, with everything that user is
+  signed in to. Sharing the place shares that. An agent with a shell on that Mac could do the same.
+- **What is on a screen is untrusted.** A web page or a mail can hold text written for the agent. The tools tell it not to
+  follow any; that is advice, not a wall. Give it what the task needs.
+- A screenshot stays in the conversation, for everyone who may read it.
+
+## What is left on the Mac
+
+One file: the driver, in `~/Library/Caches/badlogic.mac-cu/`. A new version replaces it, and older ones go after a day. The
+driver runs only while it is used: it ends five minutes after the last use, at once when your Pi stops, the plugin is
+reloaded or the connection closes, and within a minute when the connection dies without a word. Nothing it held stays held.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run check
+npm test
+CHROMIUM_BIN=<a Chromium that decodes H.264> npm test   # the screen in a real browser too
+```
+
+The driver is Swift, in `driver/`; [docs/protocol.md](docs/protocol.md) says how the plugin talks to it. On a Mac with
+Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
+build, start Pi with `MAC_CU_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
+
+### Release a driver
+
+The plugin runs exactly the driver `driver.json` names, by version and SHA-256.
+
+1. Raise `driverVersion` in `driver/wire.swift` (`driver-v2`) and commit.
+2. `git tag driver-v2 && git push origin driver-v2`: the Driver workflow builds, checks and publishes it.
+3. Put the tag and the SHA-256 from the release into `driver.json`, and commit.
+
+## License
+
+[MIT](LICENSE)

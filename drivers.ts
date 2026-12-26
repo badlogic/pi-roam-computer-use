@@ -12,12 +12,17 @@ import { findSystem, install, run, type System, type SystemFound } from "./syste
 /** How long a driver runs on without a use. */
 export const IDLE_MS = 5 * 60_000;
 
+/** How often a driver in use hears something, whatever else is said. A driver ends itself after ten minutes of silence. */
+const WORD_MS = 2 * 60_000;
+
 /** A machine's connection: what it is, and its driver. */
 type Machine = {
 	found?: Promise<SystemFound>;
 	starting?: Promise<Driver>;
 	/** Uses under way that keep the driver running: the views. */
 	uses: number;
+	/** While there are any, the driver hears from here: one that hears nothing for long ends itself. */
+	word?: ReturnType<typeof setInterval>;
 	idle?: ReturnType<typeof setTimeout>;
 };
 
@@ -64,11 +69,16 @@ export class Drivers {
 		const machine = this.#machine(host);
 		machine.uses++;
 		this.#rest(machine);
+		machine.word ??= setInterval(() => void this.#sayWord(machine), WORD_MS).unref();
 		let released = false;
 		return () => {
 			if (released) return;
 			released = true;
 			machine.uses--;
+			if (machine.uses === 0) {
+				clearInterval(machine.word);
+				machine.word = undefined;
+			}
 			this.#rest(machine);
 		};
 	}
@@ -119,6 +129,11 @@ export class Drivers {
 			(await machine.starting?.catch(() => undefined))?.close();
 		}, this.#idleMs);
 		machine.idle.unref();
+	}
+
+	async #sayWord(machine: Machine): Promise<void> {
+		const driver = await machine.starting?.catch(() => undefined);
+		await driver?.ask({ do: "ping" }, BACKGROUND_CONTEXT).catch(() => {});
 	}
 
 	async #installed(
