@@ -2,10 +2,12 @@
 // spoken to in frames (`protocol.ts`). Requests are answered by id; a stream's messages go to its listener.
 
 import { spawn } from "node:child_process";
-import { type Context, invalid } from "@earendil-works/pi-roam/v1";
+import { type Context, invalid, type MessageData } from "@earendil-works/pi-roam/v1";
 import { NodeExecutionEnv, openProcess, RemoteExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
+import { messages } from "./messages.ts";
 import { Decoder, encode, frameHead, KIND, type Message, PROTOCOL } from "./protocol.ts";
+import { SaidError } from "./said-error.ts";
 
 /** A program running on a machine: bytes in, bytes out. */
 export type Program = {
@@ -113,12 +115,15 @@ export class Driver {
 	#last = 0;
 	#log = "";
 	#over = false;
+	readonly #answerMs: number;
 
-	private constructor() {}
+	private constructor(answerMs: number) {
+		this.#answerMs = answerMs;
+	}
 
-	/** Starts the driver with `start` and waits for its hello. */
-	static async start(start: (output: ProgramOutput) => Promise<Program>): Promise<Driver> {
-		const driver = new Driver();
+	/** Starts the driver with `start` and waits for its hello; `answerMs` is another limit in tests. */
+	static async start(start: (output: ProgramOutput) => Promise<Program>, answerMs = ANSWER_MS): Promise<Driver> {
+		const driver = new Driver(answerMs);
 		driver.#hello.promise.catch(() => {});
 		const decoder = new Decoder(
 			(message) => driver.#take(message),
@@ -152,9 +157,13 @@ export class Driver {
 		return this.#ended.promise;
 	}
 
-	/** Asks it `request`; rejects with its `DriverFailure`, or once it ended. A caller giving up only stops waiting. */
+	/**
+	 * Asks it `request`; rejects with its `DriverFailure`, or once it ended. A caller giving up, or no answer in time,
+	 * takes the request back: it does not begin any more, or stops halfway.
+	 */
 	ask(request: object, context: Context): Promise<DriverAnswer> {
-		return this.#ask(++this.#last, request, context);
+		const id = ++this.#last;
+		return this.#ask(id, request, context, () => this.tell({ do: "cancel", request: id }));
 	}
 
 	/** Starts the stream `request` asks for: its id, by which `listener` gets its frames, and the driver's answer. */
@@ -165,19 +174,25 @@ export class Driver {
 	): { readonly id: number; readonly answer: Promise<DriverAnswer> } {
 		const id = ++this.#last;
 		this.#streams.set(id, listener);
-		const answer = this.#ask(id, request, context);
-		answer.catch(() => this.#streams.delete(id));
+		// Whatever kept it from starting, the driver hears that nobody wants it: it may start late.
+		const answer = this.#ask(id, request, context, () => {});
+		answer.catch(() => this.endStream(id));
 		return { id, answer };
 	}
 
 	/** Ends stream `id`: nothing more of it reaches its listener. */
 	endStream(id: number): void {
-		if (!this.#streams.delete(id)) return;
-		this.send(KIND.request, ++this.#last, new TextEncoder().encode(JSON.stringify({ do: "unview", stream: id })));
+		if (this.#streams.delete(id)) this.tell({ do: "unview", stream: id });
 	}
 
-	#ask(id: number, request: object, context: Context): Promise<DriverAnswer> {
-		context.abortSignal?.throwIfAborted();
+	/** Tells it `request`, whose answer nobody waits for. */
+	tell(request: object): void {
+		this.send(KIND.request, ++this.#last, new TextEncoder().encode(JSON.stringify(request)));
+	}
+
+	/** Asks `request` as `id`; `takeBack` is called when its answer is no longer waited for. */
+	#ask(id: number, request: object, context: Context, takeBack: () => void): Promise<DriverAnswer> {
+		if (context.abortSignal?.aborted === true) return Promise.reject(context.abortSignal.reason);
 		if (this.#over) return Promise.reject(new Error("the driver ended: try again"));
 		return new Promise((resolve, reject) => {
 			const settle = (act: () => void) => {
@@ -186,11 +201,14 @@ export class Driver {
 				this.#waiting.delete(id);
 				act();
 			};
-			const aborted = () => settle(() => reject(context.abortSignal?.reason));
-			const timer = setTimeout(
-				() => settle(() => reject(new Error("the computer did not answer in time"))),
-				ANSWER_MS,
-			);
+			const givenUp = (why: unknown) =>
+				settle(() => {
+					takeBack();
+					reject(why);
+				});
+			const aborted = () => givenUp(context.abortSignal?.reason);
+			const late = () => givenUp(new SaidError("the computer did not answer in time", messages.message("noAnswer")));
+			const timer = setTimeout(late, this.#answerMs);
 			context.abortSignal?.addEventListener("abort", aborted, { once: true });
 			this.#waiting.set(id, {
 				resolve: (answer) => settle(() => resolve(answer)),
@@ -277,12 +295,21 @@ function parsed(body: Uint8Array): Readonly<Record<string, unknown>> {
 	return JSON.parse(new TextDecoder().decode(body));
 }
 
-/** `error` as a refusal a person or an agent reads, a driver's own with everything it said. */
+/** `error` as a refusal: an agent reads everything the driver said, a person why in their own language. */
 export function refusal(error: unknown) {
-	const said = error instanceof DriverFailure ? JSON.stringify(error.fields) : reason(error);
-	return invalid("args", `computer use: ${said}`);
+	if (error instanceof DriverFailure) {
+		return invalid("args", `computer use: ${JSON.stringify(error.fields)}`, { message: saidOf(error) });
+	}
+	const text = error instanceof Error ? error.message : String(error);
+	const message = error instanceof SaidError ? error.said : messages.message("failed", text);
+	return invalid("args", `computer use: ${text}`, { message });
 }
 
-function reason(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+/** What a driver's failure tells a person. */
+function saidOf({ fields, message }: DriverFailure): MessageData {
+	if (fields.code === "locked") return messages.message("locked");
+	if (fields.code === "not_permitted" && fields.permission !== undefined) {
+		return messages.message("missing", String(fields.permission));
+	}
+	return messages.message("failed", message);
 }

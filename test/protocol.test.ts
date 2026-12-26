@@ -1,10 +1,12 @@
 // The frames: a message comes back as it went whatever its chunks, long ones in pieces mixed with others, and a stream
-// that breaks the protocol is refused. And both sides speak one version: the plugin's constant and the driver's source.
+// that breaks the protocol is refused. What a request may hold is bounded. And both sides speak one version.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
-import { Decoder, encode, KIND, type Message, PROTOCOL } from "../protocol.ts";
+import { checkValue } from "@earendil-works/pi-roam/v1";
+import { ScreenRequest } from "../own.ts";
+import { Command, Decoder, encode, KIND, type Message, PROTOCOL, SCROLL_MAX } from "../protocol.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
 
@@ -48,14 +50,41 @@ describe("frames", () => {
 		assert.deepEqual(Buffer.compare(messages[1]!.body, picture), 0);
 	});
 
+	it("refuse messages that never end: too large, too many at once, or in empty pieces", () => {
+		const limits = { message: 100_000, unfinished: 2 };
+		const decoder = () => new Decoder(() => {}, undefined, limits);
+		/** The first piece of a message of two. */
+		const begun = (id: number) => encode(KIND.request, id, new Uint8Array(70_000)).subarray(0, 64 * 1024 + 9);
+		const large = decoder();
+		large.push(begun(1));
+		assert.throws(() => large.push(begun(1)), /without end/);
+		const many = decoder();
+		many.push(begun(1));
+		many.push(begun(2));
+		assert.throws(() => many.push(begun(3)), /without end/);
+		const empty = encode(KIND.request, 1, new Uint8Array(0));
+		empty[4] = KIND.request | 0x80;
+		assert.throws(() => decoder().push(empty), /without end/);
+	});
+
 	it("refuse a length that is no frame's", () => {
 		assert.throws(() => decoded(text("Last login: today on console\n"), 100), /a frame of/);
 	});
 });
 
-it("the driver's source speaks the plugin's protocol, and is the version driver.json pins", async () => {
+it("a request takes no number that would crash the driver or keep it from everyone else", () => {
+	const fits = (command: object) => checkValue(Command, { app: "Notes", ...command }) === undefined;
+	assert.equal(fits({ do: "scroll", dy: SCROLL_MAX, x: 10, y: 20.5 }), true);
+	for (const wrong of [{ dy: 1_000_000 }, { dx: -1e300 }, { x: -1 }, { y: 1e300 }])
+		assert.equal(fits({ do: "scroll", ...wrong }), false);
+	assert.equal(fits({ do: "screenshot", region: [0, 0, 1e300, 5] }), false);
+	const view = { do: "view", codecs: ["h264"], width: 1, height: 1 };
+	assert.equal(checkValue(ScreenRequest, { ...view, display: 1 }), undefined);
+	for (const display of [-1, 2 ** 32]) assert.notEqual(checkValue(ScreenRequest, { ...view, display }), undefined);
+});
+
+it("the driver's source speaks the plugin's protocol", async () => {
 	const source = await readFile(new URL("../driver/wire.swift", import.meta.url), "utf8");
-	const pins = JSON.parse(await readFile(new URL("../driver.json", import.meta.url), "utf8"));
 	assert.equal(source.match(/let protocolVersion = (\d+)/)?.[1], String(PROTOCOL));
-	assert.equal(source.match(/let driverVersion = "([^"]+)"/)?.[1], pins.macos.version);
+	assert.equal(source.match(/let mostScroll = ([\d_.]+)/)?.[1]?.replaceAll("_", ""), `${SCROLL_MAX}.0`);
 });

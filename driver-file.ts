@@ -5,6 +5,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { messages } from "./messages.ts";
+import { SaidError } from "./said-error.ts";
 import type { SystemName } from "./systems.ts";
 
 /** A driver as `driver.json` pins it: its release's tag, its file there and the file's SHA-256. */
@@ -48,15 +50,15 @@ export class DriverFiles {
 		return local === undefined ? pinned(this.#pins[system]) : { sha256: sha256(await readFile(local)), local };
 	}
 
-	/** The driver of `system` whole: the local one, the kept one, or downloaded now. */
-	async file(system: SystemName): Promise<DriverFile> {
+	/** The driver of `system` whole: the local one, the kept one, or downloaded now; `signal` ends the download. */
+	async file(system: SystemName, signal?: AbortSignal): Promise<DriverFile> {
 		const local = localDriver(system);
 		if (local !== undefined) {
 			const bytes = await readFile(local);
 			return { sha256: sha256(bytes), bytes, local };
 		}
 		const pin = pinned(this.#pins[system]);
-		const loading = this.#loading.get(pin.sha256) ?? this.#load(pin);
+		const loading = this.#loading.get(pin.sha256) ?? this.#load(pin, signal);
 		this.#loading.set(pin.sha256, loading);
 		try {
 			return { sha256: pin.sha256, bytes: await loading };
@@ -70,19 +72,20 @@ export class DriverFiles {
 		return Object.values(this.#pins).some((pin) => name === fileOf(pin));
 	}
 
-	async #load(pin: DriverPin): Promise<Uint8Array> {
+	async #load(pin: DriverPin, signal?: AbortSignal): Promise<Uint8Array> {
 		const kept = join(this.#folder, fileOf(pin));
 		const known = await readFile(kept).catch(() => undefined);
 		if (known !== undefined) {
 			if (sha256(known) === pin.sha256) return known;
 			await rm(kept, { force: true });
 		}
-		const bytes = await download(`${this.#releases}/${pin.version}/${pin.asset}`);
+		const bytes = await download(`${this.#releases}/${pin.version}/${pin.asset}`, signal);
 		const hash = sha256(bytes);
 		if (hash !== pin.sha256) {
-			throw new Error(
+			throw new SaidError(
 				`the driver ${pin.version} downloaded from GitHub is not the one this plugin was made for (SHA-256 ${hash}, ` +
 					`expected ${pin.sha256}). It was thrown away; report it to the plugin's repository`,
+				messages.message("wrongDownload"),
 			);
 		}
 		await mkdir(this.#folder, { recursive: true });
@@ -110,23 +113,30 @@ function localDriver(system: SystemName): string | undefined {
 /** `pin`, refused while it names no hash: nothing unchecked runs. */
 function pinned(pin: DriverPin): DriverPin {
 	if (/^[0-9a-f]{64}$/.test(pin.sha256)) return pin;
-	throw new Error(
+	throw new SaidError(
 		`driver.json names no SHA-256 for ${pin.version}: this version of the plugin has no released driver`,
+		messages.message("notReleased"),
 	);
 }
 
-/** The file at `url`, bounded in size and time. */
-async function download(url: string): Promise<Uint8Array> {
+/** Why there is no download, for whoever can do something about it. */
+function noDownload(why: string): SaidError {
 	const fix = "The Pi's server needs to reach github.com once; try again, or check its network";
+	return new SaidError(`the driver could not be downloaded (${why}). ${fix}`, messages.message("noDownload", why));
+}
+
+/** The file at `url`, bounded in size and time, for as long as `signal` lets it. */
+async function download(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+	const ends = [AbortSignal.timeout(DOWNLOAD_MS), ...(signal === undefined ? [] : [signal])];
 	let response: Response;
 	try {
-		response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
+		response = await fetch(url, { signal: AbortSignal.any(ends) });
 	} catch (error) {
-		throw new Error(`the driver could not be downloaded (${reasonOf(error)}). ${fix}`);
+		throw noDownload(reasonOf(error));
 	}
 	if (!response.ok || response.body === null) {
 		await response.body?.cancel();
-		throw new Error(`the driver could not be downloaded: ${url} answered ${response.status}. ${fix}`);
+		throw noDownload(`${url} answered ${response.status}`);
 	}
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -137,7 +147,7 @@ async function download(url: string): Promise<Uint8Array> {
 			chunks.push(chunk);
 		}
 	} catch (error) {
-		throw new Error(`the driver could not be downloaded (${reasonOf(error)}). ${fix}`);
+		throw noDownload(reasonOf(error));
 	}
 	return Buffer.concat(chunks);
 }

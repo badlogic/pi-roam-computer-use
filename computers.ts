@@ -58,10 +58,16 @@ export async function reachFor(
 	const name = given?.name ?? machine;
 	const host = await reachMachine(things, keep, workspace, machine, context).catch((error: unknown) => {
 		context.abortSignal?.throwIfAborted();
-		throw invalid("args", `computer use: ${name} can't be reached: ${String(error)}`);
+		throw unreachable(name, `: ${String(error)}`);
 	});
-	if (host === undefined) throw invalid("args", `computer use: ${name} can't be reached`);
+	if (host === undefined) throw unreachable(name, "");
 	return { host, name };
+}
+
+function unreachable(name: string, why: string) {
+	return invalid("args", `computer use: ${name} can't be reached${why}`, {
+		message: messages.message("unreachable", name),
+	});
 }
 
 /** The drivers while the plugin is loaded. */
@@ -81,7 +87,11 @@ export function openDrivers(host: FacetHost<PiRoamPrincipal>): DriversNow {
 		);
 	});
 	return () => {
-		if (drivers === undefined) throw invalid("args", "computer use: the plugin is starting: try again");
+		if (drivers === undefined) {
+			throw invalid("args", "computer use: the plugin is starting: try again", {
+				message: messages.message("restarts"),
+			});
+		}
 		return drivers;
 	};
 }

@@ -30,7 +30,7 @@ func press(_ request: Request) throws -> Answer {
 	if opensNativeMenu(item, target) || request.contextMenu == true && !isElectron(target.app) {
 		try needMayDisturb(request, target, "\(item.role) \"\(item.label)\"")
 	} else if request.mayDisturb == true {
-		waitForPause()
+		try waitForPause()
 	}
 	return try guarded(target, request) { try perform(action, on: item, target) }
 }
@@ -48,6 +48,7 @@ private func opensNativeMenu(_ item: Element, _ target: Target) -> Bool {
 /// Selects an element that has no press of its own: a row of a list, a cell.
 private func select(_ item: Element, _ target: Target, _ offered: [String]) throws -> Fields {
 	let fields = item.fields(pid: target.pid)
+	try goOn(target)
 	if AXUIElementSetAttributeValue(item.element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
 		return ["did": "selected", "element": fields]
 	}
@@ -58,6 +59,7 @@ private func select(_ item: Element, _ target: Target, _ offered: [String]) thro
 private func perform(_ action: String, on item: Element, _ target: Target) throws -> Fields {
 	let fields = item.fields(pid: target.pid)
 	let did = action == kAXShowMenuAction ? "opened its context menu" : "pressed"
+	try goOn(target)
 	switch performWatched(action, on: item.element, target) {
 	case .success: return ["did": did, "element": fields]
 	// An app that answers late took it: it is showing a menu or a dialog.
@@ -168,14 +170,27 @@ private func takesText(_ element: AXUIElement) -> Bool {
 	return textRoles.contains(String(role.dropFirst(2)))
 }
 
-/// Puts the focus into the field a request names, or takes the field that has it.
+/// Whether `field` has the focus: itself, or the part of it that takes the keys (a combo box's text field).
+private func hasFocus(_ field: AXUIElement, _ target: Target) -> Bool {
+	var at = focused(target)
+	for _ in 0..<3 {
+		guard let element = at else { return false }
+		if CFEqual(element, field) { return true }
+		at = parent(of: element)
+	}
+	return false
+}
+
+/// Puts the focus into the field a request names, or takes the field that has it. A window that was never in front may
+/// not give it: whoever sends keys then asks `hasFocus`.
 private func focusField(_ request: Request, _ target: Target) throws -> AXUIElement? {
 	guard namesElement(request) else { return focused(target) }
 	let item = try find(request, in: target, roles: textRoles)
+	try goOn(target)
 	guard AXUIElementSetAttributeValue(item.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
 		throw Failure("failed", "\(item.role) \"\(item.label)\" does not take the focus")
 	}
-	for _ in 0..<8 where focused(target).map({ !CFEqual($0, item.element) }) ?? true { usleep(15_000) }
+	for _ in 0..<8 where !hasFocus(item.element, target) { usleep(15_000) }
 	return item.element
 }
 
@@ -215,6 +230,7 @@ func type(_ request: Request) throws -> Answer {
 		guard let field = try focusField(request, target) else {
 			throw Failure("no_focus", "Nothing in \(target.name) has the focus: name the field to type in.")
 		}
+		try goOn(target)
 		let before = attribute(field, kAXValueAttribute) as? String
 		let item = { single(field, target.window).map { $0.fields(pid: target.pid) } ?? [:] }
 		if request.replace == true {
@@ -224,19 +240,28 @@ func type(_ request: Request) throws -> Answer {
 		if insert(text, into: field, before: before) {
 			return ["did": "typed", "element": item(), "arrived": "yes"]
 		}
-		// Keys go to what has the focus. Where nothing has it, nobody takes them and the Mac beeps for each.
-		guard focused(target).map(takesText) == true else {
+		// Keys go to what has the focus: to another field, or to nobody and the Mac beeps for each, where this one has not.
+		guard hasFocus(field, target), focused(target).map(takesText) == true else {
+			try goOn(target)
 			if let before, setValue(before + text, of: field) {
 				return ["did": "added at the end", "element": item(), "arrived": "yes"]
 			}
 			throw noFocus(target)
 		}
-		sendText(text, target)
+		guard text.count <= mostKeys else {
+			throw Failure(
+				"bad_request",
+				"This field takes text only as keys, one after the other: at most \(mostKeys) characters at once. Type it in parts.")
+		}
+		try sendText(text, target) { focused(target).map(takesText) == true }
 		var fields: Fields = ["did": "typed"]
 		fields.merge(try arrival(text, in: field, before: before, target)) { _, new in new }
 		return fields
 	}
 }
+
+/// The most characters one request types as keys: about half a minute.
+private let mostKeys = 4000
 
 /// Why no key is sent: nothing would take it.
 private func noFocus(_ target: Target) -> Failure {
@@ -275,18 +300,18 @@ func key(_ request: Request) throws -> Answer {
 	let count = min(max(request.count ?? 1, 1), 100)
 	if flags.contains(.maskCommand), let item = try shortcut(chord, flags, target) {
 		return try guarded(target, request) {
-			if namesElement(request) { _ = try focusField(request, target) }
+			try focusForKeys(request, target)
 			var fields = try perform(kAXPressAction, on: item, target)
 			fields["shortcut"] = chord
 			return fields
 		}
 	}
 	return try guarded(target, request) {
-		if namesElement(request) { _ = try focusField(request, target) }
+		try focusForKeys(request, target)
 		let menu = menuIsOpen(target.pid)
 		let taker = focused(target)
 		if taker == nil && !menu { throw noFocus(target) }
-		for _ in 0..<count { sendKey(code, flags, target) }
+		for _ in 0..<count { try sendKey(code, flags, target) }
 		var fields: Fields = ["did": "sent \(chord)"]
 		if !menu, taker.map(takesText) != true {
 			fields["warning"] = "No text field has the focus. If \(target.name) has no use for this key, the Mac beeped."
@@ -298,6 +323,12 @@ func key(_ request: Request) throws -> Answer {
 		}
 		return fields
 	}
+}
+
+/// Puts the focus into the field a request names, if it names one: keys for it go nowhere else.
+private func focusForKeys(_ request: Request, _ target: Target) throws {
+	guard namesElement(request), let field = try focusField(request, target) else { return }
+	guard hasFocus(field, target) else { throw noFocus(target) }
 }
 
 /// Where the caret is in `field`, or what is selected: the first character and how many.
@@ -341,7 +372,7 @@ private func place(_ request: Request, _ target: Target) throws -> (point: CGPoi
 	}
 	let point = CGPoint(x: x, y: y)
 	guard CGRect(origin: .zero, size: target.window.frame.size).contains(point) else {
-		throw Failure("bad_request", "\(Int(x)), \(Int(y)) is outside the window", ["window": target.window.fields])
+		throw Failure("bad_request", "\(x), \(y) is outside the window", ["window": target.window.fields])
 	}
 	try needOnScreen(target)
 	var hit: AXUIElement?
@@ -363,9 +394,9 @@ func click(_ request: Request) throws -> Answer {
 	try needNoMenu(target)
 	let (point, fields) = try place(request, target)
 	let right = request.button == "right"
-	if right { waitForPause() }
+	if right { try waitForPause() }
 	return try guarded(target, request) {
-		sendClick(point, target, right: right, count: min(max(request.count ?? 1, 1), 3))
+		try sendClick(point, target, right: right, count: min(max(request.count ?? 1, 1), 3))
 		return fields.merging(["did": right ? "right-clicked" : "clicked"]) { old, _ in old }
 	}
 }
@@ -381,7 +412,7 @@ func scroll(_ request: Request) throws -> Answer {
 	}
 	let (point, fields) = try place(request, target)
 	return try guarded(target, request) {
-		sendScroll(point, target, dx: request.dx ?? 0, dy: request.dy ?? 0)
+		try sendScroll(point, target, dx: request.dx ?? 0, dy: request.dy ?? 0)
 		return fields.merging(["did": "scrolled"]) { old, _ in old }
 	}
 }

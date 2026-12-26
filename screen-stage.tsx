@@ -245,8 +245,8 @@ export function ScreenStage({
 				ref={canvas}
 				style={{
 					aspectRatio: size === undefined ? undefined : `${size.width}/${size.height}`,
-					height: size !== undefined && size.height > size.width ? "100%" : undefined,
-					width: size !== undefined && size.height > size.width ? undefined : "100%",
+					// As large as fits the stage both ways: a maximum of its height alone would squash it.
+					width: size === undefined ? "100%" : `min(100cqw, ${(100 * size.width) / size.height}cqh)`,
 					transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
 				}}
 			/>

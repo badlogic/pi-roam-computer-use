@@ -1,7 +1,8 @@
 // A computer's screen on the server: the kind (which machine, who has it open), and the socket each open page has. The
-// socket is the person's: it follows their rights on the screen and their Use of the machine for as long as it is open, and
-// ends at once when either goes. The driver's frames pass through as they are; from the page only input and feedback go
-// to the driver, input only while the person controls the screen and may.
+// socket is a sign-in's: it follows that sign-in, the person's rights on the screen and their Use of the machine for as
+// long as it is open. When one goes it is over in the same moment: nothing goes either way any more, whatever the socket
+// still brings while it closes. The driver's frames pass through as they are; from the page only input and feedback go to
+// the driver, input only while the person controls the screen and may.
 
 import {
 	type Ctx,
@@ -13,6 +14,7 @@ import {
 	type PersonId,
 	type PiRoamPrincipal,
 	type Reference,
+	type SignInId,
 	str,
 	type ThingId,
 	until,
@@ -21,23 +23,17 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
-import {
-	abortWhenLost,
-	Http,
-	type HttpRequest,
-	Things,
-	thingServer,
-	type WebSocketHandle,
-} from "@earendil-works/pi-roam/v1/server";
+import { Http, type HttpRequest, Things, thingServer, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type DriversNow, reachFor } from "./computers.ts";
 import { ScreenId, ScreenKind, type Watcher } from "./contract.ts";
 import { type Driver, DriverFailure, refusal } from "./driver-process.ts";
 import { messages } from "./messages.ts";
-import { CLOSE_FORBIDDEN, CLOSE_GONE, SCREEN_PATH, ScreenRequest, screenPath } from "./own.ts";
+import { CLOSE_AGAIN, CLOSE_FORBIDDEN, CLOSE_GONE, SCREEN_PATH, ScreenRequest, screenPath } from "./own.ts";
 import { computerPlugin } from "./plugin.ts";
-import { Decoder, encode, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
+import { Decoder, encode, frameBody, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
+import { SignInLives } from "./sign-in-lives.ts";
 
 /** A screen's machine: none until chosen. */
 const Shown = computerPlugin.thingValue(ScreenKind, "machine", { version: 1, schema: str(), empty: "" });
@@ -91,7 +87,7 @@ function serveKind(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void 
 				choose: async ({ machine }, ctx) => {
 					const at = await reachFor({ things, keep: keep.value }, workspace, machine, caller, ctx);
 					const found = await drivers().find(at.host, ctx);
-					if (found.kind === "none") throw refusal(new Error(found.why.replace("{machine}", at.name)));
+					if (found.kind === "none") throw refusal(found.why(at.name));
 					await shown.update(() => machine, ctx);
 					return null;
 				},
@@ -108,8 +104,21 @@ type Rooms = {
 	readonly watching: Writable<Watching>;
 };
 
-/** Opens `socket` for the person `request` is signed in as, for as long as they may see the screen it names. */
+/** What a socket's person may do now; `unsure` while it is being worked out anew, as at each change of a role. */
+type Right = "none" | "watch" | "control" | "unsure";
+
+/** Opens `socket` as `open` does. What the page sends before anyone listens waits. */
 async function attach(rooms: Rooms, socket: WebSocketHandle, request: HttpRequest, ctx: Ctx): Promise<void> {
+	socket.pause();
+	try {
+		await open(rooms, socket, request, ctx);
+	} finally {
+		socket.resume();
+	}
+}
+
+/** Opens `socket` for the person `request` is signed in as, for as long as they may see the screen it names. */
+async function open(rooms: Rooms, socket: WebSocketHandle, request: HttpRequest, ctx: Ctx): Promise<void> {
 	const { workspace, screen: thing } = request.params;
 	// The socket is signed in by the address's token: Pi Roam's principals (Chord types any app's).
 	const principal = ctx.principal as PiRoamPrincipal | undefined;
@@ -117,75 +126,131 @@ async function attach(rooms: Rooms, socket: WebSocketHandle, request: HttpReques
 	if (checkValue(WorkspaceId, workspace) !== undefined || checkValue(ScreenId, thing) !== undefined) {
 		return socket.close(CLOSE_GONE, "gone");
 	}
-	if (principal?.kind !== "person") return socket.close(CLOSE_FORBIDDEN, "forbidden");
+	if (principal?.kind !== "person" || principal.signIn === undefined) {
+		return socket.close(CLOSE_FORBIDDEN, "forbidden");
+	}
 	const at = { workspace: workspace as WorkspaceId, thing: thing as ScreenId };
-	const held = await holdFor(at, ctx);
+	const held = await holdFor(at, { person: principal.person, signIn: principal.signIn }, ctx);
 	if (held === undefined) return socket.close(CLOSE_FORBIDDEN, "forbidden");
-	const { screen, machines } = held;
-	const release = () => {
-		screen.release();
-		machines.release();
-	};
-	const machine = withTicks(screen, "watch")?.machine.value as MachineId | undefined;
-	if (machine === undefined || machine === "" || socket.readyState !== socket.OPEN) {
-		release();
+	const { machine } = held;
+	const right = () => rightOf(held, machine);
+	if (machine === "" || socket.readyState !== socket.OPEN) {
+		held.release();
 		return socket.close(CLOSE_GONE, "gone");
 	}
-	const viewer = new Viewer(rooms, socket, at, machine, principal, () => mayControl(screen), ctx);
-	// Watch withdrawn, Use of the machine withdrawn, another machine chosen: over at once.
-	const lost = new AbortController();
-	abortWhenLost(screen, "attach", lost, ctx);
-	const elsewhere = until(machines.machines, ({ rows }) => !usable(rows, machine), ctx);
-	const changed = until(screen.machine!, (now) => now !== machine, ctx);
-	for (const end of [elsewhere, changed])
-		void end.then(
-			() => lost.abort(),
-			() => lost.abort(),
-		);
-	lost.signal.addEventListener("abort", () => socket.close(CLOSE_FORBIDDEN, "forbidden"), { once: true });
-	// Control withdrawn: what is held down is let go, watching goes on.
-	void until(screen.state, () => !mayControl(screen), ctx).then(
-		() => viewer.control(false),
-		() => {},
-	);
+	const viewer = new Viewer(rooms, socket, at, machine as MachineId, principal, right, ctx);
 	socket.once("close", () => {
 		viewer.close();
-		release();
+		held.release();
 	});
+	const { screen, machines, signedIn, listed } = held;
+	follow(screen.state.watch(ctx), viewer, ctx);
+	follow(screen.machine!.watch(ctx), viewer, ctx);
+	follow(machines.state.watch(ctx), viewer, ctx);
+	follow(Promise.resolve(listed), viewer, ctx);
+	follow(signedIn.state.watch(ctx), viewer, ctx);
+	follow(signedIn.lives.watch(ctx), viewer, ctx);
 	viewer.start();
 }
 
-/** The screen and the place's machines held as the request's person; none when they may not watch it on its machine. */
-async function holdFor({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ScreenId }, ctx: Ctx) {
-	let screen: Reference<typeof ScreenKind.contract> | undefined;
+/** A watch of anything of Chord's, whatever it holds: only that it changed counts here. */
+type Watch = {
+	start(listener: (call: { readonly kind: "value" | "failed" }) => Promise<void>): void;
+	readonly closed: Promise<unknown>;
+};
+
+/** What lets a socket's person see and control a screen, held as they are. */
+type Held = {
+	readonly screen: Reference<typeof ScreenKind.contract>;
+	readonly machines: Reference<typeof Machines>;
+	readonly signedIn: Reference<typeof SignInLives>;
+};
+
+/**
+ * What lets a person see screen `thing`, held as the request's person, with the machine it shows; none when they may not
+ * watch it.
+ */
+async function holdFor(
+	{ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: ScreenId },
+	who: { readonly person: PersonId; readonly signIn: SignInId },
+	ctx: Ctx,
+): Promise<(Held & { readonly machine: string; readonly listed: Watch; release(): void }) | undefined> {
+	const references: { release(): void }[] = [];
+	const release = () => {
+		for (const reference of references) reference.release();
+	};
+	const kept = <T extends { release(): void }>(reference: T): T => {
+		references.push(reference);
+		return reference;
+	};
 	try {
-		screen = await ctx.get(ScreenKind.contract, { workspace, thing });
-		const machines = await ctx.get(Machines, { workspace });
+		const signedIn = kept(await ctx.get(SignInLives, who));
+		const screen = kept(await ctx.get(ScreenKind.contract, { workspace, thing }));
+		const machines = kept(await ctx.get(Machines, { workspace }));
+		const held = { screen, machines, signedIn };
+		// The list has a value only while something follows it: from here on.
+		const listed = await machines.machines.watch(ctx);
+		references.push({ release: () => void listed.stop() });
+		await until(signedIn.lives, () => true, ctx);
 		const machine = withTicks(screen, "watch")?.machine.value;
-		const { rows } = await until(machines.machines, () => true, ctx);
-		if (machine !== undefined && usable(rows, machine)) return { screen, machines };
-		machines.release();
+		if (machine === "" || (machine !== undefined && ["watch", "control"].includes(rightOf(held, machine)))) {
+			return { ...held, listed, machine, release };
+		}
 	} catch (error) {
-		if (!isChordError(error) || error.code !== "forbidden") {
-			screen?.release();
+		if (!isForbidden(error)) {
+			release();
 			throw error;
 		}
 	}
-	screen?.release();
+	release();
 	return undefined;
 }
 
-function usable(rows: readonly { readonly machine: MachineId; readonly access: string }[], machine: string): boolean {
-	return rows.some((row) => row.machine === machine && row.access === "use");
+function isForbidden(error: unknown): boolean {
+	return isChordError(error) && error.code === "forbidden";
 }
 
-/** Whether `screen`'s holder may control it now. */
-function mayControl(screen: Reference<typeof ScreenKind.contract>): boolean {
-	return screen.state.value.kind === "live" && screen.granted.has("control");
+/** What a person may do with a screen that shows `machine`, by what is held of it now. */
+function rightOf({ screen, machines, signedIn }: Held, machine: string): Right {
+	const states = [screen, machines, signedIn].map(({ state }) => state.value);
+	// Refused, or gone for good.
+	if (states.some((state) => state.kind === "ended" || (state.kind === "failed" && isForbidden(state.cause.error)))) {
+		return "none";
+	}
+	if (states.some(({ kind }) => kind !== "live")) return "unsure";
+	const uses = machines.machines.value.rows.some((row) => row.machine === machine && row.access === "use");
+	const watched = withTicks(screen, "watch")?.machine.value;
+	if (!signedIn.lives.value || !uses || watched !== machine) return "none";
+	return screen.granted.has("control") ? "control" : "watch";
 }
+
+/** Tells `viewer` of each change `watching` sees in what its rights come from, and of its end. */
+function follow(watching: Promise<Watch>, viewer: Viewer, ctx: Ctx): void {
+	const followed = watching.then((watch) => {
+		watch.start(async ({ kind }) => (kind === "failed" ? viewer.blind() : viewer.look()));
+		return watch.closed;
+	});
+	// Over with the socket, or by itself: then what it said last says nothing any more.
+	const over = () => {
+		if (ctx.abortSignal?.aborted !== true) viewer.blind();
+	};
+	void followed.then(over, over);
+}
+
+/** What a page may send in pieces: nothing but a request, and those are short. */
+const FROM_PAGE = { message: 64 << 10, unfinished: 2 };
+
+/** How long a picture goes on while it is worked out whether the person may still see it: a role changed. No input does. */
+const UNSURE_MS = 500;
+
+/** How long a page may take to close its end of a socket that is over. */
+const CLOSING_MS = 2000;
 
 /** What a socket may hold unsent at most: a page that reads none of it is cut off, and opens another. */
 const BACKLOG_MAX = 16 << 20;
+
+/** Record 7 of the input: lets go of every button and key. */
+const LET_GO = Uint8Array.of(7);
 
 /** One page with a screen open. */
 class Viewer {
@@ -194,16 +259,22 @@ class Viewer {
 	readonly #at: { readonly workspace: WorkspaceId; readonly thing: ScreenId };
 	readonly #machine: MachineId;
 	readonly #watcher: { readonly person: PersonId; readonly name: string; controls: boolean };
-	readonly #mayControl: () => boolean;
+	readonly #right: () => Right;
 	readonly #ctx: Ctx;
 	readonly #decoder = new Decoder(
 		(message) => this.#asked(message),
 		(frame) => this.#fromPage(frame),
+		FROM_PAGE,
 	);
 	/** The stream shown now: its driver and id there. `undefined` while none is. */
 	#stream: { readonly driver: Driver; readonly id: number; release(): void } | undefined;
 	/** Rises with each view asked and each end, so an answer that comes late starts nothing. */
 	#turn = 0;
+	/** Rises when control is asked for or given back, likewise. */
+	#controlTurn = 0;
+	/** Since what the person may do is being worked out. */
+	#doubt: ReturnType<typeof setTimeout> | undefined;
+	#isBlind = false;
 	#closed = false;
 
 	constructor(
@@ -212,7 +283,7 @@ class Viewer {
 		at: { readonly workspace: WorkspaceId; readonly thing: ScreenId },
 		machine: MachineId,
 		{ person, name }: Pick<Extract<PiRoamPrincipal, { kind: "person" }>, "person" | "name">,
-		mayControl: () => boolean,
+		right: () => Right,
 		ctx: Ctx,
 	) {
 		this.#rooms = rooms;
@@ -220,7 +291,7 @@ class Viewer {
 		this.#at = at;
 		this.#machine = machine;
 		this.#watcher = { person, name, controls: false };
-		this.#mayControl = mayControl;
+		this.#right = right;
 		this.#ctx = ctx;
 	}
 
@@ -230,44 +301,101 @@ class Viewer {
 			try {
 				if (binary && !this.#closed) this.#decoder.push(new Uint8Array(data));
 			} catch {
-				this.#socket.close(CLOSE_GONE, "protocol");
+				this.#end(CLOSE_GONE, "protocol");
 			}
 		});
 		this.#tell();
+		this.look();
+	}
+
+	/** Looks what the person may do now: nothing any more ends it, Control withdrawn leaves them watching. */
+	look(): void {
+		if (this.#closed) return;
+		const right = this.#now();
+		if (right === "none") this.#end(CLOSE_FORBIDDEN, "forbidden");
+		else if (right === "unsure") {
+			this.#doubt ??= setTimeout(() => this.#end(CLOSE_AGAIN, "again"), UNSURE_MS);
+			return;
+		} else if (right === "watch" && this.#watcher.controls) {
+			this.#giveBack();
+			this.#answer(KIND.event, 0, { controls: false });
+		}
+		clearTimeout(this.#doubt);
+		this.#doubt = undefined;
+	}
+
+	/** A part of what the person may do can't be followed any further: over, and the page asks anew. */
+	blind(): void {
+		this.#isBlind = true;
+		this.look();
+	}
+
+	#now(): Right {
+		const right = this.#right();
+		return this.#isBlind && right !== "none" ? "unsure" : right;
+	}
+
+	/** Ends it now, then the socket: what it still brings is nobody's. */
+	#end(code: number, why: string): void {
+		if (this.#closed) return;
+		this.close();
+		this.#socket.close(code, why);
+		setTimeout(() => this.#socket.terminate(), CLOSING_MS).unref();
 	}
 
 	/** Ends it: the stream, and what it held down. */
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		clearTimeout(this.#doubt);
 		this.#endStream();
+		this.#controlTurn++;
 		this.#tell();
 	}
 
-	/** Lets the person control the screen, or only watch it. */
-	control(on: boolean): boolean {
-		const controls = on && this.#mayControl() && !this.#closed;
-		if (this.#watcher.controls && !controls) this.#letGo();
-		if (this.#watcher.controls !== controls) {
-			this.#watcher.controls = controls;
-			this.#tell();
-		}
-		return controls;
+	/** Whether the person controls the screen now, once the driver gave them its mouse and keyboard, or why not. */
+	async #control(): Promise<boolean> {
+		const turn = ++this.#controlTurn;
+		const stream = this.#stream;
+		if (stream === undefined || this.#now() !== "control") return false;
+		await stream.driver.ask({ do: "control", stream: stream.id, on: true }, this.#ctx);
+		// Given back, withdrawn or another view meanwhile.
+		if (turn !== this.#controlTurn || stream !== this.#stream || this.#now() !== "control") return false;
+		this.#setControls(true);
+		return true;
+	}
+
+	/** Gives the mouse and keyboard back: what is held down is let go, watching goes on. */
+	#giveBack(): void {
+		this.#controlTurn++;
+		if (!this.#watcher.controls) return;
+		const stream = this.#stream;
+		stream?.driver.send(KIND.input, stream.id, LET_GO);
+		stream?.driver.tell({ do: "control", stream: stream.id, on: false });
+		this.#setControls(false);
+	}
+
+	#setControls(controls: boolean): void {
+		if (this.#watcher.controls === controls) return;
+		this.#watcher.controls = controls;
+		this.#tell();
 	}
 
 	/** The page's own input and feedback, passed on as they are. */
 	#fromPage(frame: Uint8Array): boolean {
-		const { kind } = frameHead(frame);
+		const { kind, last } = frameHead(frame);
 		if (kind !== KIND.input && kind !== KIND.feedback) return false;
+		// Every page shares the driver: none may leave it waiting for the rest of something.
+		if (!last) throw new Error("input in pieces");
 		const stream = this.#stream;
-		if (stream === undefined) return true;
-		if (kind === KIND.input && !(this.#watcher.controls && this.#mayControl())) return true;
+		if (stream === undefined || this.#closed) return true;
+		if (kind === KIND.input && !(this.#watcher.controls && this.#now() === "control")) return true;
 		stream.driver.forward(readdressed(frame, stream.id));
 		return true;
 	}
 
 	#asked({ kind, id, body }: Message): void {
-		if (kind !== KIND.request) return;
+		if (kind !== KIND.request || this.#closed) return;
 		let request: unknown;
 		try {
 			request = JSON.parse(new TextDecoder().decode(body));
@@ -286,10 +414,12 @@ class Viewer {
 	async #do(id: number, request: ScreenRequest): Promise<void> {
 		switch (request.do) {
 			case "control":
-				return this.#answer(KIND.answer, id, { controls: this.control(request.on) });
+				if (!request.on) this.#giveBack();
+				return this.#answer(KIND.answer, id, { controls: request.on && (await this.#control()) });
 			case "ping":
 				return this.#answer(KIND.answer, id, {});
 			case "unview":
+				this.#giveBack();
 				this.#endStream();
 				return this.#answer(KIND.answer, id, {});
 			case "view":
@@ -314,17 +444,40 @@ class Viewer {
 		this.#stream = { driver, id: stream, release };
 		try {
 			const { fields } = await answer;
-			if (turn === this.#turn) this.#answer(KIND.answer, id, fields);
+			if (turn !== this.#turn) return;
+			this.#answer(KIND.answer, id, fields);
 		} catch (error) {
 			if (turn === this.#turn) this.#endStream();
 			throw error;
 		}
+		if (this.#watcher.controls) await this.#goOnControlling();
 	}
 
+	/** Another display is shown to someone who controls the screen: they control it there too, or are told they do not. */
+	async #goOnControlling(): Promise<void> {
+		if (await this.#control().catch(() => false)) return;
+		if (this.#closed || !this.#watcher.controls) return;
+		this.#giveBack();
+		this.#answer(KIND.event, 0, { controls: false });
+	}
+
+	/** Passes a frame of the driver's on. Its news count here too: a view that is over takes no input. */
 	#frame(frame: Uint8Array): void {
 		if (this.#closed) return;
+		if (frameHead(frame).kind === KIND.event) this.#heard(frameBody(frame));
 		if (this.#socket.bufferedAmount > BACKLOG_MAX) this.#socket.terminate();
 		else this.#socket.send(frame, { binary: true });
+	}
+
+	#heard(body: Uint8Array): void {
+		// The driver's own JSON, by the protocol.
+		const news = JSON.parse(new TextDecoder().decode(body)) as {
+			readonly stopped?: string;
+			readonly locked?: boolean;
+			readonly controls?: boolean;
+		};
+		if (news.stopped !== undefined || news.locked === true || news.controls === false) this.#giveBack();
+		if (news.stopped !== undefined) this.#endStream();
 	}
 
 	/** The driver ended on its own. */
@@ -332,22 +485,17 @@ class Viewer {
 		this.#stream?.release();
 		this.#stream = undefined;
 		this.#turn++;
+		this.#giveBack();
 		if (!this.#closed) this.#answer(KIND.event, 0, { stopped: why });
 	}
 
 	#endStream(): void {
 		this.#turn++;
-		if (this.#watcher.controls) this.#letGo();
 		const stream = this.#stream;
 		this.#stream = undefined;
+		if (this.#watcher.controls) stream?.driver.send(KIND.input, stream.id, LET_GO);
 		stream?.driver.endStream(stream.id);
 		stream?.release();
-	}
-
-	/** Lets go of every button and key: record 7 of the input. */
-	#letGo(): void {
-		const stream = this.#stream;
-		stream?.driver.send(KIND.input, stream.id, Uint8Array.of(7));
 	}
 
 	#answer(kind: number, id: number, fields: object): void {

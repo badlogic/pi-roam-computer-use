@@ -48,13 +48,15 @@ export class ScreenPlayer {
 	#decoder: VideoDecoder | undefined;
 	/** Pictures given to the decoder, by number, until it gives them back. */
 	readonly #decoding = new Map<number, Picture>();
-	/** The last pictures drawn: when each was captured and where it was new. */
+	/** The last pictures drawn: when each was captured and where it was new, nothing of the pictures themselves. */
 	#drawn: Pick<Picture, "captured" | "places">[] = [];
 	#video = 0;
 	#still = 0;
 	/** Nothing but a key frame can be decoded now. The first picture is one; after a failure one is asked for. */
 	#needsKey = true;
 	#asksKey = false;
+	/** A still was left out though nothing says that newer video drew over it: the driver sends all of it sharp again. */
+	#asksSharp = false;
 	#shown = { width: 0, height: 0 };
 	#closed = false;
 
@@ -96,9 +98,14 @@ export class ScreenPlayer {
 		const bitmap = await createImageBitmap(new Blob([picture.data], { type: "image/png" })).catch(() => undefined);
 		if (this.#closed) return bitmap?.close();
 		const [place] = picture.places;
-		const outdated = this.#drawn.some(
-			(later) => later.captured > picture.captured && later.places.some((one) => overlap(one, place!)),
-		);
+		// Older than everything remembered: whether something was drawn over it can't be said any more.
+		const unknown = this.#drawn.length === REMEMBERED && this.#drawn[0]!.captured > picture.captured;
+		const outdated =
+			unknown ||
+			this.#drawn.some(
+				(later) => later.captured > picture.captured && later.places.some((one) => overlap(one, place!)),
+			);
+		this.#asksSharp = unknown;
 		const sameSize = this.#canvas.width === picture.width && this.#canvas.height === picture.height;
 		if (bitmap !== undefined && !outdated && sameSize) this.#context()?.drawImage(bitmap, place!.x, place!.y);
 		bitmap?.close();
@@ -113,11 +120,25 @@ export class ScreenPlayer {
 		this.#tell();
 	}
 
+	/** Takes everything off the canvas, also what is still being decoded: the next key frame starts it again. */
+	clear(): void {
+		this.#forget();
+		this.#drawn = [];
+		this.#canvas.width = 0;
+	}
+
 	/** Ends it. */
 	close(): void {
 		this.#closed = true;
+		this.#forget();
+	}
+
+	/** Lets go of the decoder and of what it has: another one starts from a key frame. */
+	#forget(): void {
 		if (this.#decoder?.state === "configured") this.#decoder.close();
 		this.#decoder = undefined;
+		this.#decoding.clear();
+		this.#needsKey = true;
 	}
 
 	#open(): VideoDecoder {
@@ -140,7 +161,7 @@ export class ScreenPlayer {
 		const picture = this.#decoding.get(frame.timestamp);
 		this.#decoding.delete(frame.timestamp);
 		if (picture === undefined) return;
-		const { width, height, places } = picture;
+		const { captured, width, height, places } = picture;
 		if (this.#canvas.width !== width || this.#canvas.height !== height) {
 			this.#canvas.width = width;
 			this.#canvas.height = height;
@@ -148,7 +169,7 @@ export class ScreenPlayer {
 		}
 		const context = this.#context();
 		for (const { x, y, width: w, height: h } of places) context?.drawImage(frame, x, y, w, h, x, y, w, h);
-		this.#drawn = [...this.#drawn.slice(1 - REMEMBERED), picture];
+		this.#drawn = [...this.#drawn.slice(1 - REMEMBERED), { captured, places }];
 		this.#video = Math.max(this.#video, picture.number);
 		this.#tell();
 	}
@@ -160,16 +181,15 @@ export class ScreenPlayer {
 	/** The decoder can't go on: another one, from a key frame. */
 	#failed(): void {
 		if (this.#closed) return;
-		if (this.#decoder?.state === "configured") this.#decoder.close();
-		this.#decoder = undefined;
-		this.#decoding.clear();
-		this.#needsKey = true;
+		this.#forget();
 		this.#asksKey = true;
 		this.#tell();
 	}
 
 	#tell(): void {
 		if (this.#closed) return;
-		this.#send(encodeFeedback({ video: this.#video, still: this.#still, needsKey: this.#asksKey, ...this.#shown }));
+		const asks = { needsKey: this.#asksKey, needsSharp: this.#asksSharp };
+		this.#asksSharp = false;
+		this.#send(encodeFeedback({ video: this.#video, still: this.#still, ...asks, ...this.#shown }));
 	}
 }

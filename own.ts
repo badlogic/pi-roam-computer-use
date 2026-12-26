@@ -79,6 +79,9 @@ export function screenPath(workspace: WorkspaceId, screen: ScreenId): string {
 export const CLOSE_FORBIDDEN = 4403;
 export const CLOSE_GONE = 4404;
 
+/** Closed because the person's rights could not be followed: the page opens another, which reads them anew. */
+export const CLOSE_AGAIN = 4408;
+
 /**
  * What a page asks over the socket, as a request of the driver's protocol (`protocol.ts`): the screen as video it decodes
  * at the size it shows, no more of it, and to control it or only watch.
@@ -89,7 +92,7 @@ export const ScreenRequest = union([
 		codecs: arr(oneOf("hevc", "h264"), { max: 2 }),
 		width: int({ min: 0, max: 65_535 }),
 		height: int({ min: 0, max: 65_535 }),
-		display: opt(int()),
+		display: opt(int({ min: 0, max: 0xffff_ffff })),
 	}),
 	obj({ do: lit("unview") }),
 	/** Answered at once: how a page notices a connection that died without a word. */

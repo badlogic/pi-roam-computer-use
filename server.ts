@@ -7,6 +7,7 @@ import { openDrivers, serveAgents, serveChecks } from "./computers.ts";
 import { COMPUTER_SWITCHES, ComputerToolsKind } from "./contract.ts";
 import { computerPlugin } from "./plugin.ts";
 import { serveScreens } from "./screens.ts";
+import { serveSignInLives } from "./sign-in-lives.ts";
 
 /** The tools' switches, a value per thing. */
 const ComputerSwitches = computerPlugin.thingValue(ComputerToolsKind, "switches", switchesValue(COMPUTER_SWITCHES));
@@ -16,5 +17,6 @@ export default defineFacet((host) => {
 	const drivers = openDrivers(host);
 	serveAgents(host, drivers);
 	serveChecks(host, drivers);
+	serveSignInLives(host);
 	serveScreens(host, drivers);
 });

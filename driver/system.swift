@@ -24,6 +24,9 @@ enum Private {
 		"SLPSGetKeyFocusProcess", as: (@convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> Int32).self)
 	static let processOf = symbol(
 		"GetProcessPID", as: (@convention(c) (UnsafeRawPointer, UnsafeMutablePointer<pid_t>) -> Int32).self)
+	/// Tells of a process, among other things by what its code is recognized.
+	static let codeSigning = symbol(
+		"csops", as: (@convention(c) (pid_t, UInt32, UnsafeMutableRawPointer, Int) -> Int32).self)
 	/// The process macOS asks for permissions in another one's place.
 	static let responsible = symbol(
 		"responsibility_get_pid_responsible_for_pid", as: (@convention(c) (pid_t) -> pid_t).self)
@@ -51,6 +54,14 @@ func keyboardOwner() -> pid_t? {
 	return pid
 }
 
+/// By what macOS recognizes the code process `pid` runs, whatever is at its path by now; nothing for unsigned code.
+func codeOf(_ pid: pid_t) -> Data? {
+	var hash = Data(count: 20)
+	// 5: `CS_OPS_CDHASH`.
+	let status = hash.withUnsafeMutableBytes { Private.codeSigning?(pid, 5, $0.baseAddress!, 20) }
+	return status == 0 ? hash : nil
+}
+
 /// The program that holds the permissions, as System Settings lists it: an app by its name, else the file's name.
 func permissionHolder() -> Fields {
 	let pid = Private.responsible?(getpid()) ?? getpid()
@@ -66,7 +77,11 @@ func permissionHolder() -> Fields {
 	return ["name": URL(fileURLWithPath: path).lastPathComponent, "path": path]
 }
 
+/// For tests: the screen counts as locked while this file is there (`COMPUTER_USE_LOCKED_FILE`). It locks, never unlocks.
+private let lockedFile = getenv("COMPUTER_USE_LOCKED_FILE").map { String(cString: $0) }
+
 func screenLocked() -> Bool {
+	if let lockedFile, access(lockedFile, F_OK) == 0 { return true }
 	guard let session = CGSessionCopyCurrentDictionary() as? Fields else { return true }
 	return (session["CGSSessionScreenIsLocked"] as? Bool ?? false) || !(session["kCGSSessionOnConsoleKey"] as? Bool ?? true)
 }

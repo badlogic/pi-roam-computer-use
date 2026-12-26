@@ -23,9 +23,14 @@ export const KIND = {
 /** In a frame's kind: more of the message follows. */
 const MORE = 0x80;
 
-/** The most a frame says it carries, and the most a message put together may be. */
+/** The most a frame says it carries. */
 const FRAME_MAX = 1 << 20;
-const MESSAGE_MAX = 64 << 20;
+
+/** What a stream may have unfinished: how large one message put together may be, and how many may be under way. */
+export type DecoderLimits = { readonly message: number; readonly unfinished: number };
+
+/** What the driver may send in pieces: its pictures. */
+const PICTURES: DecoderLimits = { message: 64 << 20, unfinished: 16 };
 
 /** The size of a long message's pieces. */
 const PIECE = 64 << 10;
@@ -52,9 +57,19 @@ export function encode(kind: number, id: number, body: Uint8Array): Uint8Array<A
 	return out;
 }
 
-/** The kind and id a whole frame names. */
-export function frameHead(frame: Uint8Array): { readonly kind: number; readonly id: number } {
-	return { kind: frame[4]! & ~MORE, id: new DataView(frame.buffer, frame.byteOffset).getUint32(5, true) };
+/** The kind and id a whole frame names, and whether it is all of its message (a later piece says so too). */
+export function frameHead(frame: Uint8Array): { readonly kind: number; readonly id: number; readonly last: boolean } {
+	const [, , , , kind] = frame;
+	return {
+		kind: kind! & ~MORE,
+		id: new DataView(frame.buffer, frame.byteOffset).getUint32(5, true),
+		last: (kind! & MORE) === 0,
+	};
+}
+
+/** The body of a whole frame. */
+export function frameBody(frame: Uint8Array): Uint8Array {
+	return frame.subarray(HEAD);
 }
 
 /** Frame `frame` as one of id `id`: the same bytes, the id written over. */
@@ -71,12 +86,18 @@ export class Decoder {
 	/** Bytes not taken yet, in their chunks, and how many. */
 	#chunks: Uint8Array[] = [];
 	#length = 0;
-	/** Pieces of messages that are not whole yet, by kind and id. */
-	readonly #parts = new Map<string, Uint8Array[]>();
+	/** Pieces of messages that are not whole yet, by kind and id, and their bytes. */
+	readonly #parts = new Map<string, { readonly pieces: Uint8Array[]; size: number }>();
+	readonly #limits: DecoderLimits;
 
-	constructor(take: (message: Message) => void, pass: (frame: Uint8Array<ArrayBuffer>) => boolean = () => false) {
+	constructor(
+		take: (message: Message) => void,
+		pass: (frame: Uint8Array<ArrayBuffer>) => boolean = () => false,
+		limits = PICTURES,
+	) {
 		this.#take = take;
 		this.#pass = pass;
+		this.#limits = limits;
 	}
 
 	/** Takes the next bytes. Throws when they break the protocol: the stream can't be read any further. */
@@ -95,19 +116,21 @@ export class Decoder {
 
 	#frame(frame: Uint8Array<ArrayBuffer>): void {
 		if (this.#pass(frame)) return;
-		const kind = frame[4]! & ~MORE;
-		const id = new DataView(frame.buffer, frame.byteOffset).getUint32(5, true);
+		const { kind, id, last } = frameHead(frame);
 		const body = frame.subarray(HEAD);
 		const key = `${kind} ${id}`;
-		const parts = this.#parts.get(key);
-		if ((frame[4]! & MORE) !== 0) {
-			if (parts === undefined) this.#parts.set(key, [body]);
-			else if (sizeOf(parts) + body.length > MESSAGE_MAX) throw new Error("a message without end");
-			else parts.push(body);
+		const parts = this.#parts.get(key) ?? { pieces: [], size: 0 };
+		parts.pieces.push(body);
+		parts.size += body.length;
+		// An empty piece brings its message no nearer to its end.
+		if (parts.size > this.#limits.message || (!last && body.length === 0)) throw new Error("a message without end");
+		if (last) {
+			this.#parts.delete(key);
+			this.#take({ kind, id, body: parts.pieces.length === 1 ? body : joined(parts.pieces) });
 			return;
 		}
-		this.#parts.delete(key);
-		this.#take({ kind, id, body: parts === undefined ? body : joined([...parts, body]) });
+		this.#parts.set(key, parts);
+		if (this.#parts.size > this.#limits.unfinished) throw new Error("too many messages without end");
 	}
 
 	/** The first `count` bytes, left where they are. */
@@ -151,6 +174,13 @@ function joined(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
 /** The longest text a request takes. */
 const TEXT_MAX = 100_000;
 
+/** The farthest one request scrolls, in points: more would keep the driver from everyone else. */
+export const SCROLL_MAX = 10_000;
+
+/** A place in a window, in its points; and how far to scroll. */
+export const Place = num({ min: 0, max: 100_000 });
+export const Scroll = num({ min: -SCROLL_MAX, max: SCROLL_MAX });
+
 /** What an agent asks of a driver: `do` and the fields it takes (`docs/protocol.md`, "Requests"). */
 export const Command = obj({
 	do: oneOf(
@@ -171,8 +201,8 @@ export const Command = obj({
 	ref: opt(str({ max: 20 })),
 	label: opt(str({ max: 1000 })),
 	role: opt(str({ max: 60 })),
-	x: opt(num()),
-	y: opt(num()),
+	x: opt(Place),
+	y: opt(Place),
 	text: opt(str({ max: TEXT_MAX })),
 	replace: opt(bool()),
 	key: opt(str({ min: 1, max: 60 })),
@@ -181,13 +211,13 @@ export const Command = obj({
 	contextMenu: opt(bool()),
 	button: opt(oneOf("left", "right")),
 	count: opt(int({ min: 1, max: 100 })),
-	dx: opt(num()),
-	dy: opt(num()),
+	dx: opt(Scroll),
+	dy: opt(Scroll),
 	limit: opt(int({ min: 1, max: 5000 })),
 	offscreen: opt(bool()),
 	see: opt(oneOf("changes", "screenshot")),
 	size: opt(int({ min: 64, max: 4096 })),
-	region: opt(arr(num(), { min: 4, max: 4 })),
+	region: opt(arr(Place, { min: 4, max: 4 })),
 	mayDisturb: opt(bool()),
 });
 

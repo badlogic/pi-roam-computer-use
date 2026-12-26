@@ -1,6 +1,7 @@
 // The promise of the background: an action leaves the frontmost app, the keyboard, the order of the windows and the
 // pointer as they were. All are read before and after; a change nobody at the Mac can have made fails the action, loudly.
-// An app in front is refused: someone is using it. A menu takes the keyboard while it is open (`popup.swift`).
+// An app in front is refused: someone is using it, and an action under way stops as soon as someone takes the app over,
+// locks the screen or takes the request back (`goOn`, asked before every event and press). A menu takes the keyboard while it is open (`popup.swift`).
 import Cocoa
 
 /// What must not change.
@@ -42,6 +43,18 @@ struct Surroundings {
 /// Seconds since the last `event` of a mouse, a trackpad or a keyboard of this Mac.
 func idle(_ event: CGEventType) -> Double {
 	CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: event)
+}
+
+/// Refuses to go on with an action. It is asked before each event, press and change: an action may take seconds, and a
+/// person may have begun to use the app meanwhile.
+func goOn(_ target: Target) throws {
+	if requests.stops { throw stopped() }
+	if screenLocked() { throw Failure("locked", "The screen was locked meanwhile: the action stopped where it was.") }
+	if target.app.isTerminated { throw Failure("gone", "\(target.name) has ended.") }
+	// The keyboard says it sooner than the app in front. An open menu of the app has it too, for as long as it is open.
+	if target.inFront || keyboardOwner() == target.pid && !menuIsOpen(target.pid) {
+		throw Failure("in_use", "Someone is using \(target.name) now: the action stopped where it was.")
+	}
 }
 
 /// How long the effects of an action get before the surroundings are read again.

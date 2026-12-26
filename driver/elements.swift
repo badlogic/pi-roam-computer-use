@@ -28,6 +28,8 @@ private func asElement(_ value: AnyObject?) -> AXUIElement? {
 	return (value as! AXUIElement)
 }
 
+func parent(of element: AXUIElement) -> AXUIElement? { asElement(attribute(element, kAXParentAttribute)) }
+
 func frame(of element: AXUIElement) -> CGRect? {
 	rectangle(attribute(element, kAXPositionAttribute), attribute(element, kAXSizeAttribute))
 }
@@ -55,7 +57,6 @@ struct Element {
 	let value: String
 	let frame: CGRect
 	let states: [String]
-	let depth: Int
 
 	/// The fields an answer gives, those that say nothing left out.
 	func fields(pid: pid_t) -> Fields {
@@ -152,11 +153,11 @@ struct Walk {
 	@discardableResult
 	private mutating func visit(_ element: AXUIElement, _ depth: Int, in label: String = "") -> [String] {
 		seen += 1
-		if seen > Walk.mostElements || depth > Walk.mostDepth || Date() > deadline {
+		if seen > Walk.mostElements || depth > Walk.mostDepth || Date() > deadline || requests.stops {
 			cut = true
 			return []
 		}
-		guard let (read, children) = read(element, depth) else { return [] }
+		guard let (read, children) = read(element) else { return [] }
 		var item = read
 		if let visible, !item.frame.isEmpty, !item.frame.intersects(visible) {
 			outside += 1
@@ -186,7 +187,7 @@ struct Walk {
 		return item.says && item.role != "Image" ? [] : texts
 	}
 
-	private func read(_ element: AXUIElement, _ depth: Int) -> (Element, [AXUIElement])? {
+	private func read(_ element: AXUIElement) -> (Element, [AXUIElement])? {
 		var values: CFArray?
 		guard AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values) == .success,
 			let values = values as? [AnyObject], values.count == attributes.count
@@ -208,7 +209,7 @@ struct Walk {
 		if text(1) == "AXSecureTextField" { states.append("password") }
 		let frame = (rectangle(values[6], values[7]) ?? .zero).offsetBy(dx: -origin.x, dy: -origin.y)
 		let item = Element(
-			element: element, role: role, label: label, value: words(values[5]), frame: frame, states: states, depth: depth)
+			element: element, role: role, label: label, value: words(values[5]), frame: frame, states: states)
 		return (item, children(of: element, role: role, all: values[13] as? [AXUIElement] ?? []))
 	}
 
@@ -239,7 +240,7 @@ func openMenus(_ pid: pid_t) -> [AXUIElement] {
 		for _ in 0..<4 {
 			guard let element = hit else { return nil }
 			if attribute(element, kAXRoleAttribute) as? String == kAXMenuRole { return element }
-			hit = asElement(attribute(element, kAXParentAttribute))
+			hit = parent(of: element)
 		}
 		return nil
 	}
@@ -387,5 +388,5 @@ func single(_ element: AXUIElement, _ window: Window) -> Element? {
 	return Element(
 		element: element, role: String(role.dropFirst(2)), label: label ?? "",
 		value: words(attribute(element, kAXValueAttribute)), frame: place,
-		states: attribute(element, kAXEnabledAttribute) as? Bool == false ? ["disabled"] : [], depth: 0)
+		states: attribute(element, kAXEnabledAttribute) as? Bool == false ? ["disabled"] : [])
 }

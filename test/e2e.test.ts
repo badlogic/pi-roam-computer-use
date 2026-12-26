@@ -1,11 +1,15 @@
 // The agents' tools from a script to the driver: nobody has them until a person adds the thing; then a script works the
-// app of the machine the session works on, its screenshot an image block; a switch and a lost role stop the next call.
+// app of the machine the session works on, its screenshot an image block; a switch and a machine they may not work on stop
+// the next call, and only an Admin turns a switch.
 
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { after, afterEach, before, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { TEST_MODEL_PROVIDER, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { person, TEST_MODEL_PROVIDER, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { ComputerToolsKind } from "../contract.ts";
 import { agentAt, passForMac, pluginCopy, TOOLS } from "./world.ts";
 
 let plugin: string;
@@ -21,7 +25,11 @@ after(async () => {
 
 let server: TestServer;
 let agent: Awaited<ReturnType<typeof agentAt>>;
+/** What the driver was asked. */
+let log: string;
 beforeEach(async () => {
+	log = join(await mkdtemp(join(tmpdir(), "e2e-")), "log");
+	process.env.STAND_IN_LOG = log;
 	server = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
 	agent = await agentAt(server, plugin);
 });
@@ -30,6 +38,8 @@ afterEach(async () => {
 		await agent?.close();
 	} finally {
 		await server?.close(context);
+		delete process.env.STAND_IN_LOG;
+		await rm(dirname(log), { recursive: true, force: true });
 	}
 });
 
@@ -38,9 +48,14 @@ const returned = ({ text }: { readonly text: string }) => JSON.parse(text.slice(
 
 it("gives nobody the tools until a person adds them, and an agent can't add them itself", async () => {
 	assert.match((await agent.script(`return ${TOOLS}status({})`)).text, /not a function|unknown|no tool/i);
-	const made = await agent.script(`return ${TOOLS}make({})`);
-	assert.equal(made.isError, true);
-	assert.match(made.text, /people only|ask a person|Admin/);
+	// Without them an agent sees nothing of the plugin, a tool that makes them neither.
+	const about = async () => (await agent.script(`return JSON.stringify(Object.keys(tools))`)).text;
+	assert.doesNotMatch(await about(), /mac_cu/);
+	const listed = async () => (await agent.script(`return await api("badlogic__mac_cu__tools")`)).text;
+	assert.doesNotMatch(await listed(), /close_menu/);
+	await agent.addTools();
+	assert.match(await listed(), /close_menu/);
+	assert.doesNotMatch(await listed(), /__make|__switch|__config/);
 });
 
 it("works an app of the session's machine from a script, its pictures image blocks", async () => {
@@ -79,4 +94,35 @@ it("takes a switched off tool away, and refuses a machine the agents may not wor
 	const other = await agent.script(`return ${TOOLS}status({ machine: "no-such-machine" })`);
 	assert.equal(other.isError, true);
 	assert.match(other.text, /not available/);
+});
+
+it("shows after an action nothing whose tool is switched off, and does not do the action either", async () => {
+	const tools = await agent.addTools();
+	const press = (see: string) => agent.script(`return ${TOOLS}press({ app: "Notes", label: "Save", see: "${see}" })`);
+	assert.equal((await press("screenshot")).isError, false);
+	await agent.switchTool(tools, "screenshot", false);
+	await agent.switchTool(tools, "tree", false);
+	for (const see of ["screenshot", "changes"]) {
+		const refused = await press(see);
+		assert.equal(refused.isError, true);
+		assert.match(refused.text, /switched off here.*Nothing was done/);
+	}
+	assert.equal((await agent.script(`return ${TOOLS}press({ app: "Notes", label: "Save" })`)).isError, false);
+	// Pressed twice: what was refused did not happen.
+	const pressed = (await readFile(log, "utf8")).split("\n").filter((line) => line === "press Save");
+	assert.equal(pressed.length, 2);
+});
+
+it("lets only an Admin switch the tools, add, move or remove them", async () => {
+	const tools = await agent.addTools();
+	const { workspace } = agent;
+	const ann = await person(server, { name: "Ann", in: [workspace], role: "editor" }, context);
+	const link = await server.client(ann, context);
+	await link.root(async (ctx) => {
+		const held = await ctx.get(ComputerToolsKind.contract, { workspace, thing: tools });
+		assert.deepEqual([held.granted.has("read"), held.granted.has("edit")], [true, false]);
+		const place = await ctx.get(Workspace, { workspace });
+		const mover = withTicks(place, "move")!;
+		await assert.rejects(mover.removeThing({ thing: tools }, ctx), { code: "forbidden" });
+	}, context);
 });

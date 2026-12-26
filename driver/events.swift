@@ -39,7 +39,9 @@ private func address(_ event: CGEvent, _ target: Target, _ point: CGPoint) {
 	event.flags = []
 }
 
-func sendMouse(_ type: CGEventType, _ point: CGPoint, _ target: Target, button: CGMouseButton = .left, count: Int = 1) {
+private func sendMouse(
+	_ type: CGEventType, _ point: CGPoint, _ target: Target, button: CGMouseButton = .left, count: Int = 1
+) {
 	guard
 		let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: .zero, mouseButton: button)
 	else { return }
@@ -52,24 +54,37 @@ func sendMouse(_ type: CGEventType, _ point: CGPoint, _ target: Target, button: 
 }
 
 /// Clicks in the window. The app may bring the window above others for it, as for a person's click.
-func sendClick(_ point: CGPoint, _ target: Target, right: Bool, count: Int) {
+func sendClick(_ point: CGPoint, _ target: Target, right: Bool, count: Int) throws {
+	try goOn(target)
 	sendMouse(.mouseMoved, point, target)
 	usleep(30_000)
 	for number in 1...count {
+		try goOn(target)
+		try needSamePlace(target)
 		sendMouse(right ? .rightMouseDown : .leftMouseDown, point, target, button: right ? .right : .left, count: number)
 		usleep(30_000)
+		// What went down comes up, whoever uses the Mac by now.
 		sendMouse(right ? .rightMouseUp : .leftMouseUp, point, target, button: right ? .right : .left, count: number)
 		if number < count { usleep(40_000) }
 	}
 }
 
+/// Refuses a click into a window that has moved since it was read: something else may be there now.
+private func needSamePlace(_ target: Target) throws {
+	if frameNow(target.window.id) != target.window.frame {
+		throw Failure("gone", "The window moved or closed meanwhile: read it again.")
+	}
+}
+
 /// Scrolls by `dx` and `dy` points, down and right positive, in steps as a trackpad sends them.
-func sendScroll(_ point: CGPoint, _ target: Target, dx: Double, dy: Double) {
+func sendScroll(_ point: CGPoint, _ target: Target, dx: Double, dy: Double) throws {
+	try goOn(target)
 	sendMouse(.mouseMoved, point, target)
 	usleep(20_000)
 	let steps = max(1, Int((max(abs(dx), abs(dy)) / 80).rounded(.up)))
 	var sent = (x: 0, y: 0)
 	for step in 1...steps {
+		try goOn(target)
 		let to = (x: Int(dx * Double(step) / Double(steps)), y: Int(dy * Double(step) / Double(steps)))
 		// The wheel turns the other way: up and left are positive there.
 		if let event = CGEvent(
@@ -84,7 +99,13 @@ func sendScroll(_ point: CGPoint, _ target: Target, dx: Double, dy: Double) {
 	}
 }
 
-func sendKey(_ code: CGKeyCode, _ flags: CGEventFlags, _ target: Target) {
+func sendKey(_ code: CGKeyCode, _ flags: CGEventFlags, _ target: Target) throws {
+	try goOn(target)
+	postKey(code, flags, target)
+}
+
+/// Sends a key without asking first (`goOn`).
+func postKey(_ code: CGKeyCode, _ flags: CGEventFlags, _ target: Target) {
 	for down in [true, false] {
 		guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
 		event.flags = flags
@@ -93,26 +114,40 @@ func sendKey(_ code: CGKeyCode, _ flags: CGEventFlags, _ target: Target) {
 	}
 }
 
-/// Types `text` as characters, whatever the keyboard's layout. A line break is Return, a tab Tab.
-func sendText(_ text: String, _ target: Target) {
-	for character in text {
-		if character.isNewline {
-			sendKey(CGKeyCode(kVK_Return), [], target)
-			continue
+/// How often it is looked whether what has the focus still takes text.
+private let focusLook: TimeInterval = 0.05
+
+/// Types `text` as characters, whatever the keyboard's layout, for as long as `takesText`. A line break is Return, a tab
+/// Tab. Stopped halfway, the failure says how many characters are typed.
+func sendText(_ text: String, _ target: Target, while takesText: () -> Bool) throws {
+	var typed = 0
+	var looked = Date()
+	do {
+		for character in text {
+			try goOn(target)
+			if Date().timeIntervalSince(looked) > focusLook {
+				guard takesText() else { throw Failure("no_focus", "The focus left the field while it was typed in.") }
+				looked = Date()
+			}
+			send(character, target)
+			typed += 1
 		}
-		if character == "\t" {
-			sendKey(CGKeyCode(kVK_Tab), [], target)
-			continue
-		}
-		let units = Array(String(character).utf16)
-		for down in [true, false] {
-			guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
-			event.flags = []
-			event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-			post(event, to: target.pid)
-		}
-		usleep(6_000)
+	} catch let failure as Failure {
+		throw Failure(failure.code, failure.message, ["typed": typed])
 	}
+}
+
+private func send(_ character: Character, _ target: Target) {
+	if character.isNewline { return postKey(CGKeyCode(kVK_Return), [], target) }
+	if character == "\t" { return postKey(CGKeyCode(kVK_Tab), [], target) }
+	let units = Array(String(character).utf16)
+	for down in [true, false] {
+		guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+		event.flags = []
+		event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+		post(event, to: target.pid)
+	}
+	usleep(6_000)
 }
 
 let escapeKey = CGKeyCode(kVK_Escape)

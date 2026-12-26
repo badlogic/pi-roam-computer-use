@@ -6,6 +6,8 @@ import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
 import { sha256 } from "./driver-file.ts";
+import { messages } from "./messages.ts";
+import { SaidError } from "./said-error.ts";
 
 /** The systems with a driver. */
 export type SystemName = "macos";
@@ -19,14 +21,17 @@ export type System = {
 	has(env: ExecutionEnv, path: string, hash: string, context: Context): Promise<boolean>;
 	/** Checks the file at `from` against `hash`, makes it executable and moves it to `path` in one step. */
 	place(env: ExecutionEnv, from: string, path: string, hash: string, context: Context): Promise<void>;
-	/** The command that starts the driver; `once` one answer to `permissions` and the end. */
-	start(path: string, once?: "permissions"): readonly string[];
+	/**
+	 * The command that starts the driver, once it has looked again that the file at `path` is the one with `hash`; `once`
+	 * one answer to `permissions` and the end.
+	 */
+	start(path: string, hash: string, once?: "permissions"): readonly string[];
 };
 
-/** What a machine is: a system with a driver, or why not, the machine's name left as `{machine}`. */
+/** What a machine is: a system with a driver, or why not, for the machine named `name`. */
 export type SystemFound =
 	| { readonly kind: "found"; readonly system: System; readonly osVersion: string }
-	| { readonly kind: "none"; readonly why: string };
+	| { readonly kind: "none"; readonly why: (name: string) => SaidError };
 
 /** The lowest macOS the driver is built for (`scripts/build-driver.sh`). */
 export const MINIMUM_MACOS = "14.0";
@@ -46,20 +51,40 @@ find "$folder" -type f ! -name "$(basename "$2")" -mtime +0 -exec rm -f {} + || 
 		const { code, out } = await run(env, ["/bin/sh", "-c", script, "sh", from, path, hash], context);
 		if (code !== 0) throw new Error(`the driver could not be put on the Mac: ${out || "its copy is damaged"}`);
 	},
-	start: (path, once) => (once === undefined ? [path] : [path, once]),
+	// Looked at and started in one breath: the file lies in the user's own folder, and what they let run there could have
+	// changed it since. macOS starts files by their path alone, so a moment stays between the two; whoever can use it can
+	// start pi-env themselves, which holds the permissions.
+	start: (path, hash, once) => [
+		"/bin/sh",
+		"-c",
+		`test "$(/usr/bin/shasum -a 256 "$1" | cut -d " " -f 1)" = "$2" || { echo "the driver's file was changed: try again" >&2; exit 97; }
+file=$1; shift 2; exec "$file" "$@"`,
+		...["sh", path, hash],
+		...(once === undefined ? [] : [once]),
+	],
 };
 
 /** Finds the system of the machine behind `host` with one short command; nothing is copied there yet. */
 export async function findSystem(host: MachineHost, context: Context): Promise<SystemFound> {
-	if (host.platform === "windows")
-		return { kind: "none", why: "{machine} runs Windows: there is no driver for it yet" };
-	const { out } = await run(host.env, ["/bin/sh", "-c", "uname -s; uname -m; sw_vers -productVersion"], context);
-	const [name, , osVersion = ""] = out.split("\n");
-	if (name !== "Darwin") return { kind: "none", why: "{machine} is not a Mac" };
+	if (host.platform === "windows") {
+		return { kind: "none", why: refused("runs Windows: there is no driver for it yet", "noWindows") };
+	}
+	const { out } = await run(host.env, ["/bin/sh", "-c", "uname -s; sw_vers -productVersion"], context);
+	const [system, osVersion = ""] = out.split("\n");
+	if (system !== "Darwin") return { kind: "none", why: refused("is not a Mac", "notMac") };
 	if (older(osVersion, MINIMUM_MACOS)) {
-		return { kind: "none", why: `{machine} runs macOS ${osVersion}: computer use needs ${MINIMUM_MACOS} or newer` };
+		const text = `runs macOS ${osVersion}: computer use needs ${MINIMUM_MACOS} or newer`;
+		return {
+			kind: "none",
+			why: (name) => new SaidError(`${name} ${text}`, messages.message("tooOld", name, osVersion, MINIMUM_MACOS)),
+		};
 	}
 	return { kind: "found", system: macos, osVersion };
+}
+
+/** Why a machine has no driver: `text` after its name. */
+function refused(text: string, said: "noWindows" | "notMac"): (name: string) => SaidError {
+	return (name) => new SaidError(`${name} ${text}`, messages.message(said, name));
 }
 
 /** Whether version `a` is below `b`. */

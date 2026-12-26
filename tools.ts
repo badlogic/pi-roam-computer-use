@@ -8,6 +8,7 @@ import {
 	bool,
 	type Context,
 	described,
+	idOf,
 	int,
 	lit,
 	num,
@@ -18,6 +19,9 @@ import {
 	type SessionId,
 	type Static,
 	str,
+	ThingsList,
+	type WorkspaceId,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -25,7 +29,7 @@ import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, type CodeModeTool, defineTool, type OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ComputerToolsKind } from "./contract.ts";
 import { AgentComputers } from "./own.ts";
-import { type Command, Permission } from "./protocol.ts";
+import { type Command, Permission, Place, SCROLL_MAX, Scroll } from "./protocol.ts";
 
 /** The namespace's one line in every request. */
 export const COMPUTER_DESCRIPTION =
@@ -62,7 +66,7 @@ const ELEMENT = {
 const See = opt(
 	described(
 		oneOf("changes", "screenshot"),
-		"What to see of the window afterwards: the elements that came, went or changed, or a picture (screenshot).",
+		"What to see of the window afterwards: the elements that came, went or changed (needs the tree tool), or a picture (needs the screenshot tool).",
 	),
 );
 const MayDisturb = opt(
@@ -144,6 +148,29 @@ export function computerTools(at: ToolsAt): CodeModeTool[] {
 
 const toolName = (verb: Command["do"]) => agentTool(ComputerToolsKind.name, verb);
 
+/** The switch of what an action shows besides what it does: a picture is `screenshot`'s, the changed elements `tree`'s. */
+const SEES = { screenshot: "screenshot", changes: "tree" } as const;
+
+/**
+ * Refuses an action that would show what is switched off here, before it does anything: the switches of the nearest tools
+ * the session's agents have, which give them the action too.
+ */
+async function needSight(session: SessionId, see: keyof typeof SEES, context: Context): Promise<void> {
+	// A session is a workspace, by the same id.
+	const workspace = session as unknown as WorkspaceId;
+	const disabled = await chord(async (ctx) => {
+		const { list } = await ctx.get(ThingsList, { workspace, kind: ComputerToolsKind.name, from: "" });
+		const listed = await list.watch(ctx);
+		const row = listed.value.rows.findLast(({ hidden }) => !hidden);
+		await listed.stop();
+		const thing = row && idOf(ComputerToolsKind, row);
+		if (thing === undefined) return undefined;
+		return withTicks(await ctx.get(ComputerToolsKind.contract, { workspace, thing }), "use")?.disabled.value;
+	}, context);
+	if (disabled !== undefined && !disabled.includes(SEES[see])) return;
+	throw new Error(`computer use: ${SEES[see]} is switched off here, so see: "${see}" is too. Nothing was done.`);
+}
+
 /** Runs `command` on `machine`, else where conversation `api.conversationId` works; its picture as an image block. */
 async function run(
 	{ session, harness }: ToolsAt,
@@ -179,6 +206,7 @@ function actionTool(
 		parameters: obj({ machine: Machine, app: App, window: Window, ...parameters }) as Schema<ActionArguments>,
 		structuredOutputSchema: Done,
 		execute: async ({ machine, ...args }, api, context) => {
+			if (args.see !== undefined) await needSight(at.session, args.see, context);
 			const { fields, image } = await run(at, api, machine, { do: verb, ...args }, context);
 			const done = { ...fields, ...(image && { screenshot: image }) } as Done;
 			const said = JSON.stringify({ ...done, ...(image && { screenshot: "a picture" }) });
@@ -266,7 +294,7 @@ function screenshotTool(at: ToolsAt) {
 			...TARGET,
 			region: opt(
 				described(
-					arr(num(), { min: 4, max: 4 }),
+					arr(Place, { min: 4, max: 4 }),
 					"Only this part, sharper: x, y, width, height in the window's points.",
 				),
 			),
@@ -343,8 +371,8 @@ function clickTool(at: ToolsAt) {
 			`window above the person's, so it needs mayDisturb: true.`,
 		{
 			...ELEMENT,
-			x: opt(described(num(), "In the window's points, from its left.")),
-			y: opt(described(num(), "In the window's points, from its top.")),
+			x: opt(described(Place, "In the window's points, from its left.")),
+			y: opt(described(Place, "In the window's points, from its top.")),
 			button: opt(oneOf("left", "right")),
 			count: opt(described(int({ min: 1, max: 3 }), "2: a double click.")),
 			choose: opt(described(str({ min: 1, max: 300 }), "The item to take of the menu a right click opens.")),
@@ -357,10 +385,10 @@ function clickTool(at: ToolsAt) {
 function scrollTool(at: ToolsAt) {
 	return actionTool(at, "scroll", `Scrolls at an element, at a point, or in the window's middle, by points.`, {
 		...ELEMENT,
-		x: opt(num()),
-		y: opt(num()),
-		dy: opt(described(num(), "Down is positive.")),
-		dx: opt(described(num(), "Right is positive.")),
+		x: opt(Place),
+		y: opt(Place),
+		dy: opt(described(Scroll, `Down is positive; at most ${SCROLL_MAX} at once.`)),
+		dx: opt(described(Scroll, "Right is positive.")),
 		see: See,
 	});
 }

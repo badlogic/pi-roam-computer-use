@@ -23,12 +23,17 @@ export const COMPUTER_SWITCHES = [
 	"close_menu",
 ] as const;
 
-const { seed: _seed, ...switches } = toolSwitches(COMPUTER_SWITCHES, "Computer use");
+const { seed: _seed, ticks, ...switches } = toolSwitches(COMPUTER_SWITCHES, "Computer use");
 
-/** The computer use tools: one switch per tool; Use gives the agents those switched on. Not seeded, made by an Admin. */
+/**
+ * The computer use tools: one switch per tool; Use gives the agents those switched on. Not seeded: an Admin makes them,
+ * and only an Admin switches, moves or removes them. What was left off stays off for everyone below.
+ */
 export const ComputerToolsKind = computerPlugin.thing("tools", {
 	...switches,
 	make: { atLeast: admin, for: "people" },
+	placeAtLeast: admin,
+	ticks: { ...ticks, edit: { ...ticks.edit, atLeast: admin } },
 });
 
 /** A computer use tools thing's id. */
@@ -40,13 +45,17 @@ export const Watcher = obj({ person: PersonId, name: str(), controls: bool() });
 /** Someone with a screen open (see `Watcher`). */
 export type Watcher = Static<typeof Watcher>;
 
+/** The roles that let someone watch a screen, and control it, without being an Admin: Share offers them on a screen. */
+export const Watching = computerPlugin.role("watching", { label: messages.message("roleWatching") });
+export const Controlling = computerPlugin.role("controlling", { label: messages.message("roleControlling") });
+
 /** A screen's one view. */
 export const ScreenView = computerPlugin.view("screen");
 
 /**
  * A computer's screen: which machine (`""`: none chosen yet) and who has it open now. Watch shows it, Control also works
- * its mouse and keyboard and chooses the machine: two rights of their own, an Admin's unless given to someone. A person
- * also needs Use on the machine. No right is an agent's.
+ * its mouse and keyboard and chooses the machine: an Admin has both, anyone else what a role of the screen's own gives
+ * them (`Watching`, `Controlling`). A person also needs Use on the machine. No right is an agent's.
  */
 export const ScreenKind = computerPlugin.thing("screen", {
 	version: 1,
@@ -59,8 +68,18 @@ export const ScreenKind = computerPlugin.thing("screen", {
 		choose: method(obj({ machine: MachineId }), nul()),
 	},
 	ticks: {
-		watch: { label: messages.message("tickWatch"), for: "people", gives: ["machine", "watchers", "attach"] },
-		control: { label: messages.message("tickControl"), for: "people", gives: ["watch", "choose"] },
+		watch: {
+			label: messages.message("tickWatch"),
+			for: "people",
+			gives: ["machine", "watchers", "attach"],
+			atLeast: [admin, Watching],
+		},
+		control: {
+			label: messages.message("tickControl"),
+			for: "people",
+			gives: ["watch", "choose"],
+			atLeast: [admin, Controlling],
+		},
 	},
 });
 

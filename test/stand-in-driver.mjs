@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
 // A driver for tests, on any system: it speaks the real protocol (`docs/protocol.md`) and operates nothing. What it lacks
-// comes from files beside it: `missing` names a permission not granted.
+// comes from files beside it: `missing` names a permission not granted. Lines a test adds to `STAND_IN_NEWS` go out as
+// events of the view it shows; a view asked while `STAND_IN_SLOW` is there is never answered.
 
 import { randomFillSync } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
 import { dirname, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
@@ -75,7 +76,25 @@ function note(line) {
 
 const DISPLAY = { display: 1, name: "Built-in Display", width: 640, height: 360, main: true };
 
+/** The view shown last: the one the news is of. */
+let shown = 0;
+const { STAND_IN_NEWS: news } = process.env;
+if (news !== undefined) {
+	const read = () => (existsSync(news) ? readFileSync(news, "utf8") : "");
+	let said = read().length;
+	watchFile(news, { interval: 10 }, () => {
+		const text = read();
+		for (const line of text.slice(said).split("\n").filter(Boolean)) {
+			send(6, shown, Buffer.from(line));
+			// As the real one: an unlocked screen's pictures come again from a key frame.
+			if (JSON.parse(line).locked === false) for (const { kind, body } of recorded()) send(kind, shown, body);
+		}
+		said = text.length;
+	});
+}
+
 function view(id, { codecs, width, height }) {
+	shown = id;
 	note(`view ${codecs.join(",")} ${width > 0 && height > 0}`);
 	send(3, id, json({ codec: "h264", width: 640, height: 360, displays: [DISPLAY] }));
 	for (const { kind, body } of recorded()) send(kind, id, body);
@@ -85,11 +104,24 @@ function answer(id, request) {
 	if (request.do === "view") {
 		if (seen.permissions.some(({ granted }) => !granted))
 			return send(4, id, json({ code: "not_permitted", message: "macOS does not allow this yet." }));
+		if (process.env.STAND_IN_SLOW !== undefined && existsSync(process.env.STAND_IN_SLOW)) return note("slow view");
 		return view(id, request);
 	}
 	if (request.do === "unview") {
 		note("unview");
 		return send(3, id, json({}));
+	}
+	if (request.do === "cancel") {
+		note(`cancel ${request.request}`);
+		return send(3, id, json({}));
+	}
+	if (request.do === "control") {
+		note(`control ${request.on ? "on" : "off"}`);
+		if (request.on && status().permissions.some(({ id, granted }) => id === "accessibility" && !granted)) {
+			const message = "macOS does not allow this yet.";
+			return send(4, id, json({ code: "not_permitted", message, permission: "Accessibility" }));
+		}
+		return send(3, id, json({ controls: request.on }));
 	}
 	switch (request.do) {
 		case "ping":
@@ -107,6 +139,8 @@ function answer(id, request) {
 			if (request.label === "Same")
 				return send(4, id, json({ code: "ambiguous", message: "2 elements match", candidates: [{ ref: "e1" }] }));
 			if (request.label === "Crash") process.exit(3);
+			if (request.label === "Never") return note(`never ${id}`);
+			note(`press ${request.label}`);
 			const did = {
 				did: `pressed ${request.label} in ${request.app}`,
 				surroundings: { before: surroundings, after: surroundings },

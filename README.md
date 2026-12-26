@@ -12,6 +12,17 @@ Neither gives the other, and nobody has either until an Admin adds it.
 
 <img src="docs/1-screen.png" width="640" alt="A computer's screen in Pi, controlled: the picture, and below it the keys a phone's keyboard lacks">
 
+## Before you add it
+
+- **An agent with these tools can do on that Mac whatever its user can**, in every app and with everything that user is
+  signed in to. **That includes your Pi:** where you are signed in to it in a browser on that Mac, the agent can press Share,
+  approve a request or change a setting there, as you.
+- **Whoever can write to such an agent has the same power.** Sharing the place shares it.
+- **What is on a screen is untrusted.** A web page or a mail can hold text written for the agent. The tools tell it not to
+  follow any; that is advice, not a wall. Give it what the task needs.
+- **Someone who controls the screen sits at that Mac**, with its mouse and keyboard.
+- A screenshot stays in the conversation, for everyone who may read it.
+
 ## Install
 
 ```sh
@@ -24,7 +35,8 @@ At the first use the Pi's server downloads the driver from this repository, chec
 
 Then add what you want, as an Admin of a place (a project, or Global for all of them):
 
-- **New, Computer use tools**: agents at and below that place get the tools, one switch for each.
+- **New, Computer use tools**: agents at and below that place get the tools, one switch for each. Only an Admin turns the
+  switches; agents have no tool for it, whatever "Agents pick their own tools" says there.
 - **New, Computer screen**: opens the screen; choose the Mac in it. In a session it is also a pane: **+**, Computer screen.
 
 ## Permissions on the Mac
@@ -81,7 +93,9 @@ that one app's process. What can't be done quietly is refused until the agent sa
   taken at once, and it is closed: about 0.4 seconds, 0.05 when only its items are read. One that opens unasked is closed
   again. Menus a web page draws itself leave the keyboard alone, and menu bar items are pressed without opening the menu.
 
-An app you have in front is left alone.
+An app you have in front is left alone. An action asks again before every key and every press: bring its app to the front,
+lock the screen or stop the agent, and it stops where it is. Something that needs a pause in your typing and gets none is
+refused.
 
 ## The screen
 
@@ -92,9 +106,13 @@ whatever is in front there. **Stop** gives them back; a lost connection does too
   keyboard layout. Shortcuts your browser keeps for itself (cmd+W, cmd+T) don't reach the Mac.
 - On a phone: tap to click, tap and hold the second tap to drag, press long for a right click, two fingers to scroll, spread
   them to zoom, one finger to move the zoomed picture. The row below has Esc, Tab, arrows, ⌘ ⌃ ⌥ ⇧ and the keyboard.
-- Watching and controlling are two rights, both an Admin's unless you give them to someone (**Share**), and both need Use of
-  the machine. They are checked while the screen is open: take one away and it ends at once. The bar says who else is there.
-- macOS shows its own recording sign on that Mac all the while.
+- Watching and controlling are two rights. An Admin has both. Anyone else gets them in **Share** on the screen, under "More
+  roles": **Watch the computer's screen** or **Control the computer's screen**; and they need Use of the machine (Editor).
+  All of it is checked while the screen is open: take a role away or end the sign-in, and it is over at once. The bar says
+  who else is there.
+- **Whoever is at the Mac has the last word.** macOS shows its own recording sign there all the while: stop the sharing in
+  it, and nobody sees or controls the screen until someone asks for it again. A locked screen is neither shown nor
+  controlled; unlocked, the picture comes back, the control has to be taken anew.
 
 <img src="docs/2-phone.png" width="260" alt="The screen on a phone, zoomed in">
 
@@ -126,17 +144,10 @@ The driver took 5 to 9 % of one processor core meanwhile.
   until they are restarted. Chrome and its relatives are asked too, until the driver ends. Safari and Firefox were not tried.
 - **Windows on other desktops** can be read, pressed by element and typed in, but not clicked. A minimized window often
   gives no picture.
+- **A lot of text into an app that takes only keys** goes one character after the other, at most 4,000 at once.
 - **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
   video and password fields that keep other programs' keys out were not tried.
 - No sound, no files, no second person's pointer. Windows and Linux have no driver.
-
-## Before you add it
-
-- **Whoever can write to an agent with these tools can operate that Mac's apps as its user**, with everything that user is
-  signed in to. Sharing the place shares that. An agent with a shell on that Mac could do the same.
-- **What is on a screen is untrusted.** A web page or a mail can hold text written for the agent. The tools tell it not to
-  follow any; that is advice, not a wall. Give it what the task needs.
-- A screenshot stays in the conversation, for everyone who may read it.
 
 ## What is left on the Mac
 
@@ -157,6 +168,7 @@ CHROMIUM_BIN=<a Chromium that decodes H.264> npm test   # the screen in a real b
 The driver is Swift, in `driver/`; [docs/protocol.md](docs/protocol.md) says how the plugin talks to it. On a Mac with
 Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
 build, start Pi with `MAC_CU_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
+`npm test` on that Mac also tries the driver's own rules (`test/mac-driver.test.ts`); it moves no pointer and types nothing.
 
 ### A new driver
 

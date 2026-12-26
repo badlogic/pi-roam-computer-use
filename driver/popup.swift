@@ -15,13 +15,21 @@ func needMayDisturb(_ request: Request, _ target: Target, _ what: String) throws
 			"may_disturb",
 			"\(what) opens a menu, which takes the keyboard from the person at this Mac until it closes. \(accept)")
 	}
-	waitForPause()
+	try waitForPause()
 }
 
-/// Waits up to three seconds until nobody has typed for one.
-func waitForPause() {
+/// Waits up to three seconds until nobody has typed for one, and refuses when no such pause comes.
+func waitForPause() throws {
 	let deadline = Date(timeIntervalSinceNow: 3)
-	while idle(.keyDown) < 1, Date() < deadline { usleep(50_000) }
+	while idle(.keyDown) < 1 {
+		if requests.stops { throw stopped() }
+		if Date() > deadline {
+			throw Failure(
+				"busy",
+				"Someone is typing at this Mac, and this could take the keyboard from them. Nothing was done: try again later.")
+		}
+		usleep(50_000)
+	}
 }
 
 /// Whether app `target` opens a menu within `time`.
@@ -56,6 +64,7 @@ func popup(_ target: Target, _ request: Request, _ did: Fields) throws -> Fields
 	}
 	guard let menu = menus.first else { throw Failure("failed", "\(target.name) does not say what is in its menu", did) }
 	let item = try menuItem(choice, in: menu, target)
+	try goOn(target)
 	let result = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
 	guard result == .success || result == .cannotComplete else {
 		throw Failure("failed", "the menu item \(choice) took no press (\(result.rawValue))", did)
@@ -85,8 +94,8 @@ func closeMenus(_ target: Target, after wait: TimeInterval = 0) -> Bool {
 		for menu in openMenus(target.pid) { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
 		let deadline = Date(timeIntervalSinceNow: 0.15)
 		while menuIsOpen(target.pid), Date() < deadline { usleep(5_000) }
-		// An open menu takes Escape itself.
-		if menuIsOpen(target.pid) { sendKey(escapeKey, [], target) }
+		// An open menu takes Escape itself. Whoever uses the Mac by now: a menu the driver opened never stays.
+		if menuIsOpen(target.pid) { postKey(escapeKey, [], target) }
 		let last = Date(timeIntervalSinceNow: 0.15)
 		while menuIsOpen(target.pid), Date() < last { usleep(5_000) }
 	}
@@ -101,6 +110,7 @@ func choosePageItem(_ choice: String, _ target: Target) throws -> Fields {
 	while true {
 		do {
 			let item = try find(request, in: target, roles: ["MenuItem", "MenuItemRadio", "MenuItemCheckbox", "Option"])
+			try goOn(target)
 			guard AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success else {
 				throw Failure("failed", "\(item.role) \"\(item.label)\" took no press")
 			}

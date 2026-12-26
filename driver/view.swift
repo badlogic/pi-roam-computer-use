@@ -1,7 +1,10 @@
-// The live view: a display (or one window) as hardware video, for one viewer. ScreenCaptureKit gives a picture only when
+// The live view: a display as hardware video, for one viewer. ScreenCaptureKit gives a picture only when
 // something changed, and says which rectangles did. Each goes out as video at once; where it has been quiet for a moment
 // the same rectangles follow as lossless stills, as video smears small coloured text. A viewer that falls behind gets no
 // more until it caught up, then the newest picture: nothing piles up. macOS shows its own sign while it captures.
+//
+// The person at the Mac wins: stopping the capture in macOS's own menu ends every view for good, and a locked screen is
+// neither captured nor controlled until it is unlocked.
 import Cocoa
 import ScreenCaptureKit
 import VideoToolbox
@@ -28,22 +31,64 @@ func view(_ id: UInt32) -> View? {
 	return views[id]
 }
 
-private func setView(_ id: UInt32, _ view: View?) {
+private func setView(_ id: UInt32, _ view: View?) -> View? {
 	viewsLock.lock()
+	defer { viewsLock.unlock() }
+	let before = views[id]
 	views[id] = view
-	viewsLock.unlock()
+	return before
 }
 
-/// Ends every stream, whatever is held down let go before this returns.
-func endViews() {
+/// Ends stream `id`: from here on nothing reaches it, and it sends nothing.
+func endView(_ id: UInt32) { setView(id, nil)?.stop() }
+
+/// Ends every stream, whatever is held down let go before this returns; with `news`, each viewer hears it first.
+func endViews(_ news: Fields? = nil) {
 	viewsLock.lock()
-	let ending = Array(views.values)
+	let ending = views
 	views = [:]
 	viewsLock.unlock()
-	for view in ending {
+	for (id, view) in ending {
 		view.stop()
-		view.hands.wait()
+		if let news { output.send(.event, id, news) }
 	}
+	for view in ending.values { view.hands.wait() }
+}
+
+/// The `control` request: whether the viewer of a stream has the Mac's mouse and keyboard. Giving them back is at once.
+func controlView(_ id: UInt32, _ request: Request) {
+	guard let stream = request.stream, let view = view(stream) else {
+		return output.send(.failure, id, Failure("gone", "this view has ended").fields)
+	}
+	guard request.on == true else {
+		view.hands.close()
+		return output.send(.answer, id, ["controls": false])
+	}
+	do {
+		try needAccessibility()
+	} catch {
+		return output.send(.failure, id, (error as! Failure).fields)
+	}
+	view.hands.open { failure in
+		if let failure { return output.send(.failure, id, failure.fields) }
+		output.send(.answer, id, ["controls": true])
+	}
+}
+
+/// Follows whether the screen is locked, for every view: macOS says so, and it is looked at all the time besides.
+func watchLock() {
+	let center = DistributedNotificationCenter.default()
+	center.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: nil) { _ in everyView { $0.locks() } }
+	NSWorkspace.shared.notificationCenter.addObserver(
+		forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: nil
+	) { _ in everyView { $0.locks() } }
+}
+
+private func everyView(_ act: (View) -> Void) {
+	viewsLock.lock()
+	let all = Array(views.values)
+	viewsLock.unlock()
+	all.forEach(act)
 }
 
 /// The displays, the main one first.
@@ -69,11 +114,13 @@ func startView(_ id: UInt32, _ request: Request) throws -> Fields {
 	}
 	let (filter, area) = try source(request)
 	let view = View(id, filter, area, codec.format, codec.type) { try source(request).0 }
-	setView(id, view)
+	_ = setView(id, view)
 	do {
 		try view.start(width: request.width ?? 0, height: request.height ?? 0)
+		// Taken back before the view was there to be ended.
+		if requests.stops { throw stopped() }
 	} catch {
-		setView(id, nil)
+		endView(id)
 		throw error
 	}
 	return ["codec": name, "width": view.width, "height": view.height, "displays": displays()]
@@ -99,19 +146,8 @@ private func newEncoder(_ type: CMVideoCodecType, width: Int, height: Int) -> VT
 	return nil
 }
 
-/// The `unview` request.
-func stopView(_ request: Request) {
-	guard let id = request.stream, let view = view(id) else { return }
-	view.stop()
-	setView(id, nil)
-}
-
-/// What a request wants to see, and where that is on the screen, in points.
+/// The display a request wants to see, and where that is on the screen, in points.
 private func source(_ request: Request) throws -> (SCContentFilter, CGRect) {
-	if request.app != nil {
-		let window = try target(request).window
-		return (SCContentFilter(desktopIndependentWindow: try capturable(window)), window.frame)
-	}
 	let content = try waitFor {
 		try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 	}
@@ -142,10 +178,11 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private let findAgain: () throws -> SCContentFilter
 	private let format: Format
 	private let type: CMVideoCodecType
-	private var stream: SCStream?
-	private var encoder: VTCompressionSession?
 	/// Everything below is touched on this queue only.
 	private let queue: DispatchQueue
+	/// The capture wanted now: another one that still runs, or starts late, is stopped.
+	private var stream: SCStream?
+	private var encoder: VTCompressionSession?
 	private var latest: (picture: CVPixelBuffer, captured: UInt64)?
 	/// What changed since the last video picture, and since each place was last sent sharp.
 	private var changed: [CGRect] = []
@@ -159,8 +196,12 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var rate = startRate
 	private var fastest: TimeInterval = 1
 	private var rateChanged = Date()
+	/// Since when the screen has not been locked any more: nothing is shown until that has held for a moment.
 	private var locked = false
-	private var stillTimer: DispatchSourceTimer?
+	private var unlockedAt: Date?
+	/// Rises when what was captured before may no longer be sent: pictures still being encoded are dropped.
+	private var round = 0
+	private var timer: DispatchSourceTimer?
 	private var stopped = false
 
 	fileprivate init(
@@ -176,50 +217,99 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		self.type = type
 		queue = DispatchQueue(label: "view \(id)", qos: .userInteractive)
 		super.init()
+		hands.onLost = { output.send(.event, id, ["controls": false]) }
 	}
 
 	func start(width: Int, height: Int) throws {
-		size(width, height)
-		try makeEncoder()
-		try capture()
-		let timer = DispatchSource.makeTimerSource(queue: queue)
-		timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
-		var turn = 0
-		timer.setEventHandler { [weak self] in
-			self?.sharpen()
-			turn += 1
-			if turn % 20 == 0 { self?.watchLock() }
+		try queue.sync {
+			size(width, height)
+			try makeEncoder()
 		}
-		timer.resume()
-		stillTimer = timer
-	}
-
-	private func capture() throws {
-		let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
-		try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-		try waitFor { try await stream.startCapture() }
-		self.stream = stream
-	}
-
-	func stop() {
-		hands.release()
-		stream?.stopCapture { _ in }
+		try capture()
 		queue.async { [self] in
+			guard !stopped else { return }
+			let timer = DispatchSource.makeTimerSource(queue: queue)
+			timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
+			timer.setEventHandler { [weak self] in
+				self?.lookAtLock()
+				self?.sharpen()
+			}
+			timer.resume()
+			self.timer = timer
+		}
+	}
+
+	/// Starts capturing. Where the view ended or the screen was locked meanwhile, also while macOS had not answered yet,
+	/// nothing is captured.
+	private func capture() throws {
+		let stream = try queue.sync { () -> SCStream? in
+			guard !stopped, !locked else { return nil }
+			let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
+			try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+			self.stream = stream
+			return stream
+		}
+		guard let stream else { return }
+		try waitFor { [self] in
+			try await stream.startCapture()
+			if !isWanted(stream) { try? await stream.stopCapture() }
+		}
+	}
+
+	private func isWanted(_ stream: SCStream) -> Bool { queue.sync { self.stream === stream } }
+
+	/// Lets go of the capture and of everything seen; on `queue`.
+	private func dropCapture() {
+		stream?.stopCapture { _ in }
+		stream = nil
+		latest = nil
+		changed = []
+		soft.clear()
+		round += 1
+		output.forget(id)
+		// Nobody waits for the viewer to draw what it will never see.
+		drawn = sent
+		stillsDrawn = stillsSent
+	}
+
+	/// Ends it. What is held down is let go, and nothing is sent any more once this returns.
+	func stop() {
+		hands.close()
+		queue.sync {
+			guard !stopped else { return }
 			stopped = true
-			stillTimer?.cancel()
+			timer?.cancel()
+			timer = nil
+			dropCapture()
 			if let encoder { VTCompressionSessionInvalidate(encoder) }
 			encoder = nil
-			latest = nil
 		}
 	}
 
-	/// Tells the viewer when the screen is locked or unlocked. Nothing is done to a locked screen.
-	private func watchLock() {
-		let now = screenLocked()
-		guard now != locked else { return }
-		locked = now
-		hands.allowed = !now
-		output.send(.event, id, ["locked": now])
+	/// The screen is being locked: nobody controls it, and nothing of it is captured or sent.
+	func locks() {
+		hands.close()
+		queue.async { [self] in
+			unlockedAt = nil
+			guard !stopped, !locked else { return }
+			locked = true
+			dropCapture()
+			output.send(.event, id, ["locked": true])
+		}
+	}
+
+	/// Looks whether the screen is locked, and shows it again once it has been unlocked for a moment.
+	private func lookAtLock() {
+		if screenLocked() { return locks() }
+		guard locked else { return }
+		guard let since = unlockedAt else {
+			unlockedAt = Date()
+			return
+		}
+		guard Date().timeIntervalSince(since) > 0.5 else { return }
+		locked = false
+		output.send(.event, id, ["locked": false])
+		DispatchQueue.global(qos: .userInitiated).async { [self] in captureAgain("the screen was unlocked, but macOS gives no picture") }
 	}
 
 	/// Takes the size for a viewer of `width` by `height` pixels: an eighth of the full size or more of them.
@@ -275,7 +365,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	// MARK: Pictures in
 
 	func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of kind: SCStreamOutputType) {
-		guard !stopped, let picture = sample.imageBuffer,
+		guard stream === self.stream, let picture = sample.imageBuffer,
 			let about = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
 				as? [[SCStreamFrameInfo: Any]])?.first,
 			about[.status] as? Int == SCFrameStatus.complete.rawValue,
@@ -286,36 +376,41 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		let rectangles = (about[.dirtyRects] as? [Fields])?.compactMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
 		var dirty = joined((rectangles ?? [whole]).map { $0.integral.intersection(whole) }.filter { !$0.isEmpty })
 		if let before = latest { dirty = differing(picture, before.picture, in: dirty) }
+		if screenLocked() { return locks() }
 		latest = (picture, machMicroseconds(about[.displayTime] as? UInt64))
 		changed = joined(changed + dirty)
 		encode()
 	}
 
 	/// macOS ends the captures of every driver when one of them ends, as they share a name, and sometimes one by itself:
-	/// the stream starts over. One that a person stopped in macOS's own menu does not.
+	/// the stream starts over. Once a person stopped one in macOS's own menu, no view goes on.
 	func stream(_ stream: SCStream, didStopWithError error: Error) {
-		if (error as? SCStreamError)?.code == .userStopped {
-			output.send(.event, id, ["stopped": error.localizedDescription, "byPerson": true])
-			return stop()
+		DispatchQueue.global(qos: .userInitiated).async { [self] in
+			if (error as? SCStreamError)?.code == .userStopped {
+				return endViews(["stopped": error.localizedDescription, "byPerson": true])
+			}
+			guard isWanted(stream) else { return }
+			usleep(300_000)
+			captureAgain(error.localizedDescription)
 		}
-		DispatchQueue.global(qos: .userInitiated).async { [self] in startOver(error) }
 	}
 
-	private func startOver(_ why: Error) {
+	/// Captures anew, tried three times; `why` is what the viewer hears when it does not come back.
+	private func captureAgain(_ why: String) {
 		for turn in 1...3 {
-			usleep(useconds_t(turn) * 300_000)
-			if queue.sync(execute: { stopped }) { return }
 			do {
 				let found = try findAgain()
 				queue.sync {
+					stream = nil
 					filter = found
 					latest = nil
 					wantsKey = true
 				}
 				return try capture()
-			} catch { continue }
+			} catch { usleep(useconds_t(turn) * 300_000) }
+			if queue.sync(execute: { stopped || locked }) { return }
 		}
-		output.send(.event, id, ["stopped": why.localizedDescription])
+		endViews(["stopped": why])
 		// macOS answers a new process where it no longer answers this one: the plugin starts one at the next use.
 		usleep(200_000)
 		end()
@@ -336,6 +431,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		sentAt[number] = Date()
 		let options = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
 		let time = CMTime(value: CMTimeValue(captured), timescale: 1_000_000)
+		let now = round
 		let status = VTCompressionSessionEncodeFrame(
 			encoder, imageBuffer: picture, presentationTimeStamp: time, duration: .invalid, frameProperties: options,
 			infoFlagsOut: nil
@@ -345,8 +441,8 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 				self?.queue.async { self?.lost(number, left) }
 				return
 			}
-			let header = pictureHeader(number, captured, width, height, format.rawValue, key: key, rectangles)
-			output.send(.video, id, header + data)
+			let message = pictureHeader(number, captured, width, height, format.rawValue, key: key, rectangles) + data
+			self?.queue.async { if self?.round == now { output.send(.video, id, message) } }
 		}
 		if status != noErr { lost(number, nil) }
 	}
@@ -411,7 +507,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		changed = []
 		soft.clear()
 		stream?.updateConfiguration(configuration()) { _ in }
-		if (try? makeEncoder()) == nil { output.send(.event, id, ["stopped": "the video encoder failed"]) }
+		guard (try? makeEncoder()) == nil else { return }
+		output.send(.event, id, ["stopped": "the video encoder failed"])
+		DispatchQueue.global().async { [id] in endView(id) }
 	}
 
 	/// Follows the link: a picture that took much longer than the fastest means a queue somewhere, so fewer bits.

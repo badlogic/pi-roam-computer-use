@@ -49,18 +49,28 @@ export function parsePicture(body: Uint8Array<ArrayBuffer>): Picture {
 export type Feedback = {
 	readonly video: number;
 	readonly still: number;
+	/** Send a key frame: nothing else can be decoded. */
 	readonly needsKey: boolean;
+	/** Send everything sharp again. */
+	readonly needsSharp: boolean;
 	readonly width: number;
 	readonly height: number;
 };
 
 /** `feedback` as its message's body. */
-export function encodeFeedback({ video, still, needsKey, width, height }: Feedback): Uint8Array<ArrayBuffer> {
+export function encodeFeedback({
+	video,
+	still,
+	needsKey,
+	needsSharp,
+	width,
+	height,
+}: Feedback): Uint8Array<ArrayBuffer> {
 	const body = new Uint8Array(18);
 	const view = new DataView(body.buffer);
 	view.setUint32(0, video, true);
 	view.setUint32(4, still, true);
-	view.setUint8(8, needsKey ? 1 : 0);
+	view.setUint8(8, (needsKey ? 1 : 0) | (needsSharp ? 2 : 0));
 	view.setUint16(10, Math.min(width, 0xffff), true);
 	view.setUint16(12, Math.min(height, 0xffff), true);
 	return body;

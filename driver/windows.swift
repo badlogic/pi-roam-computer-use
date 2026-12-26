@@ -18,7 +18,8 @@ struct Window {
 
 /// A frame as an answer gives it: x, y, width, height.
 func numbers(_ frame: CGRect) -> [Int] {
-	[frame.minX, frame.minY, frame.width, frame.height].map { $0.isFinite ? Int($0.rounded()) : 0 }
+	// An app says where its elements are: any number at all.
+	[frame.minX, frame.minY, frame.width, frame.height].map { $0.isFinite ? Int(min(max($0, -1e9), 1e9).rounded()) : 0 }
 }
 
 /// The window layer menus open on.
@@ -28,9 +29,15 @@ private func windowRows(_ options: CGWindowListOption) -> [Fields] {
 	CGWindowListCopyWindowInfo(options.union(.excludeDesktopElements), kCGNullWindowID) as? [Fields] ?? []
 }
 
-/// The menus app `pid` has open in windows of their own, by their windows' frames.
+/// The menus app `pid` has open in windows of their own, by their windows' frames. On another desktop they count as not on
+/// screen, and still have the keyboard: that tells them from one an app only keeps.
 func menuFrames(_ pid: pid_t) -> [CGRect] {
-	windowRows(.optionOnScreenOnly).compactMap { row in
+	let shown = menuFrames(pid, .optionOnScreenOnly)
+	return shown.isEmpty && keyboardOwner() == pid ? menuFrames(pid, .optionAll) : shown
+}
+
+private func menuFrames(_ pid: pid_t, _ which: CGWindowListOption) -> [CGRect] {
+	windowRows(which).compactMap { row in
 		guard row[kCGWindowOwnerPID as String] as? pid_t == pid, row[kCGWindowLayer as String] as? Int == menuLayer,
 			let bounds = row[kCGWindowBounds as String]
 		else { return nil }
@@ -48,6 +55,16 @@ func windowOrder() -> [(window: CGWindowID, pid: pid_t)] {
 		else { return nil }
 		return (id, pid)
 	}
+}
+
+/// Where window `id` is now; nothing once it is closed.
+func frameNow(_ id: CGWindowID) -> CGRect? {
+	// An array of the bare numbers, not of objects.
+	var ids = [UnsafeRawPointer(bitPattern: UInt(id))]
+	guard let array = CFArrayCreate(nil, &ids, 1, nil) else { return nil }
+	let rows = CGWindowListCreateDescriptionFromArray(array) as? [Fields]
+	guard let bounds = rows?.first?[kCGWindowBounds as String] else { return nil }
+	return CGRect(dictionaryRepresentation: bounds as! CFDictionary)
 }
 
 /// The ordinary windows of every app, those on screen first and front to back.

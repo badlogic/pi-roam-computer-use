@@ -14,7 +14,8 @@ for arch in arm64 x86_64; do
 done
 xcrun lipo -create "$work/arm64" "$work/x86_64" -output "$work/$name"
 xcrun strip -x "$work/$name"
-codesign --force --sign - --identifier badlogic.mac-cu "$work/$name"
+# A page of it that is not as signed ends it: what macOS recognizes a process by holds for every byte it runs.
+codesign --force --sign - --options hard,kill --identifier badlogic.mac-cu "$work/$name"
 mkdir -p bin
 mv -f "$work/$name" "bin/$name"
 (cd bin && shasum -a 256 "$name" | tee "$name.sha256")

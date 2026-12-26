@@ -4,12 +4,13 @@
 // `CHROMIUM_BIN`. `SCREEN_SHOTS` names a folder for the README's pictures.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import {
 	DESKTOP,
 	ids,
@@ -44,11 +45,13 @@ beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "screen-page-"));
 	process.env.STAND_IN_LOG = join(folder, "log");
 	process.env.STAND_IN_MISSING = join(folder, "missing");
+	process.env.STAND_IN_NEWS = join(folder, "news");
 });
 afterEach(async () => {
 	await page?.close(context);
 	delete process.env.STAND_IN_LOG;
 	delete process.env.STAND_IN_MISSING;
+	delete process.env.STAND_IN_NEWS;
 	await rm(folder, { recursive: true, force: true });
 });
 
@@ -95,6 +98,12 @@ async function near(x: number, y: number, wanted: readonly number[]): Promise<vo
 	const off = Math.max(...seen.map((value, at) => Math.abs(value - wanted[at]!)));
 	assert.ok(off < 40, `${seen} at ${x},${y}, not near ${wanted}`);
 }
+
+/** The driver's news of the view it shows. */
+const news = (event: object) => appendFile(join(folder, "news"), `${JSON.stringify(event)}\n`);
+
+/** Waits until nothing of the picture is left on the page. */
+const blank = () => page.browser.wait(`document.querySelector("[data-screen] canvas").width === 0`);
 
 /** The input messages the driver got, in hex. */
 const inputs = async () => (await log()).filter((line) => line.startsWith("input ")).map((line) => line.slice(6));
@@ -235,6 +244,74 @@ it("stops the driver's pictures and lets everything go when the tab closes", BRO
 	assert.deepEqual(last.slice(-2), ["input 07", "unview"]);
 });
 
+/** Takes control and waits until the page has it. */
+async function takeControl(): Promise<void> {
+	await page.browser.click("[data-screen-control]");
+	await page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
+}
+
+const watching = () => page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "false"`);
+
+const views = async () => (await log()).filter((line) => line.startsWith("view ")).length;
+
+it("shows nothing more once someone at the computer stopped it, until the person here asks", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	await takeControl();
+	const b = page.browser;
+	await news({ stopped: "The user stopped the stream", byPerson: true });
+	await b.wait(`document.querySelector('[data-screen-note="stopped_there"]') !== null`);
+	await blank();
+	await watching();
+	const before = await inputs();
+	// The notice lies over it: what a page without one would send.
+	await b.evaluate(
+		`document.querySelector("[data-screen-stage]").dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 50, clientX: 400, clientY: 300 }))`,
+	);
+	// Another tab and back asks for nothing.
+	for (const hidden of [true, false]) {
+		await b.evaluate(
+			`Object.defineProperty(document, "hidden", { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event("visibilitychange"))`,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
+	assert.equal(await views(), 1);
+	assert.deepEqual(await inputs(), before);
+	await b.click("[data-screen-note] button");
+	await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+	await until(async () => (await log()).filter((line) => line.startsWith("drawn 6 4")).length > 1, "all of it drawn");
+	await near(440, 240, [255, 255, 0]);
+	assert.deepEqual([await views(), b.errors], [2, []]);
+});
+
+it("takes the picture and the control away when the screen is locked, and shows it again after", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	await takeControl();
+	const b = page.browser;
+	await news({ locked: true });
+	await blank();
+	await watching();
+	assert.match(await b.text("[data-screen-note]"), /locked/);
+	await news({ locked: false });
+	await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+	await b.wait(`document.querySelector("[data-screen-note]") === null`);
+	await watching();
+	assert.deepEqual([await views(), b.errors], [1, []]);
+});
+
+it("names the permission control lacks over the picture, and goes on watching", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	const b = page.browser;
+	await writeFile(join(folder, "missing"), "accessibility");
+	await b.click("[data-screen-control]");
+	await b.wait(`document.querySelector("[data-screen-note] [data-computer]")?.textContent.includes("Accessibility")`);
+	await b.click("[data-screen-note] > button");
+	await b.wait(`document.querySelector("[data-screen-note]") === null`);
+	assert.deepEqual([await colour(440, 240).then(([red]) => red! > 200), await inputs(), b.errors], [true, [], []]);
+});
+
 it("shows who controls it, and ends for a person at once when their right goes", BROWSER, async () => {
 	const screen = await openScreen(DESKTOP);
 	await showScreen();
@@ -260,4 +337,17 @@ it("shows who controls it, and ends for a person at once when their right goes",
 	}, context);
 	await until(async () => (await log()).includes("unview"), "the stream's end");
 	assert.equal((await inputs()).at(-1), "07");
+});
+
+it("leaves no picture on the page of someone whose sign-in ended", BROWSER, async () => {
+	await openScreen(DESKTOP);
+	await showScreen();
+	const { person } = page.as;
+	await page.server.host.root(async (ctx) => {
+		const signIns = await ctx.get(SignIns, {});
+		const { items } = await signIns.rows.ofPersonByLastUse.page({ person }, 10, ctx);
+		for (const { signIn } of items) await signIns.revoke({ person, signIn }, ctx);
+	}, context);
+	await until(async () => (await log()).includes("unview"), "the stream's end");
+	await page.browser.wait(`(document.querySelector("[data-screen] canvas")?.width ?? 0) === 0`);
 });

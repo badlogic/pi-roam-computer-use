@@ -3,7 +3,7 @@
 // that asks for it there.
 
 import { Button } from "@earendil-works/elanor-react";
-import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Context, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import {
 	ErrorLine,
@@ -23,7 +23,6 @@ import { messages } from "./messages.ts";
 import { ComputerChecks } from "./own.ts";
 import styles from "./screen.module.css";
 import { ALT, CMD, CTRL, pressKey, SHIFT, typeText } from "./screen-input.ts";
-import { attachOf } from "./screen-link.ts";
 import { OPENING, ScreenSession, type ScreenState } from "./screen-session.ts";
 import { ScreenStage } from "./screen-stage.tsx";
 
@@ -109,7 +108,8 @@ function OpenScreen({
 	const [state, setState] = useState<ScreenState>(OPENING);
 	const [keys, setKeys] = useState(0);
 	const { overlap } = useAction(held);
-	const attach = useEffectEvent(() => attachOf(overlap, (ctx) => held.can.watch!.attach({}, ctx))());
+	const attach = useEffectEvent((ctx: Context) => held.can.watch!.attach({}, ctx));
+	const runOf = useEffectEvent(() => overlap);
 	useEffect(() => {
 		const shown = () => {
 			const box = canvas.current?.parentElement?.getBoundingClientRect();
@@ -119,7 +119,12 @@ function OpenScreen({
 			const height = Math.max(box?.height ?? 0, own?.height ?? 0) * devicePixelRatio;
 			return { width: Math.min(Math.round(width), 65_535), height: Math.min(Math.round(height), 65_535) };
 		};
-		const opened = new ScreenSession(canvas.current!, () => attach(), shown, setState);
+		const opened = new ScreenSession(
+			canvas.current!,
+			{ attach: (ctx) => attach(ctx), runOf: () => runOf() },
+			shown,
+			setState,
+		);
 		session.current = opened;
 		opened.start();
 		return () => opened.stop();
@@ -181,8 +186,14 @@ function OpenScreen({
 				/>
 				<Notice
 					again={() => void session.current?.view()}
+					controlAgain={async () => {
+						// A driver that lacked the permission was replaced: its pictures come anew, then the control.
+						await session.current?.view();
+						await control(true);
+					}}
 					machine={held.data.machine as MachineId}
 					state={state}
+					watch={() => void session.current?.control(false)}
 					workspace={workspace}
 				/>
 			</div>
@@ -205,15 +216,20 @@ function Notice({
 	machine,
 	workspace,
 	again,
+	controlAgain,
+	watch,
 }: {
 	readonly state: ScreenState;
 	readonly machine: MachineId;
 	readonly workspace: WorkspaceId;
+	/** Asks for the pictures again; for control; and leaves it at watching. */
 	readonly again: () => void;
+	readonly controlAgain: () => void;
+	readonly watch: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const note = (content: ReactNode) => (
-		<div className={styles.note} data-screen-note={state.problem?.code ?? state.link}>
+		<div className={styles.note} data-screen-note={(state.problem ?? state.controlProblem)?.code ?? state.link}>
 			{content}
 		</div>
 	);
@@ -230,6 +246,19 @@ function Notice({
 			break;
 	}
 	if (state.locked) return note(t("screenLocked"));
+	if (state.problem === undefined && state.controlProblem !== undefined) {
+		const { code, message } = state.controlProblem;
+		return note(
+			<>
+				{code === "not_permitted" ? (
+					<PermissionNote again={controlAgain} machine={machine} workspace={workspace} />
+				) : (
+					t("failed", message)
+				)}
+				<Button onClick={watch}>{t("watchInstead")}</Button>
+			</>,
+		);
+	}
 	if (state.problem === undefined) return state.size === undefined ? note(t("starting")) : null;
 	switch (state.problem.code) {
 		case "no_codecs":
@@ -238,6 +267,13 @@ function Notice({
 			return note(<LockedNote again={again} />);
 		case "not_permitted":
 			return note(<PermissionNote again={again} machine={machine} workspace={workspace} />);
+		case "stopped_there":
+			return note(
+				<>
+					{t("stoppedThere")}
+					<Button onClick={again}>{t("showAgain")}</Button>
+				</>,
+			);
 		default:
 			return note(
 				<>

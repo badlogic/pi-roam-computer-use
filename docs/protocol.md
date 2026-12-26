@@ -16,7 +16,8 @@ Both ways, one after the other, all numbers little endian:
 | the rest | the body |
 
 A message longer than 64 KiB goes in pieces of 64 KiB. Pieces of different messages may be mixed, so a click never waits
-for a picture. Order holds within one kind and id. A frame outside the bounds ends the connection. Logs go to standard
+for a picture. Order holds within one kind and id, and between a request's bytes and its answer. Requests may come in pieces
+too, at most 1 MiB together. A frame outside the bounds or a message without end ends the connection. Logs go to standard
 error. When its input ends the driver lets go of what a viewer holds down, finishes the action under way, closes a menu it
 opened, and ends. What is held down is let go even when the driver is killed. It also ends itself when it hears nothing at
 all for ten minutes: a plugin with a use for it sends `ping` every two.
@@ -33,19 +34,24 @@ all for ten minutes: a plugin with a use for it sends `ping` every two.
 | 9 input | plugin | what a viewer did (below) |
 | 10 feedback | plugin | what a viewer has drawn (below) |
 
-Requests run one after the other, but `unview`, which ends a stream at once. The plugin refuses a driver whose `protocol` is not its own.
+Requests run one after the other. Three wait for no other: `cancel`, `unview` and `control`. The plugin refuses a driver
+whose `protocol` is not its own.
 
 ## Requests
 
 Points are in the window, from its top left, in points (not pixels). A frame is `[x, y, width, height]`.
 
-Every request but `status`, `permissions`, `apps`, `view` and `unview` names a target: `app` (bundle id, name or process
+Numbers are bounded: places 0 to 100,000, `dx` and `dy` 10,000 either way, `display` 32 bits. Anything else is refused with
+`bad_request`, as is everything a driver can't turn into what its system takes.
+
+Every request from `tree` to `close_menu` names a target: `app` (bundle id, name or process
 id) and optionally `window` (its number, or a part of its title; left out: the app's main window). An element is named by
 `ref`, or by `label` and `role`: the same label wins over one that starts with it, over one that holds it, in any case.
 
 | `do` | Takes | Answers |
 | --- | --- | --- |
 | `ping` | | `{}` |
+| `cancel` | `request` | `{}`; takes the request with that id back: one that waits is not begun, one under way stops where it is. It fails with `stopped` |
 | `status` | | `{ system, osVersion, locked, permissions: [{ id, name, granted }], holder?: { name, path } }` and more a system has to say (`private` on macOS) |
 | `permissions` | `settings?` | brings up the system's own prompts for what is missing, with `settings` also its settings page; answers as `status` |
 | `apps` | `app?` | `{ apps: [{ app, bundle, pid, inFront, windows: [{ window, title, at, onScreen }] }] }` |
@@ -79,13 +85,19 @@ and fails if it did not. An app in front is refused: someone is using it. A menu
 with `choose` its item is taken, without it the items come back as `menu: [{ item, disabled }]` and it is closed. Without
 `mayDisturb` it is not opened, or closed at once if it opens after all. No key is sent that nothing takes.
 
+**The person wins.** Before every event, press and change of an action a driver asks again: was the request taken back, is
+the screen locked, does someone use the app now? Then it stops there, what it pressed comes up, a menu it opened closes, and
+the request fails; text says how many characters are `typed`.
+
 | Failure | Means |
 | --- | --- |
 | `locked` | the screen is locked: only `status`, `permissions` and `ping` answer |
 | `not_permitted` | a permission is missing (`permission`, `holder`) |
 | `no_app`, `no_window`, `no_match`, `gone` | not there (any more) |
 | `ambiguous` | several elements fit (`candidates`) |
-| `in_use` | the app is in front; nothing was done |
+| `in_use` | someone uses the app: nothing was done, or it stopped where it was |
+| `stopped` | the request was taken back |
+| `busy` | it needs a pause in the typing at the computer, and none came; nothing was done |
 | `may_disturb` | needs `mayDisturb`; nothing was done, or the menu was closed again |
 | `took_keyboard`, `took_focus`, `raised_window`, `moved_pointer` | it was done, and broke the promise |
 | `disabled`, `no_action`, `no_focus`, `not_typed`, `scrolled_out`, `not_on_screen`, `menu_open` | it can't be done like this |
@@ -95,9 +107,17 @@ with `choose` its item is taken, without it the items come back as `menu: [{ ite
 
 `{ do: "view", display?, codecs, width, height }` starts a stream with the request's own id: `codecs` in the viewer's order
 of preference (`"hevc"`, `"h264"`), `width` and `height` what it shows, in pixels. It answers `{ codec, width, height,
-displays: [{ display, name, width, height, main }] }`, `codec` the one taken. `{ do: "unview", stream }` ends it. Events:
-`{ stopped: why, byPerson? }` when the driver ended it (`byPerson`: someone at the computer did, so nobody asks again), `{ locked }` when the screen was locked or unlocked. Nothing is done to a
-locked screen.
+displays: [{ display, name, width, height, main }] }`, `codec` the one taken. `{ do: "unview", stream }` ends it, also
+before it started: nothing is captured then, whatever answers late.
+
+`{ do: "control", stream, on }` gives the viewer the mouse and keyboard, or takes them: `{ controls }`. A viewer has neither
+until then, and what it sends is dropped. Given back they are gone at once: what is held comes up, and what was sent and not
+done yet is dropped. It fails with `not_permitted` or `locked`.
+
+Events: `{ stopped: why, byPerson? }`: the stream is over. `byPerson`: someone at the computer ended it, which ends every
+stream, and nobody asks again by itself. `{ locked }`: the screen was locked or unlocked. A locked screen is not captured,
+nothing of it is sent any more, and the control is gone; unlocked, the pictures come again from a key frame. `{ controls:
+false }`: the driver took the control away for another reason.
 
 **Video and stills** start with a header, then the picture:
 
@@ -128,7 +148,7 @@ H.264 and HEVC are Annex B, with the parameter sets in every key frame; no frame
 | 4 key | u8 down, u16 USB HID usage (page 7), u8 modifiers |
 | 5 text | u16 length, UTF-8 |
 | 6 shortcut | u8 modifiers, u8 length, one character as UTF-8: the driver finds its key on the computer's own layout |
-| 7 release | every button and key that is down |
+| 7 release | every button and key that is down; alone in its message it goes before all that waits, which is dropped |
 
 Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases everything when the stream or its input ends.
 

@@ -14,7 +14,8 @@ private enum Input: UInt8 {
 	case release = 7
 }
 
-/// A viewer's hands: what they hold.
+/// A viewer's hands: what they hold. They do something only while they are open: once the viewer took control, and never on
+/// a locked screen. Closing them is at once, whatever they were given and have not done yet is dropped.
 final class Hands {
 	private let area: CGRect
 	private let source = CGEventSource(stateID: .hidSystemState)
@@ -24,26 +25,77 @@ final class Hands {
 	private let releaser = Releaser()
 	private var clicks: UInt8 = 1
 	private var pointer = CGPoint.zero
-	/// Off while the screen is locked: nobody unlocks a Mac through here.
-	var allowed = true
+	private let gate = NSLock()
+	private var isOpen = false
+	/// Rises when everything is let go: what was given before is not done any more.
+	private var round = 0
+	/// Rises with each close: an opening asked before it opens nothing.
+	private var closings = 0
+	/// Called when they closed by themselves.
+	var onLost: () -> Void = {}
+	/// The round of what is being done now.
+	private var doing = 0
 
 	/// Hands over `area` of the screen, in points.
 	init(over area: CGRect) { self.area = area }
 
-	/// Does what the records in `body` say, one after the other; what is no record ends it.
-	func take(_ body: Data) { 
+	/// Opens them and calls `done` once they are, with why not where they can't be: they hold nothing without the second
+	/// process that lets it go.
+	func open(_ done: @escaping (Failure?) -> Void) {
+		let before = inGate { closings }
 		queue.async { [self] in
-			guard allowed else { return }
-			var at = 0
-			while at < body.count, let next = one(body, at) { at = next }
+			if screenLocked() { return done(Failure("locked", "The screen is locked.")) }
+			guard tellReleaser() || releaser.start() else {
+				return done(Failure("failed", "the driver could not start the process that lets go of held keys"))
+			}
+			// Closed again meanwhile: closed it stays.
+			let opened = inGate { () -> Bool in
+				isOpen = closings == before
+				return isOpen
+			}
+			done(opened ? nil : Failure("stopped", "the control was given back"))
 		}
 	}
 
-	/// Lets everything go.
-	func release() { queue.async { [self] in letGo() } }
+	/// Closes them, and lets everything go.
+	func close() {
+		inGate {
+			isOpen = false
+			closings += 1
+		}
+		release()
+	}
 
-	/// Waits until all it was given is done.
+	/// Lets everything go; what was given before and not done yet is dropped.
+	func release() {
+		inGate { round += 1 }
+		queue.async { [self] in letGo() }
+	}
+
+	/// Does what the records in `body` say, one after the other; what is no record ends it.
+	func take(_ body: Data) {
+		// Before all that waits.
+		if body.count == 1, body.first == Input.release.rawValue { return release() }
+		let given = inGate { isOpen ? round : nil }
+		guard let given else { return }
+		queue.async { [self] in
+			doing = given
+			var at = 0
+			while at < body.count, goesOn, let next = one(body, at) { at = next }
+		}
+	}
+
+	/// Waits until all it was given is done or dropped.
 	func wait() { queue.sync {} }
+
+	/// Whether what is being done still may be: asked before each event.
+	private var goesOn: Bool { inGate { isOpen && round == doing } && !screenLocked() }
+
+	private func inGate<T>(_ act: () -> T) -> T {
+		gate.lock()
+		defer { gate.unlock() }
+		return act()
+	}
 
 	/// Does the record at `at`; answers where the next one starts.
 	private func one(_ body: Data, _ at: Int) -> Int? {
@@ -100,13 +152,29 @@ final class Hands {
 		guard button < 3, down != buttons.contains(button) else { return }
 		pointer = at
 		self.clicks = clicks
-		if down { buttons.insert(button) } else { buttons.remove(button) }
-		releaser.holds(buttons: buttons, keys: keys)
 		let types: [(CGEventType, CGEventType)] = [
 			(.leftMouseDown, .leftMouseUp), (.rightMouseDown, .rightMouseUp), (.otherMouseDown, .otherMouseUp),
 		]
-		mouse(down ? types[Int(button)].0 : types[Int(button)].1, button)
+		if down { buttons.insert(button) }
+		held(down) { mouse(down ? types[Int(button)].0 : types[Int(button)].1, button) }
+		if down { return }
+		buttons.remove(button)
+		tellReleaser()
 	}
+
+	/// Does `act`, which presses something (`down`) or lets it go. What goes down is told to the second process first:
+	/// without it nothing goes down.
+	private func held(_ down: Bool, _ act: () -> Void) {
+		if down, !tellReleaser() {
+			close()
+			return onLost()
+		}
+		act()
+	}
+
+	/// Tells the second process what is held now. What came up is told after its event: until then it would let it go.
+	@discardableResult
+	private func tellReleaser() -> Bool { releaser.holds(buttons: buttons, keys: keys) }
 
 	private func mouse(_ type: CGEventType, _ button: UInt8) {
 		let which: CGMouseButton = button == 0 ? .left : button == 1 ? .right : .center
@@ -128,17 +196,19 @@ final class Hands {
 
 	private func key(_ code: CGKeyCode, down: Bool, _ flags: CGEventFlags) {
 		guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
-		if down { keys.insert(code) } else { keys.remove(code) }
-		releaser.holds(buttons: buttons, keys: keys)
 		event.flags = event.flags.union(flags)
-		post(event)
+		if down { keys.insert(code) }
+		held(down) { post(event) }
+		if down { return }
+		keys.remove(code)
+		tellReleaser()
 	}
 
-	/// Types `text`, a few characters at a time.
+	/// Types `text`, a few characters at a time, until everything is let go.
 	private func text(_ text: String) {
 		var units: [UniChar] = []
 		let flush = { [self] in
-			guard !units.isEmpty else { return }
+			guard !units.isEmpty, goesOn else { return }
 			for down in [true, false] {
 				guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
 				event.flags = []
@@ -149,8 +219,10 @@ final class Hands {
 			usleep(2_000)
 		}
 		for character in text {
+			guard goesOn else { return }
 			if character.isNewline || character == "\t" {
 				flush()
+				guard goesOn else { return }
 				let code = CGKeyCode(character == "\t" ? kVK_Tab : kVK_Return)
 				key(code, down: true, [])
 				key(code, down: false, [])

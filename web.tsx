@@ -46,7 +46,7 @@ export default defineFacet((_host, self) => {
 		note: messages.message("toolsNote"),
 		hiddenLine: messages.message("toolsHidden"),
 		labels: {
-			status: { label: messages.message("toolStatus") },
+			status: { label: messages.message("toolStatus"), line: messages.message("toolStatusLine") },
 			apps: { label: messages.message("toolApps") },
 			tree: { label: messages.message("toolTree") },
 			screenshot: { label: messages.message("toolScreenshot") },

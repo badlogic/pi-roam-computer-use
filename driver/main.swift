@@ -5,8 +5,42 @@
 // `computer-use-driver permissions` prints one JSON line and exits: a new process sees a permission granted a moment ago.
 import Cocoa
 
+/// The requests heard and not answered yet: one taken back is not begun any more, or stops halfway.
+final class Requests {
+	private let lock = NSLock()
+	/// Each by its id: whether it was taken back.
+	private var open: [UInt32: Bool] = [:]
+	/// The one `work` does now.
+	private var running: UInt32?
+
+	func heard(_ id: UInt32) { locked { open[id] = false } }
+	func cancel(_ id: UInt32) { locked { if open[id] != nil { open[id] = true } } }
+	func begin(_ id: UInt32) { locked { running = id } }
+	func end(_ id: UInt32) {
+		locked {
+			open[id] = nil
+			running = nil
+		}
+	}
+	func isCancelled(_ id: UInt32) -> Bool { locked { open[id] == true } }
+	/// Whether the one under way was taken back.
+	var stops: Bool { locked { running.map { open[$0] == true } ?? false } }
+
+	private func locked<T>(_ act: () -> T) -> T {
+		lock.lock()
+		defer { lock.unlock() }
+		return act()
+	}
+}
+
+let requests = Requests()
+
+/// A request taken back.
+func stopped() -> Failure { Failure("stopped", "This was taken back: it stopped where it was.") }
+
 /// Answers `request`: what it did or found, or a thrown `Failure`.
 func answer(_ id: UInt32, _ request: Request) throws -> Answer {
+	try request.check()
 	if request.do != "status", request.do != "permissions", request.do != "ping", screenLocked() {
 		throw Failure("locked", "The screen is locked: nothing is read or done until someone at this Mac unlocks it.")
 	}
@@ -42,11 +76,34 @@ func end() {
 	exit(0)
 }
 
+/// Does what waits for no other request: what ends something, and who controls the screen. Answers whether it was that.
+private func atOnce(_ id: UInt32, _ request: Request) -> Bool {
+	switch request.do {
+	case "cancel":
+		if let taken = request.request { requests.cancel(taken) }
+	case "unview":
+		// The stream may be on its way still: its request is taken back too.
+		if let stream = request.stream {
+			requests.cancel(stream)
+			endView(stream)
+		}
+	case "control":
+		controlView(id, request)
+		return true
+	default: return false
+	}
+	output.send(.answer, id, Fields())
+	return true
+}
+
 /// Runs requests in their order.
 let work = DispatchQueue(label: "requests", qos: .userInitiated)
 
 func reply(_ id: UInt32, _ body: Data) {
+	requests.begin(id)
+	defer { requests.end(id) }
 	do {
+		if requests.isCancelled(id) { throw stopped() }
 		let answer = try answer(id, try JSONDecoder().decode(Request.self, from: body))
 		if let bytes = answer.bytes { output.send(.bytes, id, bytes) }
 		output.send(.answer, id, answer.fields)
@@ -64,23 +121,22 @@ if CommandLine.arguments.contains("permissions") {
 if CommandLine.arguments.contains("release") { releaseWhenOver() }
 // A write after the reader is gone fails instead of ending the process halfway.
 signal(SIGPIPE, SIG_IGN)
+// Second processes (`release.swift`) that ended leave nothing behind.
+signal(SIGCHLD, SIG_IGN)
 // The window server is not there for a program until it asked once.
 _ = CGMainDisplayID()
 readKeyboardLayout()
+watchLock()
 output.start()
 output.send(.hello, 0, ["protocol": protocolVersion, "version": driverVersion, "system": "macos", "pid": Int(getpid())])
 Thread.detachNewThread {
-	readFrames { kind, id, body in
+	readMessages { kind, id, body in
 		heard = Date()
 		switch Kind(rawValue: kind) {
 		case .request:
-			// A view ends at once, whatever action is under way: what its viewer holds is let go with it.
-			if let request = try? JSONDecoder().decode(Request.self, from: body), request.do == "unview" {
-				stopView(request)
-				output.send(.answer, id, Fields())
-			} else {
-				work.async { autoreleasepool { reply(id, body) } }
-			}
+			if let request = try? JSONDecoder().decode(Request.self, from: body), atOnce(id, request) { return }
+			requests.heard(id)
+			work.async { autoreleasepool { reply(id, body) } }
 		case .input: view(id)?.hands.take(body)
 		case .feedback: view(id)?.feedback(body)
 		default: break

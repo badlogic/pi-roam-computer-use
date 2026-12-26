@@ -2,11 +2,13 @@
 // the agents and the view, ended after a few minutes without either. What a machine is, is remembered for its connection
 // only: a machine may come back as another one.
 
-import { awaitWithContext, BACKGROUND_CONTEXT, type Context } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, BACKGROUND_CONTEXT, type Context, withCancel } from "@earendil-works/pi-roam/v1";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
 import type { DriverFiles } from "./driver-file.ts";
 import { Driver, startProgram } from "./driver-process.ts";
+import { messages } from "./messages.ts";
 import type { DriverStatus } from "./protocol.ts";
+import { SaidError } from "./said-error.ts";
 import { findSystem, install, run, type System, type SystemFound } from "./systems.ts";
 
 /** How long a driver runs on without a use. */
@@ -32,6 +34,10 @@ export class Drivers {
 	readonly #idleMs: number;
 	readonly #machines = new WeakMap<MachineHost, Machine>();
 	readonly #running = new Set<Driver>();
+	/** The machines with a timer that runs. */
+	readonly #timed = new Set<Machine>();
+	/** What the drivers do for everyone, no caller's own: finding, copying, starting. It ends with the plugin. */
+	readonly #life = withCancel(BACKGROUND_CONTEXT);
 	#closed = false;
 
 	constructor(files: DriverFiles, idleMs = IDLE_MS) {
@@ -43,7 +49,7 @@ export class Drivers {
 	find(host: MachineHost, context: Context): Promise<SystemFound> {
 		const machine = this.#machine(host);
 		// Shared by every caller: one giving up only stops waiting.
-		machine.found ??= forgotten(findSystem(host, BACKGROUND_CONTEXT), () => {
+		machine.found ??= forgotten(findSystem(host, this.#life.context), () => {
 			machine.found = undefined;
 		});
 		return awaitWithContext(machine.found, context);
@@ -51,6 +57,7 @@ export class Drivers {
 
 	/** The driver of the machine behind `host`, named `name` where it is refused; started when none runs. */
 	driver(host: MachineHost, name: string, context: Context): Promise<Driver> {
+		if (this.#closed) return Promise.reject(restarts());
 		const machine = this.#machine(host);
 		this.#rest(machine);
 		machine.starting ??= forgotten(
@@ -69,7 +76,10 @@ export class Drivers {
 		const machine = this.#machine(host);
 		machine.uses++;
 		this.#rest(machine);
-		machine.word ??= setInterval(() => void this.#sayWord(machine), WORD_MS).unref();
+		if (!this.#closed) {
+			machine.word ??= setInterval(() => void this.#sayWord(machine), WORD_MS).unref();
+			this.#timed.add(machine);
+		}
 		let released = false;
 		return () => {
 			if (released) return;
@@ -88,8 +98,8 @@ export class Drivers {
 	 * lacked one is ended, so the next use has it.
 	 */
 	async permissions(host: MachineHost, name: string, context: Context): Promise<DriverStatus> {
-		const { system, path } = await this.#installed(host, name, context);
-		const { code, out } = await run(host.env, system.start(path, "permissions"), context);
+		const { system, path, sha256 } = await this.#installed(host, name, context);
+		const { code, out } = await run(host.env, system.start(path, sha256, "permissions"), context);
 		if (code !== 0) throw new Error(`the driver does not start on ${name}: ${out}`);
 		const status = JSON.parse(out) as DriverStatus;
 		const running = await this.#machine(host).starting?.catch(() => undefined);
@@ -106,9 +116,15 @@ export class Drivers {
 		return (await this.#files.expected(system.name)).local;
 	}
 
-	/** Ends every driver. */
+	/** Ends every driver, what was being done to start one, and every timer. */
 	close(): void {
 		this.#closed = true;
+		this.#life.cancel(restarts());
+		for (const machine of this.#timed) {
+			clearTimeout(machine.idle);
+			clearInterval(machine.word);
+		}
+		this.#timed.clear();
 		for (const driver of this.#running) driver.close();
 	}
 
@@ -124,8 +140,11 @@ export class Drivers {
 	/** The time without a use starts over; it runs only while nothing keeps the driver. */
 	#rest(machine: Machine): void {
 		clearTimeout(machine.idle);
-		if (machine.uses > 0) return;
+		if (machine.word === undefined) this.#timed.delete(machine);
+		if (machine.uses > 0 || this.#closed) return;
+		this.#timed.add(machine);
 		machine.idle = setTimeout(async () => {
+			this.#timed.delete(machine);
 			(await machine.starting?.catch(() => undefined))?.close();
 		}, this.#idleMs);
 		machine.idle.unref();
@@ -140,23 +159,24 @@ export class Drivers {
 		host: MachineHost,
 		name: string,
 		context: Context,
-	): Promise<{ readonly system: System; readonly path: string }> {
+	): Promise<{ readonly system: System; readonly path: string; readonly sha256: string }> {
 		const found = await this.find(host, context);
-		if (found.kind === "none") throw new Error(found.why.replace("{machine}", name));
+		if (found.kind === "none") throw found.why(name);
 		const { system } = found;
 		// The machine first: one that has the driver needs neither the kept file nor the network.
 		const { sha256 } = await this.#files.expected(system.name);
-		const bytes = async () => (await this.#files.file(system.name)).bytes;
-		return { system, path: await install(host, system, sha256, bytes, context) };
+		const bytes = async () => (await this.#files.file(system.name, this.#life.context.abortSignal)).bytes;
+		return { system, path: await install(host, system, sha256, bytes, context), sha256 };
 	}
 
 	/** Starts a driver; `ended` is called once it ended. */
 	async #start(host: MachineHost, name: string, ended: () => void): Promise<Driver> {
-		const { system, path } = await this.#installed(host, name, BACKGROUND_CONTEXT);
-		const driver = await Driver.start((output) => startProgram(host, system.start(path), output));
+		const { system, path, sha256 } = await this.#installed(host, name, this.#life.context);
+		if (this.#closed) throw restarts();
+		const driver = await Driver.start((output) => startProgram(host, system.start(path, sha256), output));
 		if (this.#closed) {
 			driver.close();
-			throw new Error("the plugin restarts: try again");
+			throw restarts();
 		}
 		this.#running.add(driver);
 		void driver.ended.then(() => {
@@ -165,6 +185,11 @@ export class Drivers {
 		});
 		return driver;
 	}
+}
+
+/** Why nothing starts any more here: the plugin was reloaded, and its successor answers the next try. */
+function restarts(): SaidError {
+	return new SaidError("the plugin restarts: try again", messages.message("restarts"));
 }
 
 /** `work`, with `forget` called when it fails: its next caller tries again. */

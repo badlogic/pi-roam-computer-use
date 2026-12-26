@@ -1,9 +1,11 @@
 // A screen while it is open on the page: its link, the player on its canvas, and whether the person controls it. It asks
-// for pictures only while the page is seen, and starts watching: control is asked for, and gone after a lost connection.
+// for pictures only while the page is seen, and starts watching: control is asked for, and gone after a lost connection, a
+// locked screen or a glance away. What may no longer be seen is taken off the canvas at once. Once someone at the computer
+// stopped the pictures, none is asked for until the person here says so.
 
 import type { Display } from "./own.ts";
 import { KIND } from "./protocol.ts";
-import { type Attach, type LinkState, Refused, ScreenLink } from "./screen-link.ts";
+import { type Attach, type LinkState, Refused, type Run, ScreenLink } from "./screen-link.ts";
 import { type Codec, decodableCodecs, ScreenPlayer } from "./screen-player.ts";
 
 /** A size in the device's pixels. */
@@ -20,8 +22,13 @@ export type ScreenState = {
 	readonly display?: number;
 	readonly locked: boolean;
 	/** Why there is no picture: the browser can't, or the computer said so (`code` as the driver's). */
-	readonly problem?: { readonly code: string; readonly message: string };
+	readonly problem?: Problem;
+	/** Why the person can't control it though they may: the computer said so. */
+	readonly controlProblem?: Problem;
 };
+
+/** What stands in the way, `code` as the driver's. */
+export type Problem = { readonly code: string; readonly message: string };
 
 /** A screen just opened. */
 export const OPENING: ScreenState = { link: "connecting", controls: false, displays: [], locked: false };
@@ -47,23 +54,33 @@ export class ScreenSession {
 	#early: Early[] = [];
 	#hidden: ReturnType<typeof setTimeout> | undefined;
 	#askedAgain = 0;
+	/** Someone at the computer stopped the pictures: only the person here asks for them again. */
+	#stoppedThere = false;
 	/** Rises with each view asked: only the newest gets a player. */
 	#turn = 0;
+	/** Rises with each asking for control and each loss of it, likewise. */
+	#controlTurn = 0;
 
-	constructor(canvas: HTMLCanvasElement, attach: Attach, shown: () => Size, onChange: (state: ScreenState) => void) {
+	constructor(
+		canvas: HTMLCanvasElement,
+		link: { readonly attach: Attach; readonly runOf: () => Run },
+		shown: () => Size,
+		onChange: (state: ScreenState) => void,
+	) {
 		this.#canvas = canvas;
 		this.#shown = shown;
 		this.#onChange = onChange;
-		this.#link = new ScreenLink(attach, {
+		this.#link = new ScreenLink(link.attach, link.runOf, {
 			onState: (link) => {
 				this.#change({ link, controls: false, locked: false });
-				if (link === "open") void this.view();
-				else this.#end();
+				if (link === "open") this.#seen();
+				else this.#blank();
 			},
 			onVideo: (body) => this.#take({ kind: "video", body }),
 			onStill: (body) => this.#take({ kind: "still", body }),
-			onEvent: ({ stopped, byPerson, locked }) => {
-				if (locked !== undefined) this.#change({ locked });
+			onEvent: ({ stopped, byPerson, locked, controls }) => {
+				if (locked === true || controls === false) this.#change({ controls: false });
+				if (locked !== undefined) this.#lock(locked);
 				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
 			},
 		});
@@ -81,9 +98,10 @@ export class ScreenSession {
 		this.#link.stop();
 	}
 
-	/** Asks for the pictures, of display `display` from now on where one is given. */
+	/** The person asks for the pictures, of display `display` from now on where one is given. */
 	async view(display = this.#state.display): Promise<void> {
 		this.#end();
+		this.#stoppedThere = false;
 		if (document.hidden) return;
 		const turn = this.#turn;
 		const { problem: _solved, ...state } = this.#state;
@@ -109,10 +127,20 @@ export class ScreenSession {
 		}
 	}
 
-	/** Asks to control the screen, or gives it back. */
+	/** Asks to control the screen, or gives it back: that counts at once. */
 	async control(on: boolean): Promise<void> {
-		const answer = await this.#link.ask({ do: "control", on }).catch(() => undefined);
-		this.#change({ controls: answer?.controls === true });
+		const { controlProblem: _solved, ...state } = this.#state;
+		this.#state = state;
+		this.#change(on ? {} : { controls: false });
+		const turn = ++this.#controlTurn;
+		try {
+			const { controls } = await this.#link.ask({ do: "control", on });
+			if (turn === this.#controlTurn) this.#change({ controls: controls === true });
+		} catch (error) {
+			if (turn !== this.#controlTurn) return;
+			const said = error instanceof Refused ? { controlProblem: { code: error.code, message: error.message } } : {};
+			this.#change({ controls: false, ...said });
+		}
 	}
 
 	/** Sends what the person did, while they control the screen. */
@@ -128,10 +156,16 @@ export class ScreenSession {
 
 	/** The pictures ended: asked for again by itself, but not twice in a row nor when someone at the computer ended them. */
 	#stopped(why: string, byPerson: boolean): void {
-		this.#end();
+		this.#blank();
+		this.#change({ controls: false });
+		if (byPerson) {
+			this.#stoppedThere = true;
+			this.#change({ problem: { code: "stopped_there", message: why } });
+			return;
+		}
 		const turn = this.#turn;
 		const now = Date.now();
-		if (byPerson || now - this.#askedAgain < AGAIN_MS) {
+		if (now - this.#askedAgain < AGAIN_MS) {
 			this.#change({ problem: { code: "stopped", message: why } });
 			return;
 		}
@@ -141,14 +175,23 @@ export class ScreenSession {
 		}, 500);
 	}
 
+	/** The computer's screen was locked, or unlocked: then its pictures come by themselves. */
+	#lock(locked: boolean): void {
+		if (locked) this.#player?.clear();
+		this.#change({ locked });
+	}
+
+	/** The page is seen, or the link is there: the pictures are asked for where that is still to do. */
 	readonly #seen = (): void => {
 		clearTimeout(this.#hidden);
 		if (!document.hidden) {
-			if (this.#player === undefined && this.#state.link === "open") void this.view();
+			const wanted = this.#player === undefined && !this.#stoppedThere;
+			if (wanted && this.#state.link === "open") void this.view();
 			return;
 		}
 		this.#hidden = setTimeout(() => {
 			this.#end();
+			this.#change({ controls: false });
 			void this.#link.ask({ do: "unview" }).catch(() => {});
 		}, HIDDEN_MS);
 	};
@@ -169,6 +212,15 @@ export class ScreenSession {
 		else void this.#player[picture.kind](picture.body);
 	}
 
+	/** Ends the pictures and takes the last one off the page. */
+	#blank(): void {
+		this.#end();
+		this.#canvas.width = 0;
+		const { size: _gone, ...state } = this.#state;
+		this.#state = state;
+		this.#change({});
+	}
+
 	#end(): void {
 		this.#turn++;
 		this.#player?.close();
@@ -177,6 +229,7 @@ export class ScreenSession {
 	}
 
 	#change(part: Partial<ScreenState>): void {
+		if (part.controls === false) this.#controlTurn++;
 		this.#state = { ...this.#state, ...part };
 		this.#onChange(this.#state);
 	}

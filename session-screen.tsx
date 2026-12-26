@@ -2,12 +2,11 @@
 // the project and of the Pi among them. Several: a choice above the picture.
 
 import { idOf, type SessionId, ThingsList, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { RowNote, useHeld, useMessages, useThing } from "@earendil-works/pi-roam/v1/web";
+import { HostedView, RowNote, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
-import { type ScreenId, ScreenKind } from "./contract.ts";
+import { type ScreenId, ScreenKind, ScreenView as ScreenViewId } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { SCREEN_READ, ScreenView } from "./screen-view.tsx";
 
 /** The pane. */
 export function SessionScreen({ session }: SidePartProps<undefined>) {
@@ -37,19 +36,15 @@ export function SessionScreen({ session }: SidePartProps<undefined>) {
 					))}
 				</select>
 			) : null}
-			<Screen key={shown.thing} thing={shown.thing} workspace={workspace} />
+			<HostedView
+				key={shown.thing}
+				onPiece={() => {}}
+				piece={[]}
+				target={{ kind: "thing", workspace, thing: shown.thing }}
+				view={ScreenViewId}
+			/>
 		</div>
 	);
-}
-
-const NO_ROUTE = { value: undefined, inner: [], go: () => {}, replace: () => {} };
-
-function Screen({ thing, workspace }: { readonly thing: ScreenId; readonly workspace: WorkspaceId }) {
-	const { t } = useMessages(messages);
-	const hold = useThing(ScreenKind, workspace, thing, SCREEN_READ);
-	if (hold.kind === "loading") return null;
-	if (hold.kind !== "ready") return <RowNote>{t("notAllowed")}</RowNote>;
-	return <ScreenView held={hold.held} route={NO_ROUTE} thing={thing} workspace={workspace} />;
 }
 
 /** Session `session` as the workspace it is, by the same id. */

@@ -64,6 +64,7 @@ export async function agentAt(server: TestServer, plugin: string) {
 	const { workspace } = harness;
 	return {
 		harness,
+		workspace,
 		close: () => harness.close(context),
 		/** What script `code` answers the model. */
 		script: async (code: string): Promise<{ readonly text: string; readonly isError: boolean }> => {
@@ -89,7 +90,7 @@ export async function agentAt(server: TestServer, plugin: string) {
 			return thing;
 		},
 		/** Switches a tool as the owner. */
-		switchTool: async (thing: ComputerToolsId, tool: "press", on: boolean): Promise<void> => {
+		switchTool: async (thing: ComputerToolsId, tool: "press" | "screenshot" | "tree", on: boolean): Promise<void> => {
 			const link = await server.client(me, context);
 			await link.root(async (ctx) => {
 				const ref = await ctx.get(ComputerToolsKind.contract, { workspace, thing });
