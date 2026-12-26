@@ -1,7 +1,7 @@
 {
 	"macos": {
-		"version": "driver-v2",
+		"version": "driver-v3",
 		"asset": "computer-use-driver-macos",
-		"sha256": "0a51e8b8b7d9a22dd4ffefcc62ae59e1e1e1e0ccf55d9271ca6c93c2b2bfb4b7"
+		"sha256": "7e91b6f33f5627aafdeaecfa6dedc3126545a6d7c82b0d2d1922cea54912f878"
 	}
 }
