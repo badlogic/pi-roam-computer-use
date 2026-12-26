@@ -9,6 +9,8 @@ import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 export type Shower = {
 	readonly session: SessionId;
 	readonly machine: MachineId;
+	/** Whether it has pictures of it now. */
+	readonly shows: boolean;
 	/** What it is told when the screen is closed for everyone there. */
 	closed(): void;
 	/** What it is told when the screen is open there, or no longer. */
@@ -26,22 +28,27 @@ export class OpenScreens {
 		if (this.#pages.get(page) === uses) return;
 		const before = this.isOpen(page.session, page.machine);
 		this.#pages.set(page, uses);
-		this.#changed(page, before);
+		this.#noted(page, before);
 	}
 
 	leave(page: Shower): void {
 		const before = this.isOpen(page.session, page.machine);
-		if (this.#pages.delete(page)) this.#changed(page, before);
+		if (this.#pages.delete(page)) this.#noted(page, before);
 	}
 
 	/** Whether someone who may use `machine` in `session` has its screen open there. */
 	isOpen(session: SessionId, machine: MachineId): boolean {
-		return this.openIn(session).includes(machine);
+		return [...this.#pages].some(([page, uses]) => uses && page.session === session && page.machine === machine);
 	}
 
-	/** The machines whose screens are open in `session`. */
-	openIn(session: SessionId): MachineId[] {
-		const open = [...this.#pages].filter(([page, uses]) => uses && page.session === session);
+	/** Whether someone who may use `machine` in `session` sees its pictures there now. */
+	isShown(session: SessionId, machine: MachineId): boolean {
+		return this.shownIn(session).includes(machine);
+	}
+
+	/** The machines whose screens someone sees in `session` now who may use them: what others may see there too. */
+	shownIn(session: SessionId): MachineId[] {
+		const open = [...this.#pages].filter(([page, uses]) => uses && page.shows && page.session === session);
 		return [...new Set(open.map(([{ machine }]) => machine))].sort();
 	}
 
@@ -51,13 +58,18 @@ export class OpenScreens {
 			if (page.session === session && page.machine === machine) page.closed();
 	}
 
-	/** Calls `changed` whenever a screen is opened or closed anywhere; answers how to end it. */
+	/** A page has pictures now, or no longer (`Shower.shows`). */
+	changed(): void {
+		for (const changed of this.#watchers) changed();
+	}
+
+	/** Calls `changed` whenever a screen may be shown or no longer, anywhere; answers how to end it. */
 	watch(changed: () => void): () => void {
 		this.#watchers.add(changed);
 		return () => this.#watchers.delete(changed);
 	}
 
-	#changed({ session, machine }: Shower, before: boolean): void {
+	#noted({ session, machine }: Shower, before: boolean): void {
 		if (this.isOpen(session, machine) === before) return;
 		for (const page of [...this.#pages.keys()]) if (page.session === session && page.machine === machine) page.look();
 		for (const changed of this.#watchers) changed();

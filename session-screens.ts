@@ -39,10 +39,10 @@ export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: O
 			return {
 				open: self.follow<MachineId[]>(async (observer, context) => {
 					const tell = () => {
-						const value = screens.openIn(session);
+						const value = screens.shownIn(session);
 						observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, context);
 					};
-					return { value: screens.openIn(session), detach: screens.watch(tell) };
+					return { value: screens.shownIn(session), detach: screens.watch(tell) };
 				}),
 				attach: async ({ machine }, ctx) => {
 					const answer = await machineAnswer(things, workspace, machine, caller, ctx);

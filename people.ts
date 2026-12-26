@@ -1,6 +1,7 @@
 // Everyone who has a computer's screen open, together whatever place they see it through: who they are, which display they
 // see and where they point.
 
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { Point } from "./own.ts";
 
 /** Someone else at the computer, as a page shows them; `id` tells them from the others there. */
@@ -10,6 +11,9 @@ export type Person = { readonly id: number; readonly name: string; readonly cont
 export type Member = {
 	readonly name: string;
 	readonly controls: boolean;
+	readonly session: SessionId;
+	/** Whether they are told of someone in `session`, who they are and where they point. */
+	hears(session: SessionId): boolean;
 	readonly display: number | undefined;
 	people(others: readonly Person[]): void;
 	pointed(id: number, at: Point | undefined): void;
@@ -41,7 +45,7 @@ export class People {
 	/** Tells everyone who else is there now. */
 	changed(): void {
 		for (const [id, member] of this.#members) {
-			const others = [...this.#members].filter(([other]) => other !== id);
+			const others = [...this.#members].filter(([other, { session }]) => other !== id && member.hears(session));
 			member.people(others.map(([other, { name, controls }]) => ({ id: other, name, controls })));
 		}
 	}
@@ -52,7 +56,8 @@ export class People {
 		if (from === undefined || (at === undefined && !this.#pointing.delete(id))) return;
 		if (at !== undefined) this.#pointing.add(id);
 		for (const [other, member] of this.#members) {
-			if (other !== id && (at === undefined || member.display === from.display)) member.pointed(id, at);
+			if (other !== id && member.hears(from.session) && (at === undefined || member.display === from.display))
+				member.pointed(id, at);
 		}
 	}
 }

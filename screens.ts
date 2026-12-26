@@ -20,9 +20,10 @@ import {
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
-import { Http, type HttpRequest, Things, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
+import { Http, type HttpRequest, Things, thingServer, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { type DriversNow, reachFor } from "./computers.ts";
+import { OldScreenKind } from "./contract.ts";
 import { type Driver, DriverFailure } from "./driver-process.ts";
 import { OpenScreens, type Shower } from "./open-screens.ts";
 import {
@@ -49,6 +50,7 @@ import { type Seat, Turns, type Why } from "./turns.ts";
 
 /** Serves the screens on `host`. */
 export function serveScreens(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void {
+	thingServer(host, OldScreenKind, { implement: () => ({}) });
 	const screens = new OpenScreens();
 	serveSessionScreens(host, screens);
 	contribute(host, computerPlugin.id("screens"), (self) => {
@@ -313,6 +315,15 @@ class Viewer implements Member, Seat, Shower {
 		stream.driver.send(KIND.input, stream.id, input);
 	}
 
+	get shows(): boolean {
+		return this.#stream !== undefined;
+	}
+
+	/** Whether they hear of someone in `session`: who may use the computer hears of everyone at it. */
+	hears(session: SessionId): boolean {
+		return session === this.session || this.#now() === "control";
+	}
+
 	isBusy(): boolean {
 		return this.#stream !== undefined && this.#stream.did < this.#stream.sent;
 	}
@@ -342,8 +353,8 @@ class Viewer implements Member, Seat, Shower {
 				this.#end(CLOSE_GONE, "protocol");
 			}
 		});
-		this.#id = this.#computer.people.join(this);
 		this.look();
+		if (!this.#closed) this.#id = this.#computer.people.join(this);
 	}
 
 	/** Looks what the person may do now: nothing any more ends it, Control withdrawn leaves them watching. */
@@ -503,7 +514,7 @@ class Viewer implements Member, Seat, Shower {
 		const { drivers, things, keep } = this.#rooms;
 		const caller = { kind: "person", person: this.#watcher.person } as const;
 		const right = this.#now();
-		const sees = right === "read" && this.#rooms.screens.isOpen(this.session, this.machine);
+		const sees = right === "read" && this.#rooms.screens.isShown(this.session, this.machine);
 		const reach = { things, keep: keep() };
 		const at = await reachFor(reach, placeOf(this.session), this.machine, caller, this.#ctx, sees);
 		const driver = await drivers().driver(at.host, at.name, this.#ctx);
@@ -516,6 +527,7 @@ class Viewer implements Member, Seat, Shower {
 			this.#ctx,
 		);
 		this.#stream = { number, driver, id: stream, stands: "waits", sent: 0, did: 0, release };
+		this.#rooms.screens.changed();
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
@@ -574,6 +586,7 @@ class Viewer implements Member, Seat, Shower {
 	#ended(why: string): void {
 		this.#stream?.release();
 		this.#stream = undefined;
+		this.#rooms.screens.changed();
 		this.#turn++;
 		this.#giveBack();
 		if (!this.#closed) this.#answer(KIND.event, 0, { stopped: why });
@@ -585,6 +598,7 @@ class Viewer implements Member, Seat, Shower {
 		const stream = this.#stream;
 		this.#stream = undefined;
 		stream?.driver.endStream(stream.id);
+		if (stream !== undefined) this.#rooms.screens.changed();
 		stream?.release();
 	}
 

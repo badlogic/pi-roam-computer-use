@@ -153,6 +153,52 @@ describe("someone who may only read the session", () => {
 		});
 });
 
+describe("someone who may only read,", () => {
+	/** Asks for the pictures of `watching`: whether that was refused, and what the driver heard of it. */
+	async function asked(watching: PlainPage) {
+		const before = (await log()).length;
+		const answer = await watching.ask({ do: "view", codecs: ["h264"], width: 640, height: 360 });
+		return [answer.failed, (await log()).length - before, watching.state.code];
+	}
+
+	it("starts no pictures the person at the computer stopped, or that nobody asked for", async () => {
+		const shows = await page(await owner(server, context));
+		const watching = await page(await ann("viewer"));
+		assert.deepEqual(await asked(watching), [true, 0, 0]);
+		await shows.view();
+		await news({ stopped: "The user stopped the stream", byPerson: true });
+		await until(() => shows.events.some(({ byPerson }) => byPerson === true), "the news of it");
+		assert.deepEqual(await asked(watching), [true, 0, 0]);
+		await shows.view();
+		await watching.view();
+		await until(() => watching.state.pictures > 3, "the pictures");
+	});
+
+	it("hears of nobody in another session at the same computer, and of nobody at all when refused", async () => {
+		const other = await testHarness(server, { plugins: [plugin] }, context);
+		try {
+			const there = await plainPage({ server, session: other.session, machine }, await owner(server, context));
+			await there.view();
+			const who = await ann("viewer");
+			const refused = await page(who);
+			await until(() => refused.state.code !== 0, "the refusal");
+			assert.equal(refused.state.people, undefined);
+			const shows = await page(await person(server, { name: "Bob", in: [place()], role: "editor" }, context));
+			await shows.view();
+			const watching = await page(who);
+			await watching.view();
+			there.socket.send(encode(KIND.point, there.state.view, encodePoint({ x: 7, y: 9 })));
+			await there.ask({ do: "ping" });
+			await watching.ask({ do: "ping" });
+			assert.deepEqual([watching.state.people?.map(({ name }) => name), watching.state.points], [["Bob"], []]);
+			// Who shares the pointer hears of everyone.
+			assert.equal(shows.state.people?.length, 2);
+		} finally {
+			await other.close(context);
+		}
+	});
+});
+
 describe("someone who may use the machine in the session", () => {
 	it("opens its screen, controls it, and closes it for everyone", async () => {
 		const who = await ann();

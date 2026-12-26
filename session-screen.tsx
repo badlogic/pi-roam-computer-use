@@ -5,10 +5,20 @@
 import { checkValue, idOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import { NotAvailable, type RouteShape, useAction, useHeld, useThing, useThings } from "@earendil-works/pi-roam/v1/web";
+import {
+	NotAvailable,
+	type RouteShape,
+	RowNote,
+	useAction,
+	useHeld,
+	useMessages,
+	useThing,
+	useThings,
+} from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
 import { ComputerChoice } from "./computer-choice.tsx";
+import { messages } from "./messages.ts";
 import { SessionScreens } from "./own.ts";
 import { OpenScreen } from "./screen-view.tsx";
 
@@ -23,14 +33,20 @@ export const screenRoute: RouteShape<MachineId | undefined> = {
 	format: (machine) => (machine === undefined ? [] : [machine]),
 };
 
+/** How soon a screen that others show is looked for again after it was closed. */
+const AGAIN_MS = 1000;
+
 /** The pane. */
 export function SessionScreen({ session, route }: SidePartProps<MachineId | undefined>) {
+	const { t } = useMessages(messages);
 	const machines = useHeld(Machines, { workspace: session as never }, ["machines"]);
 	const screens = useHeld(SessionScreens, { session }, ["open"]);
 	const { run, overlap, error } = useAction(screens.kind === "ready" ? screens.held : undefined);
 	const own = useSessionMachine(session);
 	/** Closed here by the person, or for everyone: a single computer does not open by itself again. */
 	const [isLeft, setLeft] = useState(false);
+	/** Rises when a screen someone else showed was closed: shown again, it is there again. */
+	const [turn, setTurn] = useState(0);
 	if (screens.kind === "unavailable" || machines.kind === "unavailable") return <NotAvailable />;
 	if (screens.kind !== "ready" || machines.kind !== "ready") return null;
 	const { open } = screens.held.data;
@@ -51,15 +67,17 @@ export function SessionScreen({ session, route }: SidePartProps<MachineId | unde
 		return <ComputerChoice computers={computers} error={error} onPick={(one) => route.go(one)} />;
 	}
 	const { plain } = screens.held;
+	const mayUse = shown.access === "use";
+	if (!mayUse && !open.includes(shown.machine)) return <RowNote>{t("notOpen")}</RowNote>;
 	return (
 		<OpenScreen
 			attach={(ctx) => plain.attach({ machine: shown.machine }, ctx)}
 			closeForAll={() => void run((ctx) => plain.close({ machine: shown.machine }, ctx))}
 			// Another machine, or a right that is another now, is another screen: nothing of the last one stays.
-			key={`${shown.machine} ${shown.access}`}
+			key={`${shown.machine} ${shown.access} ${turn}`}
 			machine={shown.machine}
-			mayUse={shown.access === "use"}
-			onLeft={leave}
+			mayUse={mayUse}
+			onLeft={() => (mayUse ? leave() : void setTimeout(() => setTurn(turn + 1), AGAIN_MS))}
 			overlap={overlap}
 			other={computers.length > 1 ? leave : undefined}
 			workspace={session as never}
