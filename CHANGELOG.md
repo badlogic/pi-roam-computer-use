@@ -2,8 +2,7 @@
 
 ## [0.4.0]
 
-The plugin is called `badlogic.computer-use` now, its repository `pi-roam-computer-use`, and its tools
-`badlogic__computer_use__tools__…`. For Pi Roam an installed `badlogic.mac-cu` is another plugin: remove it first.
+The repository is called `pi-roam-computer-use` now; the old address leads there. Inside, the plugin stays `badlogic.mac-cu`.
 
 ### Changed
 

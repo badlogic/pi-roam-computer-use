@@ -14,7 +14,7 @@ someone can do that they should not, how, and with which version of the plugin a
 - **Whoever only reads starts nothing** and learns nothing of people in other sessions.
 - **Only the pinned driver is run.** The plugin runs the one driver whose SHA-256 is in `driver.json`: checked after the
   download, and again on the computer by the command that starts it. The one exception is a local build that whoever starts the
-  Pi names in `COMPUTER_USE_DRIVER_MACOS` or `COMPUTER_USE_DRIVER_WINDOWS`.
+  Pi names in `MAC_CU_DRIVER_MACOS` or `MAC_CU_DRIVER_WINDOWS`.
 - **The person at the computer wins.** Agents are refused the app in front, and everything while the screen is locked; an
   action under way stops when either comes. On a Mac, ending the recording in macOS's own menu ends every view and its
   control, and none starts again until someone who may use the Mac asks for it. Windows has no such menu: there the person

@@ -49,6 +49,9 @@ or **Add plugin** on the Plugins page with `git:github.com/badlogic/pi-roam-comp
 Nothing is installed on the computer by hand: it has to be a machine of your Pi (This device, a Radius machine or an SSH host).
 At the first use the Pi's server downloads the driver from this repository, checks it, and puts it there.
 
+Inside it is still called `badlogic.mac-cu`, as it began on the Mac alone: that is the name in the list of plugins and in
+the tools.
+
 Then:
 
 - **Agents** have the tools. Ask one to do something in an app of the computer it works on, or name the computer.
@@ -76,7 +79,7 @@ recognize it by, so expect macOS to ask again.
 
 ## The agents' tools
 
-Behind code mode, `badlogic__computer_use__tools__<verb>`, on the machine the conversation works on or the one named by `machine`:
+Behind code mode, `badlogic__mac_cu__tools__<verb>`, on the machine the conversation works on or the one named by `machine`:
 
 | Tool | Does |
 | --- | --- |
@@ -91,7 +94,7 @@ Behind code mode, `badlogic__computer_use__tools__<verb>`, on the machine the co
 | `scroll`, `close_menu` | |
 
 ```js
-const mac = tools.badlogic.computer_use.tools;
+const mac = tools.badlogic.mac_cu.tools;
 const { elements } = await mac.tree({ app: "Notes", role: "TextArea" });
 const done = await mac.type({ app: "Notes", role: "TextArea", text: "Call the dentist", see: "screenshot" });
 image(done.screenshot);
@@ -247,11 +250,11 @@ tried: a real PC, any graphics card's encoder, a view that comes back once the s
 size, several displays, scaling other than 100 %, a touchpad, a touch screen, a left-handed mouse, a keyboard layout other
 than US English, Remote Desktop, Windows 10 (the driver starts from version 2004 on), Windows on ARM.
 
-What is left on the PC: the driver, one file in `%LOCALAPPDATA%\Pi\badlogic.computer-use\`, ended and replaced as on a Mac.
+What is left on the PC: the driver, one file in `%LOCALAPPDATA%\Pi\badlogic.mac-cu\`, ended and replaced as on a Mac.
 
 ## What is left on the Mac
 
-One file: the driver, in `~/Library/Caches/badlogic.computer-use/`. A new version replaces it, and older ones go after a day. The
+One file: the driver, in `~/Library/Caches/badlogic.mac-cu/`. A new version replaces it, and older ones go after a day. The
 driver runs only while it is used: it ends five minutes after the last use, at once when your Pi stops, the plugin is
 reloaded or the connection closes, within a minute when the connection dies without a word, and after ten minutes when your Pi
 hangs. Nothing it held stays held.
@@ -267,12 +270,12 @@ CHROMIUM_BIN=<a Chromium that decodes H.264> npm test   # the screen in a real b
 
 The Mac's driver is Swift, in `driver/`, Windows' is Rust, in `driver-windows/`; [docs/protocol.md](docs/protocol.md) says
 how the plugin talks to them. On a Mac with Xcode's command line tools `scripts/build-driver.sh` builds it and `node scripts/check-driver.mjs` checks it. To run your own
-build, start Pi with `COMPUTER_USE_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
+build, start Pi with `MAC_CU_DRIVER_MACOS=<the file>` in its environment: it is used as it is, and `status` says so.
 `npm test` on that Mac also tries the driver's own rules (`test/mac-driver.test.ts`), where whatever runs it has both
 permissions. It moves no pointer; it types, and opens a menu for a moment, in a small window of its own behind all others.
 On Windows with Rust and Visual Studio's build tools `scripts/build-driver-windows.ps1` and
 `scripts/check-driver-windows.mjs` do the same, `cargo test` in `driver-windows` runs its own tests, and
-`COMPUTER_USE_DRIVER_WINDOWS` names a build. `test/real-windows.test.ts` tries it all on a PC you name.
+`MAC_CU_DRIVER_WINDOWS` names a build. `test/real-windows.test.ts` tries it all on a PC you name.
 
 ### A new driver
 
