@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 pub const PROTOCOL: u32 = 2;
 
 /// The driver's version, the tag of its release: a new one for every change of the driver.
-pub const DRIVER: &str = "driver-windows-v1";
+pub const DRIVER: &str = "driver-windows-v2";
 
 /// The kinds of messages.
 pub mod kind {
@@ -58,7 +58,8 @@ pub struct Request {
 	pub r#do: String,
 	/// An app: its id, its name or its process id.
 	pub app: Option<String>,
-	/// A window: its number, or a part of its title.
+	/// A window: its number, also as text, or a part of its title.
+	#[serde(deserialize_with = "text_or_number")]
 	pub window: Option<String>,
 	/// An element: a reference from an earlier answer, or its label and role.
 	pub r#ref: Option<String>,
@@ -101,6 +102,18 @@ pub struct Request {
 	pub on: bool,
 	/// The request to take back.
 	pub request: Option<u32>,
+}
+
+/// What names a window: a text, or a number.
+fn text_or_number<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+	match Value::deserialize(from)? {
+		Value::Null => Ok(None),
+		Value::String(text) => Ok(Some(text)),
+		Value::Number(number) if number.is_i64() || number.is_u64() => Ok(Some(number.to_string())),
+		_ => Err(serde::de::Error::custom(
+			"a window is its number or a part of its title",
+		)),
+	}
 }
 
 /// The most points a request may scroll by, and the largest place it may name.
@@ -394,6 +407,21 @@ mod tests {
 		let long = vec![0; PIECE];
 		let ends = (0..17).any(|_| pieces.take(piece(kind::REQUEST | MORE, &long)).is_err());
 		assert!(ends);
+	}
+
+	#[test]
+	fn a_window_is_named_by_text_or_number() {
+		let named = |body: &str| Request::read(body.as_bytes()).map(|request| request.window);
+		assert_eq!(
+			named(r#"{"do":"tree","window":66374}"#).unwrap().as_deref(),
+			Some("66374")
+		);
+		assert_eq!(
+			named(r#"{"do":"tree","window":"Notes"}"#).unwrap().as_deref(),
+			Some("Notes")
+		);
+		assert_eq!(named(r#"{"do":"tree"}"#).unwrap(), None);
+		assert_eq!(named(r#"{"do":"tree","window":[1]}"#).unwrap_err().code, "bad_request");
 	}
 
 	#[test]

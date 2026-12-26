@@ -236,6 +236,9 @@ covered windows work in all of them.
 - **An app that hangs** is said to hang, and holds up only what was asked of it.
 - **Several people** can watch and control it at once, as on a Mac. Windows lets four programs copy one screen at a time; all
   viewers of one Pi count as one.
+- **A click where an app names nothing** says whether the window looked different after it (`pictureChanged`).
+- **An app that comes to the front by itself** for what an agent did is sent back behind the one that was there. Windows does not
+  always let the driver do that; the answer says how it went.
 - **Typing on the screen** waits for the app after each letter: Notepad and other newer apps lose letters otherwise. A long
   paste takes its time, and holds the others up meanwhile. On our slow test PC about one letter in 500 still went wrong in
   Notepad: look at what you typed there.
@@ -246,13 +249,9 @@ covered windows work in all of them.
   their way ([SECURITY.md](SECURITY.md)).
 
 **Tried on one virtual PC only** (Windows 11, no graphics card, emulated on another processor, so its times say nothing). Not
-tried: a real PC, any graphics card's encoder, a view that comes back once the screen is unlocked, a display that changes its
+tried: a real PC, any graphics card's encoder, a monitor that sleeps, a view that comes back once the screen is unlocked, a display that changes its
 size, several displays, scaling other than 100 %, a touchpad, a touch screen, a left-handed mouse, a keyboard layout other
 than US English, Remote Desktop, Windows 10 (the driver starts from version 2004 on), Windows on ARM.
-
-**The Windows driver is a version behind the Mac's.** On a phone the place you type in is not kept in sight over the keyboard,
-the pointer shows no window's edge and begins in the middle, agents don't hear whether a click changed the picture, and over
-a long line scrolling is less smooth.
 
 What is left on the PC: the driver, one file in `%LOCALAPPDATA%\Pi\badlogic.mac-cu\`, ended and replaced as on a Mac.
 

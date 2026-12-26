@@ -182,7 +182,7 @@ Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases eve
 everything sharp), u8 zero, u16 width, u16 height the viewer shows now, u32 the kbit/s it may use (0: not known). A viewer
 sends it after each picture and when something in it changes. A driver sends no more pictures ahead of it than the line
 holds and then the newest, follows the line with its bit rate, sends stills in small pieces, and takes a new size with a key
-frame. The macOS driver takes what the line carries from these answers alone.
+frame. The drivers take what the line carries from these answers alone.
 
 ## Windows
 
@@ -194,6 +194,12 @@ random names that only that user may open, from that computer only. Either side 
 every request says why (`no_desktop`), and the next one looks again.
 
 A request that takes longer than 40 seconds, because an app doesn't answer, fails with `failed`; the ones after it go on.
+
+A driver on a machine whose Pi already runs in the desktop needs none of that: it runs there directly.
+
+Windows counts clicks by itself: a press right after another at the same place is a double click, whatever the input says. So
+where a button's click count is 1 the driver presses a few pixels beside the last one, or a tap and then a drag of a title bar
+would make the window as large as the screen.
 
 Roles are named as on macOS; `cmd` in a key is Ctrl. A window's points are its pixels at 100 % scaling. An app is named by
 its name, its program's file (`notepad.exe`), its package's id or its process id.

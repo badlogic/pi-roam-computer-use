@@ -37,6 +37,13 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 /// When this driver last sent something, likewise.
 static SENT: AtomicU64 = AtomicU64::new(0);
 
+/// When an event of theirs came last, likewise.
+static HEARD: AtomicU64 = AtomicU64::new(0);
+
+/// How long something down counts as held without another event. A key can stay down for Windows though nobody holds it, as
+/// when the computer locks or sleeps under it: that must not keep everyone out for good.
+const HELD: u64 = 10_000;
+
 /// The keys and buttons they hold.
 static DOWN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
@@ -72,17 +79,28 @@ pub fn uses() -> bool {
 	if idle() >= RESTS && is_administrator_in_front() {
 		notice_unseen();
 	}
-	if idle() >= RESTS && holds() {
-		used_now();
+	let since = unsafe { GetTickCount64() }.saturating_sub(HEARD.load(Ordering::Relaxed));
+	// Asked in any case: it drops what came up unseen.
+	if idle() >= RESTS && holds() && since < HELD {
+		LAST.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
 	}
 	idle() < RESTS
 }
 
 /// How long ago the person last used the computer; very long where nothing was seen since this program started.
 pub fn idle() -> Duration {
-	match LAST.load(Ordering::Relaxed) {
+	since(&LAST)
+}
+
+/// How long ago this driver last sent something: only a viewer's input is ever sent.
+pub fn since_sent() -> Duration {
+	since(&SENT)
+}
+
+fn since(when: &AtomicU64) -> Duration {
+	match when.load(Ordering::Relaxed) {
 		0 => Duration::MAX,
-		last => Duration::from_millis(unsafe { GetTickCount64() }.saturating_sub(last)),
+		when => Duration::from_millis(unsafe { GetTickCount64() }.saturating_sub(when)),
 	}
 }
 
@@ -125,7 +143,9 @@ pub fn holds_key(key: u16) -> bool {
 }
 
 fn used_now() {
-	LAST.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
+	let now = unsafe { GetTickCount64() };
+	LAST.store(now, Ordering::Relaxed);
+	HEARD.store(now, Ordering::Relaxed);
 }
 
 /// Whether they still hold something they pressed. Where it came up under a screen of Windows' own nobody said so here.

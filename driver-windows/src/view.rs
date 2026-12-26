@@ -13,25 +13,29 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
 use crate::apps::front_process;
 use crate::capture::{Capture, Display, displays};
+use crate::caret;
 use crate::changes::{Rect, SoftPlaces, joined};
 use crate::encode::{Codec, Encoder, Media};
 use crate::input;
+use crate::line::Line;
 use crate::pixels::{Pixels, Scaler, to_nv12};
+use crate::pointer;
 use crate::queue::{Area, Grip, Lost, News as Hand, Tell};
-use crate::screens::{News, Screen};
+use crate::screens::{News, Screen, Waker};
 use crate::screenshot::{Picture, png};
 use crate::session::elevated_above;
 use crate::system::{desktop_shown, need_desktop};
 use crate::turn;
 use crate::wire::{Failure, Fields, Output, Request, failure, fields, kind};
 
-/// Pictures sent and not drawn yet, before a viewer counts as behind.
-const AHEAD: u32 = 3;
 /// How long a place is quiet before it is sent sharp.
 const QUIET: Duration = Duration::from_millis(250);
-/// The bit rate: where it starts, and between what it moves with the link.
-const START_RATE: u32 = 12_000_000;
-const RATES: std::ops::RangeInclusive<u32> = 600_000..=40_000_000;
+/// The longest it has to be, where what moves does so slowly.
+const LONGEST_QUIET: Duration = Duration::from_millis(450);
+/// The largest still, in pixels: a picture of the screen shows whole in many of them, and nothing waits long for one.
+const STILL: i32 = 96_000;
+/// How often the pointer is looked at.
+const POINTER: Duration = Duration::from_millis(150);
 /// The number of PNG in a picture's header.
 const PNG: u8 = 16;
 
@@ -44,6 +48,8 @@ struct View {
 	mail: Arc<Mutex<Mail>>,
 	display: u32,
 	grip: Arc<Grip>,
+	/// Has the stream look at once at what its viewer says.
+	waker: Waker,
 	thread: JoinHandle<()>,
 }
 
@@ -51,6 +57,8 @@ struct View {
 #[derive(Default)]
 struct Mail {
 	feedback: Option<Feedback>,
+	/// When that came.
+	heard: Option<Instant>,
 	stop: bool,
 }
 
@@ -63,8 +71,6 @@ struct Feedback {
 	wants_sharp: bool,
 	/// The pixels it shows the picture in; 0 while it does not say.
 	size: (u32, u32),
-	/// The bits per second it may use; 0 while it does not know.
-	most: u32,
 }
 
 impl Feedback {
@@ -72,13 +78,14 @@ impl Feedback {
 		let long = |at: usize| Some(u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?));
 		let short = |at: usize| Some(u32::from(u16::from_le_bytes(body.get(at..at + 2)?.try_into().ok()?)));
 		let flags = *body.get(8)?;
+		// The kilobits a second it may use: what the line carries shows by itself.
+		long(14)?;
 		Some(Feedback {
 			video: long(0)?,
 			still: long(4)?,
 			wants_key: flags & 1 != 0,
 			wants_sharp: flags & 2 != 0,
 			size: (short(10)?, short(12)?),
-			most: long(14)?.saturating_mul(1000),
 		})
 	}
 }
@@ -122,7 +129,7 @@ impl Views {
 			grip: own_grip,
 		};
 		let thread = std::thread::spawn(move || run(&wanted, &own, &said, &started));
-		let mut answer = start
+		let (mut answer, waker) = start
 			.recv()
 			.unwrap_or_else(|_| Err(failure("failed", "the view ended as it started")))?;
 		answer.insert("displays".into(), listed);
@@ -130,6 +137,7 @@ impl Views {
 			mail,
 			display,
 			grip,
+			waker,
 			thread,
 		};
 		let mut views = self.0.lock().unwrap();
@@ -211,6 +219,9 @@ impl Views {
 				now.wants_sharp |= before.wants_sharp;
 			}
 			mail.feedback = Some(now);
+			mail.heard = Some(Instant::now());
+			drop(mail);
+			view.waker.wake();
 		}
 	}
 }
@@ -253,6 +264,10 @@ fn teller(id: u32, output: Output) -> Tell {
 			Hand::Did(count, Some(Lost::Late)) => json!({ "did": count, "late": true }),
 			Hand::Did(count, Some(Lost::Refused)) => json!({ "did": count, "late": true, "refused": true }),
 			Hand::Gone => json!({ "controls": false }),
+			Hand::Ignored => json!({
+				"ignored": "no_control",
+				"message": "Nobody controls this view: input goes nowhere until control is asked for.",
+			}),
 		};
 		output.send_fields(kind::EVENT, id, fields(news));
 	})
@@ -296,8 +311,11 @@ struct Wanted {
 	grip: Arc<Grip>,
 }
 
+/// How a stream's start went: what its request answers, and how to wake it.
+type Started = Result<(Fields, Waker), Failure>;
+
 /// Runs a stream until it is told to stop; says on `started` how its start went.
-fn run(wanted: &Wanted, mail: &Mutex<Mail>, output: &Output, started: &mpsc::Sender<Result<Fields, Failure>>) {
+fn run(wanted: &Wanted, mail: &Mutex<Mail>, output: &Output, started: &mpsc::Sender<Started>) {
 	let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 	let begun = Media::start().map_err(Failure::from).and_then(|media| {
 		let stream = Stream::start(wanted, output)?;
@@ -305,7 +323,13 @@ fn run(wanted: &Wanted, mail: &Mutex<Mail>, output: &Output, started: &mpsc::Sen
 	});
 	match begun {
 		Ok((_media, mut stream)) => {
-			let _ = started.send(Ok(stream.answer()));
+			let _ = started.send(Ok((stream.answer(), stream.screen.waker())));
+			if let Some(area) = stream.place {
+				let output = output.clone();
+				let id = wanted.id;
+				let say = move |place: [u16; 2]| output.send_fields(kind::EVENT, id, fields(json!({ "caret": place })));
+				caret::watch(wanted.grip.clone(), area, say);
+			}
 			let ended = stream.serve(mail);
 			// Nobody sees any more what hands would do. Its share of the capture goes with it.
 			let controlled = wanted.grip.end();
@@ -351,30 +375,16 @@ struct Stream<'a> {
 	changed: Vec<Rect>,
 	soft: SoftPlaces,
 	wants_key: bool,
-	/// When the newest picture came, in microseconds of this process.
+	/// When the newest picture came, by the computer's clock in microseconds; 0 before the first.
 	captured: u64,
-	clock: Instant,
-	video: Count,
-	stills: Count,
-	pace: Pace,
-}
-
-/// Pictures numbered: sent, and drawn by the viewer.
-#[derive(Default)]
-struct Count {
-	sent: u32,
-	drawn: u32,
-}
-
-impl Count {
-	/// Whether the viewer has not drawn `most` of them yet.
-	fn behind(&self, most: u32) -> bool {
-		self.sent - self.drawn >= most
-	}
-
-	fn draw(&mut self, number: u32) {
-		self.drawn = self.sent.min(self.drawn.max(number));
-	}
+	rhythm: Rhythm,
+	/// How many pictures and stills were sent.
+	sent_videos: u32,
+	sent_stills: u32,
+	line: Line,
+	/// What was last told of the pointer, and when it was looked at.
+	pointer: Option<([u16; 2], &'static str)>,
+	pointed: Instant,
 }
 
 impl<'a> Stream<'a> {
@@ -386,10 +396,11 @@ impl<'a> Stream<'a> {
 		let full = (screen.picture.width, screen.picture.height);
 		let size = fitting(full, viewer);
 		let mut last = failure("unsupported", "this computer has no video encoder");
+		let now = Instant::now();
+		let line = Line::new(now);
 		for &codec in &wanted.codecs {
-			match Encoder::start(codec, (size.0 as u32, size.1 as u32), START_RATE) {
+			match Encoder::start(codec, (size.0 as u32, size.1 as u32), line.rate()) {
 				Ok(encoder) => {
-					let now = Instant::now();
 					return Ok(Stream {
 						scaler: Scaler::new(full, size),
 						sent: Pixels::new(size.0, size.1),
@@ -398,10 +409,12 @@ impl<'a> Stream<'a> {
 						soft: SoftPlaces::default(),
 						wants_key: true,
 						captured: 0,
-						clock: now,
-						video: Count::default(),
-						stills: Count::default(),
-						pace: Pace::new(now),
+						rhythm: Rhythm::default(),
+						sent_videos: 0,
+						sent_stills: 0,
+						line,
+						pointer: None,
+						pointed: now,
 						id,
 						codec,
 						output,
@@ -428,15 +441,17 @@ impl<'a> Stream<'a> {
 	/// Sends what the display shows until it is told to stop.
 	fn serve(&mut self, mail: &Mutex<Mail>) -> Result<Ended, Failure> {
 		loop {
-			let feedback = {
+			// Before the mail is read: what comes after that ends the next look.
+			self.screen.was_woken();
+			let (feedback, heard) = {
 				let mut mail = mail.lock().unwrap();
 				if mail.stop {
 					return Ok(Ended::Asked);
 				}
-				mail.feedback.take()
+				(mail.feedback.take(), mail.heard.take())
 			};
 			if let Some(feedback) = feedback {
-				self.take(feedback)?;
+				self.take(feedback, heard.unwrap_or_else(Instant::now))?;
 			}
 			if self.look()? {
 				// What of the screen still waits to be sent is not sent any more.
@@ -445,19 +460,22 @@ impl<'a> Stream<'a> {
 			}
 			self.encode()?;
 			self.sharpen()?;
+			self.point();
 		}
 	}
 
-	/// How long to wait for the next picture: shorter while a viewer's word is awaited.
+	/// How long to wait for the next picture. The viewer's word ends it by itself.
 	fn patience(&self) -> Duration {
-		let waits = self.captured > 0 && (!self.changed.is_empty() || self.wants_key);
-		Duration::from_millis(if waits {
-			2
-		} else if self.soft.is_empty() {
-			50
-		} else {
-			15
-		})
+		const LONGEST: Duration = Duration::from_millis(50);
+		if self.captured > 0 && (!self.changed.is_empty() || self.wants_key) && self.line.takes_picture() {
+			// The encoder left one out to keep its bit rate.
+			return Duration::from_millis(2);
+		}
+		let next = self
+			.soft
+			.next_quiet(self.rhythm.quiet(), Instant::now())
+			.filter(|_| self.line.takes_still());
+		next.unwrap_or(LONGEST).min(LONGEST)
 	}
 
 	/// Takes over the next picture, if one comes in time; answers whether the screen was locked instead.
@@ -473,7 +491,8 @@ impl<'a> Stream<'a> {
 			News::Locked => return Ok(true),
 			News::Over(why) => return Err(failure("failed", why)),
 		};
-		self.captured = self.now();
+		self.captured = self.screen.at;
+		self.rhythm.beats(Instant::now());
 		let mut reached = Vec::new();
 		for area in &new {
 			let place = self.scaler.reach(area);
@@ -485,16 +504,15 @@ impl<'a> Stream<'a> {
 		Ok(false)
 	}
 
-	fn now(&self) -> u64 {
-		// 0 says that nothing came yet.
-		self.clock.elapsed().as_micros() as u64 + 1
+	fn say(&self, news: Value) {
+		self.output.send_fields(kind::EVENT, self.id, fields(news));
 	}
 
 	/// Sends the newest picture as video, unless the viewer is behind or has it already.
 	fn encode(&mut self) -> Result<(), Failure> {
 		// Before the first picture there is nothing to show.
 		let nothing = self.captured == 0 || self.changed.is_empty() && !self.wants_key;
-		if nothing || self.video.behind(AHEAD) {
+		if nothing || !self.line.takes_picture() {
 			return Ok(());
 		}
 		let key = std::mem::take(&mut self.wants_key);
@@ -508,37 +526,51 @@ impl<'a> Stream<'a> {
 		};
 		let now = Instant::now();
 		self.soft.add(&new, now);
-		self.video.sent += 1;
-		self.pace.sent.insert(self.video.sent, now);
-		let mut body = self.header(self.video.sent, self.codec as u8, key, &new);
+		self.sent_videos += 1;
+		let mut body = self.header(self.sent_videos, self.codec as u8, key, &new);
 		body.extend_from_slice(&data);
+		self.line.sends_video(self.sent_videos, body.len(), now);
 		self.output.send(kind::VIDEO, self.id, body);
 		Ok(())
 	}
 
-	/// Sends the places sharp that have been quiet for a moment, once the stills before are drawn.
+	/// Sends the next place sharp that has been quiet for a moment, as long as the line holds more. What was captured
+	/// meanwhile comes before the one after it.
 	fn sharpen(&mut self) -> Result<(), Failure> {
-		if !self.changed.is_empty() || self.wants_key || self.stills.behind(1) {
+		if !self.changed.is_empty() || self.wants_key || !self.line.takes_still() {
 			return Ok(());
 		}
-		for place in self.soft.quiet(QUIET, Instant::now()) {
-			let part = self.sent.part(&place);
-			let (width, height) = (part.width as u32, part.height as u32);
-			let bytes = png(
-				&Picture {
-					width,
-					height,
-					pixels: part.bytes,
-				},
-				width,
-				height,
-			)?;
-			self.stills.sent += 1;
-			let mut body = self.header(self.stills.sent, PNG, true, &[place]);
-			body.extend_from_slice(&bytes);
-			self.output.send(kind::STILL, self.id, body);
-		}
+		let Some(place) = self.soft.quiet(self.rhythm.quiet(), STILL, Instant::now()) else {
+			return Ok(());
+		};
+		let part = self.sent.part(&place);
+		let (width, height) = (part.width as u32, part.height as u32);
+		let picture = Picture {
+			width,
+			height,
+			pixels: part.bytes,
+		};
+		let bytes = png(&picture, width, height)?;
+		self.sent_stills += 1;
+		let mut body = self.header(self.sent_stills, PNG, true, &[place]);
+		body.extend_from_slice(&bytes);
+		self.line.sends_still(self.sent_stills, body.len(), Instant::now());
+		self.output.send(kind::STILL, self.id, body);
 		Ok(())
+	}
+
+	/// Tells where the pointer is and what it looks like, when that is news.
+	fn point(&mut self) {
+		if self.captured == 0 || self.pointed.elapsed() < POINTER {
+			return;
+		}
+		self.pointed = Instant::now();
+		let now = self.place.as_ref().and_then(pointer::look);
+		if now.is_some() && now != self.pointer {
+			self.pointer = now;
+			let (at, shape) = now.unwrap_or_default();
+			self.say(json!({ "pointer": at, "shape": shape }));
+		}
 	}
 
 	/// A picture's header: its number, when it was captured, the whole picture's size, its format, where it is new.
@@ -558,18 +590,15 @@ impl<'a> Stream<'a> {
 		head
 	}
 
-	/// Takes a viewer's word: what it drew, what it wants, how large it shows the picture.
-	fn take(&mut self, said: Feedback) -> Result<(), Failure> {
-		if let Some(rate) = self.pace.next(said.video, said.most) {
-			self.encoder.set_rate(rate);
+	/// Takes a viewer's word, heard at `heard`: what it drew, what it wants, how large it shows the picture.
+	fn take(&mut self, said: Feedback, heard: Instant) -> Result<(), Failure> {
+		if self.line.drew(said.video, said.still, heard) {
+			self.encoder.set_rate(self.line.rate());
 		}
-		self.video.draw(said.video);
-		self.stills.draw(said.still);
 		if said.wants_key {
 			self.wants_key = true;
 			// Whatever was on its way is lost to this viewer.
-			self.video.drawn = self.video.sent;
-			self.stills.drawn = self.stills.sent;
+			self.line.forget();
 		}
 		if said.wants_sharp {
 			self.soft.add(&[self.sent.whole()], Instant::now());
@@ -585,7 +614,7 @@ impl<'a> Stream<'a> {
 		if size == (self.sent.width, self.sent.height) {
 			return Ok(());
 		}
-		self.encoder = Encoder::start(self.codec, (size.0 as u32, size.1 as u32), self.pace.rate)?;
+		self.encoder = Encoder::start(self.codec, (size.0 as u32, size.1 as u32), self.line.rate())?;
 		self.scaler = Scaler::new(full, size);
 		self.sent = Pixels::new(size.0, size.1);
 		self.frame = vec![0; size.0 * size.1 * 3 / 2];
@@ -596,6 +625,36 @@ impl<'a> Stream<'a> {
 		self.soft.clear();
 		self.wants_key = true;
 		Ok(())
+	}
+}
+
+/// How fast pictures follow each other: on a slow computer something that moves stands still between two of them for longer
+/// than a place has to be quiet, and would be sent sharp again and again.
+#[derive(Default)]
+struct Rhythm {
+	last: Option<Instant>,
+	between: Duration,
+}
+
+impl Rhythm {
+	/// A picture came at `now`.
+	fn beats(&mut self, now: Instant) {
+		let gap = self
+			.last
+			.map_or(Duration::MAX, |last| now.saturating_duration_since(last));
+		self.last = Some(now);
+		// After a pause it is another movement.
+		self.between = if gap < Duration::from_secs(1) {
+			(self.between + gap) / 2
+		} else {
+			Duration::ZERO
+		};
+	}
+
+	/// How long a place is quiet before it is sent sharp.
+	fn quiet(&self) -> Duration {
+		// What blinks or moves more slowly still is sent sharp between two steps: nobody waits longer for the rest.
+		(self.between * 3).clamp(QUIET, LONGEST_QUIET)
 	}
 }
 
@@ -612,51 +671,6 @@ fn fitting((width, height): (usize, usize), viewer: (u32, u32)) -> (usize, usize
 	((width * eighths / 8) & !1, (height * eighths / 8) & !1)
 }
 
-/// Follows the link with the bit rate: a picture that took much longer than the fastest means a queue somewhere.
-struct Pace {
-	rate: u32,
-	/// When each picture went that is not drawn yet.
-	sent: BTreeMap<u32, Instant>,
-	fastest: f64,
-	changed: Instant,
-}
-
-impl Pace {
-	fn new(now: Instant) -> Self {
-		Pace {
-			rate: START_RATE,
-			sent: BTreeMap::new(),
-			fastest: 1.0,
-			changed: now,
-		}
-	}
-
-	/// Takes that picture `drawn` was drawn, and the most bits a viewer may use; answers a new rate.
-	fn next(&mut self, drawn: u32, most: u32) -> Option<u32> {
-		let took = self.sent.get(&drawn).map(|at| at.elapsed().as_secs_f64());
-		self.sent.retain(|number, _| *number > drawn);
-		let took = took?;
-		self.fastest = took.min(self.fastest * 1.01);
-		let since = self.changed.elapsed().as_secs_f64();
-		let mut next = self.rate;
-		if took > self.fastest * 1.5 + 0.08 && since > 0.4 {
-			next = next / 10 * 7;
-		} else if took < self.fastest * 1.3 + 0.03 && since > 1.0 {
-			next = next / 10 * 12;
-		}
-		if most > 0 {
-			next = next.min(most);
-		}
-		let next = next.clamp(*RATES.start(), *RATES.end());
-		if next == self.rate {
-			return None;
-		}
-		self.rate = next;
-		self.changed = Instant::now();
-		Some(next)
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -671,6 +685,18 @@ mod tests {
 	}
 
 	#[test]
+	fn what_moves_slowly_is_not_taken_for_quiet() {
+		let (start, mut rhythm) = (Instant::now(), Rhythm::default());
+		(0..60).for_each(|at| rhythm.beats(start + Duration::from_millis(at * 16)));
+		assert_eq!(rhythm.quiet(), QUIET);
+		(0..20).for_each(|at| rhythm.beats(start + Duration::from_millis(1000 + at * 300)));
+		assert_eq!(rhythm.quiet(), LONGEST_QUIET);
+		assert!(rhythm.quiet() > Duration::from_millis(300));
+		rhythm.beats(start + Duration::from_secs(20));
+		assert_eq!(rhythm.quiet(), QUIET);
+	}
+
+	#[test]
 	fn feedback_is_read_whole_or_not_at_all() {
 		let mut body = vec![5, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0x80, 2, 0xe0, 1];
 		assert!(Feedback::read(&body).is_none());
@@ -680,17 +706,6 @@ mod tests {
 			(said.video, said.still, said.wants_key, said.wants_sharp),
 			(5, 2, true, true)
 		);
-		assert_eq!((said.size, said.most), ((640, 480), 10_000_000));
-	}
-
-	#[test]
-	fn a_slow_link_gets_fewer_bits() {
-		let mut pace = Pace::new(Instant::now() - Duration::from_secs(2));
-		pace.fastest = 0.02;
-		pace.sent.insert(1, Instant::now() - Duration::from_millis(400));
-		assert_eq!(pace.next(1, 0), Some(START_RATE / 10 * 7));
-		pace.changed = Instant::now() - Duration::from_secs(2);
-		pace.sent.insert(2, Instant::now() - Duration::from_millis(10));
-		assert_eq!(pace.next(2, 5_000_000), Some(5_000_000));
+		assert_eq!(said.size, (640, 480));
 	}
 }

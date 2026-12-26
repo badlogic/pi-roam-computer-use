@@ -18,7 +18,7 @@ use crate::elements::{Element, Reader, TEXT_ROLES, USABLE_ROLES, is_chromium};
 use crate::guard::{Done, go_on, guarded};
 use crate::menus::{self, Wanted, need_may_disturb, need_none};
 use crate::wire::{Answer, Failure, Request, failure, fields};
-use crate::{keys, messages, turn};
+use crate::{keys, messages, screenshot, turn};
 
 /// The `press` request: an element's own press, or its context menu; with `menu`, an item of the menu bar.
 pub fn press(reader: &mut Reader, request: &Request) -> Result<Answer, Failure> {
@@ -325,7 +325,8 @@ fn screen_point(target: &Target, (x, y): (f64, f64)) -> POINT {
 /// Where a request points: at its element, or at a point of the window.
 fn place(reader: &mut Reader, request: &Request, target: &Target) -> Result<((f64, f64), Option<Element>), Failure> {
 	if !target.window.on_screen {
-		let message = "this window is minimized or on another desktop: clicks do not reach it";
+		let message = "This window is minimized, or on another desktop than the one shown: a click at a place can't reach it. \
+			press and type by element still work where the app names them; else someone has to bring the window back.";
 		return Err(failure("not_on_screen", message));
 	}
 	if request.names_element() {
@@ -355,6 +356,9 @@ fn place(reader: &mut Reader, request: &Request, target: &Target) -> Result<((f6
 	Ok(((x, y), reader.at(target, (x, y), Element::says)))
 }
 
+/// What a place is where an app draws what it shows itself: nothing in it has a name.
+const BLANK_ROLES: [&str; 4] = ["Window", "Group", "WebArea", "Image"];
+
 /// The `click` request: left or right, once or more. What a click does to its window is the app's choice, so the caller
 /// has to accept that.
 pub fn click(reader: &mut Reader, request: &Request) -> Result<Answer, Failure> {
@@ -369,12 +373,18 @@ pub fn click(reader: &mut Reader, request: &Request) -> Result<Answer, Failure> 
 	let point = screen_point(&target, at);
 	let right = request.button.as_deref() == Some("right");
 	let window = messages::window_at(target.window.handle, point).ok_or_else(|| no_messages(&target))?;
+	// Where the app names nothing at that place only the picture tells whether the click did anything.
+	let is_blank = item.as_ref().is_none_or(|item| BLANK_ROLES.contains(&item.role));
+	let shown = is_blank.then(|| screenshot::glance(&target)).flatten();
 	guarded(reader, &target, request, |reader| {
 		let count = request.count.unwrap_or(1).clamp(1, 3);
 		messages::click(window, point, right, count, &|| go_on(&target))?;
 		let mut did = fields(json!({ "did": if right { "right-clicked" } else { "clicked" } }));
 		if let Some(item) = &item {
 			did.insert("element".into(), json!(reader.fields(item, target.app.pid)));
+		}
+		if let Some(shown) = &shown {
+			did.insert("pictureChanged".into(), json!(screenshot::changes(&target, shown)));
 		}
 		Ok(did.into())
 	})

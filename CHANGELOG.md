@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.2]
+
+### Added
+
+- Windows has what the Mac's driver got in 0.4.0: scrolling over a long line comes smoother, the place you type in stays in
+  sight over a phone's keyboard, the pointer begins where the computer's is and shows where a window can be made larger, and
+  agents hear whether a click changed the picture.
+
+### Fixed
+
+- On Windows a tap and then a drag of a title bar moves the window; it made it as large as the screen.
+- On Windows a shortcut's Ctrl or Shift stays down until its key comes up, so newer apps no longer miss it.
+- On a slow PC what moves is no longer sent sharp again and again.
+
 ## [0.4.1]
 
 ### Fixed
@@ -31,7 +45,7 @@ The repository is called `pi-roam-computer-use` now; the old address leads there
 - On a phone: hold still for a moment to drag, or use the pin that holds the mouse button; the finger that stays after a
   pinch moves the picture; the place you type in stays in sight over the keyboard; the pointer begins where the computer's
   is, and shows where a window can be made larger.
-- Of these, the text cursor's place and the pointer's place and shape need the Mac's driver; Windows' follows.
+- Of these, the text cursor's place and the pointer's place and shape need the Mac's driver; Windows' has them from 0.4.2 on.
 - Pictures that do not come are asked for again, and the page says why.
 - For agents, on a Mac: a click where the app names nothing says whether the picture changed, a window can be named by its number as a
   number, and an app that comes to the front by itself is sent back.

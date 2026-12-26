@@ -2,6 +2,7 @@
 //! capture has a thread of its own, runs while someone watches, and has ended before the last one's end returns.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -38,6 +39,8 @@ struct State {
 	/// The newest pictures' numbers and where each was new.
 	news: VecDeque<(u64, Vec<Rect>)>,
 	number: u64,
+	/// When it came, by the computer's clock in microseconds.
+	at: u64,
 	/// Rises when the picture starts over: another size, or the screen back from Windows' own desktop.
 	round: u64,
 	/// The screen shows a desktop of Windows' own.
@@ -73,8 +76,26 @@ pub struct Screen {
 	pub display: u32,
 	shared: Arc<Shared>,
 	pub picture: Pixels,
+	/// When it came, by the computer's clock in microseconds; 0 before the first.
+	pub at: u64,
 	number: u64,
 	round: u64,
+	/// Set by a `Waker`: a look ends then.
+	woken: Arc<AtomicBool>,
+}
+
+/// Ends a watcher's look before its time: its viewer has said something. It waits for nobody.
+#[derive(Clone)]
+pub struct Waker {
+	shared: Arc<Shared>,
+	woken: Arc<AtomicBool>,
+}
+
+impl Waker {
+	pub fn wake(&self) {
+		self.woken.store(true, Ordering::Relaxed);
+		self.shared.changed.notify_all();
+	}
 }
 
 impl Screen {
@@ -120,9 +141,23 @@ impl Screen {
 			display,
 			shared,
 			picture,
+			at: 0,
 			number: 0,
 			round,
+			woken: Arc::default(),
 		}
+	}
+
+	pub fn waker(&self) -> Waker {
+		Waker {
+			shared: self.shared.clone(),
+			woken: self.woken.clone(),
+		}
+	}
+
+	/// Whether it was woken since the last time this was asked.
+	pub fn was_woken(&self) -> bool {
+		self.woken.swap(false, Ordering::Relaxed)
 	}
 
 	/// Waits up to `patience` for something new, and takes it over.
@@ -132,7 +167,7 @@ impl Screen {
 		// Before its first picture there is nothing to show yet.
 		let same = |state: &mut State| {
 			let known = state.number == self.number && state.round == self.round;
-			(state.number == 0 || known) && !state.locked && state.over.is_none()
+			(state.number == 0 || known) && !state.locked && state.over.is_none() && !self.woken.load(Ordering::Relaxed)
 		};
 		let (state, _) = shared.changed.wait_timeout_while(state, patience, same).unwrap();
 		if let Some(why) = &state.over {
@@ -144,6 +179,7 @@ impl Screen {
 		if state.number == 0 || state.number == self.number && state.round == self.round {
 			return News::Nothing;
 		}
+		self.at = state.at;
 		if state.round != self.round {
 			self.picture = state.picture.clone();
 			(self.round, self.number) = (state.round, state.number);
@@ -203,6 +239,7 @@ fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 	};
 	let mut looked = Instant::now();
 	let mut patience = Patience::default();
+	let mut first = First::new(Instant::now());
 	while !shared.state.lock().unwrap().stop {
 		if looked.elapsed() > LOOK || capture.is_none() {
 			looked = Instant::now();
@@ -215,7 +252,11 @@ fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 		}
 		match &mut capture {
 			Some(running) => match running.next(PATIENCE) {
-				Ok(places) => shared.take(running, places),
+				Ok(places) => {
+					first.came();
+					shared.take(running, places);
+				}
+				Err(Missing::Quiet) if first.is_late(Instant::now()) => capture = None,
 				Err(Missing::Quiet) => {}
 				Err(Missing::Lost) => capture = None,
 			},
@@ -224,8 +265,14 @@ fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 				patience = Patience::default();
 				std::thread::sleep(AGAIN);
 			}
+			None if first.is_over() => {
+				shared.state.lock().unwrap().over = Some("Windows gives no picture of this screen.".to_owned());
+				shared.changed.notify_all();
+				return;
+			}
 			None => match begin(id) {
 				Ok(begun) => {
+					first.begins(Instant::now());
 					patience = Patience::default();
 					shared.renew(&begun);
 					capture = Some(begun);
@@ -256,6 +303,44 @@ impl Patience {
 	}
 }
 
+/// How long the first picture of a capture may take, and how many captures are tried without one.
+const FIRST: Duration = Duration::from_millis(1500);
+const CAPTURES: usize = 4;
+
+/// Waits for the first picture of a capture: one that begins but gives none is begun anew.
+struct First {
+	since: Option<Instant>,
+	tries: usize,
+}
+
+impl First {
+	fn new(now: Instant) -> Self {
+		First {
+			since: Some(now),
+			tries: 1,
+		}
+	}
+
+	fn came(&mut self) {
+		(self.since, self.tries) = (None, 0);
+	}
+
+	fn begins(&mut self, now: Instant) {
+		self.since = Some(now);
+		self.tries += 1;
+	}
+
+	fn is_late(&self, now: Instant) -> bool {
+		self.since
+			.is_some_and(|since| now.saturating_duration_since(since) >= FIRST)
+	}
+
+	/// Whether enough captures were tried.
+	fn is_over(&self) -> bool {
+		self.tries >= CAPTURES
+	}
+}
+
 impl Shared {
 	/// The picture starts over with a new capture.
 	fn renew(&self, capture: &Capture) {
@@ -276,6 +361,7 @@ impl Shared {
 			state.picture.take(&capture.shown, place);
 		}
 		state.number += 1;
+		state.at = capture.at;
 		let number = state.number;
 		state.news.push_back((number, places));
 		if state.news.len() > REMEMBERED {
@@ -308,6 +394,20 @@ fn begin(id: u32) -> Result<Capture, Failure> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_capture_without_a_picture_is_tried_again_a_few_times() {
+		let now = Instant::now();
+		let mut first = First::new(now);
+		assert!(!first.is_late(now) && first.is_late(now + FIRST));
+		for _ in 1..CAPTURES {
+			assert!(!first.is_over());
+			first.begins(now);
+		}
+		assert!(first.is_over());
+		first.came();
+		assert!(!first.is_over() && !first.is_late(now + FIRST));
+	}
 
 	#[test]
 	fn a_lost_capture_is_given_up_after_a_while() {

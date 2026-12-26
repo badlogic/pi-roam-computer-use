@@ -1,5 +1,7 @@
 //! Pictures of one window, also while others cover it; never of the whole screen.
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
@@ -16,6 +18,7 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, STATFLAG_NONAME,
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 use crate::apps::{Frame, Target, Window, target};
+use crate::system::desktop_shown;
 use crate::wire::{Answer, Failure, Request, failure, fields};
 
 /// The longest edge a model takes without scaling a picture down itself.
@@ -68,6 +71,29 @@ pub fn picture(target: &Target, request: &Request) -> Result<Answer, Failure> {
 		fields: fields(described),
 		bytes: Some(bytes),
 	})
+}
+
+/// The window as it looks now, only to tell whether it changes; nothing where there is no picture of it.
+pub fn glance(target: &Target) -> Option<Vec<u8>> {
+	let shown = target.window.on_screen && desktop_shown();
+	shown
+		.then(|| print(&target.window).ok())
+		.flatten()
+		.map(|picture| picture.pixels)
+}
+
+/// Whether the window looks other than `before` within half a second.
+pub fn changes(target: &Target, before: &[u8]) -> bool {
+	let deadline = Instant::now() + Duration::from_millis(500);
+	loop {
+		std::thread::sleep(Duration::from_millis(60));
+		if glance(target).is_some_and(|now| now != before) {
+			return true;
+		}
+		if Instant::now() > deadline {
+			return false;
+		}
+	}
 }
 
 /// Has Windows draw the window as it composes it, covered or not, with what the graphics card drew in it.

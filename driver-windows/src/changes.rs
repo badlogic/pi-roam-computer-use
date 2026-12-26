@@ -199,15 +199,27 @@ impl SoftPlaces {
 		}
 	}
 
-	/// Takes the places that have been quiet for `time`.
-	pub fn quiet(&mut self, time: Duration, now: Instant) -> Vec<Rect> {
-		let (quiet, rest): (Vec<_>, Vec<_>) = self.0.drain(..).partition(|(_, at)| now.duration_since(*at) >= time);
-		self.0 = rest;
-		joined(quiet.into_iter().map(|(place, _)| place).collect())
+	/// Takes a place that has been quiet for `time`, no more than `most` pixels of it; the rest stays, as quiet as it was.
+	pub fn quiet(&mut self, time: Duration, most: i32, now: Instant) -> Option<Rect> {
+		let at = self
+			.0
+			.iter()
+			.position(|(_, at)| now.saturating_duration_since(*at) >= time)?;
+		let (whole, since) = self.0.remove(at);
+		// Rows as wide as it is, or a piece of one where it is wide.
+		let rows = (most / whole.width() / SQUARE * SQUARE).max(SQUARE).min(whole.height());
+		let columns = (most / rows / SQUARE * SQUARE).max(SQUARE);
+		let (right, bottom) = (whole.left + columns, whole.top + rows);
+		let piece = Rect::new(whole.left, whole.top, whole.right.min(right), whole.bottom.min(bottom));
+		let rest = whole.without(&piece).into_iter().map(|part| (part, since));
+		self.0.splice(at..at, rest);
+		Some(piece)
 	}
 
-	pub fn is_empty(&self) -> bool {
-		self.0.is_empty()
+	/// How long until a place has been quiet for `time`; none where nothing waits.
+	pub fn next_quiet(&self, time: Duration, now: Instant) -> Option<Duration> {
+		let since = self.0.iter().map(|(_, at)| *at).min()?;
+		Some(time.saturating_sub(now.saturating_duration_since(since)))
 	}
 
 	pub fn clear(&mut self) {
@@ -261,14 +273,26 @@ mod tests {
 		soft.add(&[Rect::new(0, 0, 100, 100)], start);
 		soft.add(&[Rect::new(0, 0, 100, 50)], later);
 		let quiet = Duration::from_millis(250);
-		assert_eq!(
-			soft.quiet(quiet, start + Duration::from_millis(260)),
-			[Rect::new(0, 50, 100, 100)]
-		);
-		assert_eq!(
-			soft.quiet(quiet, start + Duration::from_millis(460)),
-			[Rect::new(0, 0, 100, 50)]
-		);
-		assert!(soft.is_empty());
+		let most = 1_000_000;
+		let first = start + Duration::from_millis(260);
+		assert_eq!(soft.quiet(quiet, most, first), Some(Rect::new(0, 50, 100, 100)));
+		assert_eq!(soft.quiet(quiet, most, first), None);
+		assert_eq!(soft.next_quiet(quiet, first), Some(Duration::from_millis(190)));
+		let second = start + Duration::from_millis(460);
+		assert_eq!(soft.quiet(quiet, most, second), Some(Rect::new(0, 0, 100, 50)));
+		assert_eq!(soft.next_quiet(quiet, second), None);
+	}
+
+	#[test]
+	fn a_large_place_is_sharpened_in_small_pieces_that_hold_all_of_it() {
+		let (mut soft, now) = (SoftPlaces::default(), Instant::now());
+		soft.add(&[Rect::new(0, 0, 1280, 800), Rect::new(2000, 0, 7000, 30)], now);
+		let mut pieces = Vec::new();
+		while let Some(piece) = soft.quiet(Duration::ZERO, 96_000, now) {
+			assert!(piece.area() <= 96_000, "{piece:?}");
+			assert!(pieces.iter().all(|other: &Rect| other.within(&piece).is_empty()));
+			pieces.push(piece);
+		}
+		assert_eq!(pieces.iter().map(Rect::area).sum::<i64>(), 1280 * 800 + 5000 * 30);
 	}
 }

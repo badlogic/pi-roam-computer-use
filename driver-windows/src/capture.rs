@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::{Interface, PCWSTR, Result};
 
 use crate::changes::Rect;
+use crate::clock;
 use crate::pixels::Pixels;
 
 /// A display of this computer.
@@ -111,6 +112,8 @@ pub struct Capture {
 	pointer: Pointer,
 	/// Nothing has come yet: the first picture is new everywhere.
 	first: bool,
+	/// When the newest picture came, by the computer's clock in microseconds.
+	pub at: u64,
 }
 
 impl Capture {
@@ -154,6 +157,7 @@ impl Capture {
 				shown: picture,
 				pointer: Pointer::default(),
 				first: true,
+				at: 0,
 			})
 		}
 	}
@@ -175,6 +179,9 @@ impl Capture {
 					Missing::Lost
 				});
 			}
+			// Never back: one of the pointer alone may be later than the screen's after it, and a viewer drops what is older.
+			let at = clock::micros(Some(about.LastPresentTime.max(about.LastMouseUpdateTime)));
+			self.at = self.at.max(at);
 			let read = self.read(&about, picture.as_ref());
 			let released = self.duplication.ReleaseFrame();
 			match (read, released) {

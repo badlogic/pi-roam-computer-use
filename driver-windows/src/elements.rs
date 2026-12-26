@@ -165,21 +165,29 @@ fn runtime_id(element: &IUIAutomationElement) -> Vec<i32> {
 
 /// The numbers of a one-dimensional array Windows made, which this frees.
 fn numbers(array: *mut SAFEARRAY) -> Vec<i32> {
+	unsafe { taken(array) }
+}
+
+/// The same of an array of places.
+pub fn doubles(array: *mut SAFEARRAY) -> Vec<f64> {
+	unsafe { taken(array) }
+}
+
+/// What is in `array`, whose items are `T`.
+unsafe fn taken<T: Copy>(array: *mut SAFEARRAY) -> Vec<T> {
 	unsafe {
-		let read = || -> windows::core::Result<Vec<i32>> {
+		let read = || -> windows::core::Result<Vec<T>> {
 			let (first, last) = (SafeArrayGetLBound(array, 1)?, SafeArrayGetUBound(array, 1)?);
 			let mut data = std::ptr::null_mut();
 			SafeArrayAccessData(array, &mut data)?;
 			let count = if data.is_null() { 0 } else { last - first + 1 };
-			let numbers = (0..count.max(0) as usize)
-				.map(|at| *data.cast::<i32>().add(at))
-				.collect();
+			let items = (0..count.max(0) as usize).map(|at| *data.cast::<T>().add(at)).collect();
 			SafeArrayUnaccessData(array)?;
-			Ok(numbers)
+			Ok(items)
 		};
-		let numbers = read().unwrap_or_default();
+		let items = read().unwrap_or_default();
 		let _ = SafeArrayDestroy(array);
-		numbers
+		items
 	}
 }
 

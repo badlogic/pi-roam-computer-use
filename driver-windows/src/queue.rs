@@ -68,6 +68,9 @@ pub enum Act {
 		y: u16,
 	},
 	Press(Held, bool),
+	/// The next press of this button is a single one, or one `more` of a double click. Windows counts by itself: it takes one
+	/// soon after another at the same place for the second.
+	Count(Held, bool),
 	Wheel {
 		across: bool,
 		turn: i32,
@@ -82,6 +85,8 @@ pub enum Act {
 #[derive(Default)]
 struct Reader {
 	held: Vec<Held>,
+	/// The modifiers of these that are down only for the key they came with.
+	lent: Vec<Held>,
 }
 
 impl Reader {
@@ -111,6 +116,9 @@ impl Reader {
 			record::BUTTON => {
 				acts.push(place(3)?);
 				if body[0] < 3 {
+					if body[1] != 0 {
+						acts.push(Act::Count(Held::Button(body[0]), body[2] > 1));
+					}
 					self.press(Held::Button(body[0]), body[1] != 0, acts);
 				}
 				Some(&body[7..])
@@ -184,24 +192,36 @@ impl Reader {
 		}
 	}
 
-	/// Presses or lets go of a key; modifiers it comes `with` that are not held are held for it alone.
+	/// Presses or lets go of a key. Modifiers it comes `with` that are not held go down before it and up after it, as at a
+	/// keyboard: newer apps ask late whether they are.
 	fn key(&mut self, key: Held, down: bool, with: u8, acts: &mut Vec<Act>) {
-		let modifiers = [(1, 0x2a, 0x36), (2, 0x1d, 0x11d), (4, 0x38, 0x138), (8, 0x15b, 0x15c)];
-		let missing: Vec<Held> = modifiers
-			.into_iter()
-			.filter(|(bit, left, right)| {
-				let there = [Held::Key(*left), Held::Key(*right)];
-				down && with & bit != 0 && !there.contains(&key) && !there.iter().any(|one| self.held.contains(one))
-			})
-			.map(|(_, left, _)| Held::Key(left))
-			.collect();
-		acts.extend(missing.iter().map(|one| Act::Press(*one, true)));
-		self.press(key, down, acts);
-		acts.extend(missing.iter().rev().map(|one| Act::Press(*one, false)));
+		const MODIFIERS: [(u8, u16, u16); 4] = [(1, 0x2a, 0x36), (2, 0x1d, 0x11d), (4, 0x38, 0x138), (8, 0x15b, 0x15c)];
+		// One pressed by itself now stays down until it is let go.
+		self.lent.retain(|lent| *lent != key);
+		if !down {
+			self.press(key, false, acts);
+			let lent = std::mem::take(&mut self.lent);
+			if !lent.is_empty() {
+				acts.push(Act::Follow);
+			}
+			for modifier in lent.into_iter().rev() {
+				self.press(modifier, false, acts);
+			}
+			return;
+		}
+		for (bit, left, right) in MODIFIERS {
+			let there = [Held::Key(left), Held::Key(right)];
+			if with & bit != 0 && !there.contains(&key) && !there.iter().any(|one| self.held.contains(one)) {
+				self.press(there[0], true, acts);
+				self.lent.push(there[0]);
+			}
+		}
+		self.press(key, true, acts);
 	}
 
 	/// Lets everything go.
 	fn release(&mut self) -> Vec<Act> {
+		self.lent.clear();
 		self.held.drain(..).rev().map(|what| Act::Press(what, false)).collect()
 	}
 }
@@ -256,6 +276,8 @@ pub enum News {
 	Did(u32, Option<Lost>),
 	/// The hands were taken from it.
 	Gone,
+	/// Input came though it has no hands: it goes nowhere. Said once, until it has some.
+	Ignored,
 }
 
 /// Tells a viewer.
@@ -394,6 +416,8 @@ pub struct Grip {
 	over: AtomicBool,
 	done: Arc<Done>,
 	tell: Tell,
+	/// Whether it was said that input goes nowhere.
+	ignored: AtomicBool,
 }
 
 impl Grip {
@@ -407,7 +431,14 @@ impl Grip {
 				tell: tell.clone(),
 			}),
 			tell,
+			ignored: AtomicBool::new(false),
 		}
+	}
+
+	/// Whether its viewer has hands now.
+	pub fn has_hands(&self) -> bool {
+		let hands = self.hands.lock().unwrap();
+		hands.as_ref().is_some_and(|hands| !hands.viewer.is_void())
 	}
 
 	/// What a grant asked for now has to name.
@@ -429,6 +460,7 @@ impl Grip {
 			Some(hands) => hands.viewer.tell_used(world, true),
 			None => *hands = Some(Hands::new(queue.clone(), area, self.tell.clone(), world)),
 		}
+		self.ignored.store(false, Ordering::Relaxed);
 		true
 	}
 
@@ -449,7 +481,12 @@ impl Grip {
 	pub fn input(&self, body: Vec<u8>) {
 		match self.hands.lock().unwrap().as_ref() {
 			Some(hands) if !hands.viewer.is_void() => hands.take(body, self.done.clone()),
-			_ => self.done.count(&body, None),
+			_ => {
+				if !self.is_over() && !self.ignored.swap(true, Ordering::Relaxed) {
+					(self.tell)(News::Ignored);
+				}
+				self.done.count(&body, None);
+			}
 		}
 	}
 }
@@ -690,6 +727,7 @@ impl<W: World> Table<W> {
 		let Some(seat) = self.seats.get_mut(&id) else { return };
 		let area = seat.viewer.area;
 		seat.round = seat.viewer.round.load(Ordering::Relaxed);
+		seat.reader.lent.clear();
 		for what in std::mem::take(&mut seat.reader.held).into_iter().rev() {
 			self.up(what, &area);
 		}
@@ -820,6 +858,7 @@ mod tests {
 		let expected = [
 			Act::Move { x: 1, y: 2 },
 			Act::Move { x: 3, y: 4 },
+			Act::Count(Held::Button(0), false),
 			Act::Press(Held::Button(0), true),
 			Act::Move { x: 5, y: 6 },
 			Act::Wheel {
@@ -831,16 +870,43 @@ mod tests {
 	}
 
 	#[test]
-	fn a_modifier_said_but_not_held_is_held_for_the_key_alone() {
-		let mut reader = Reader::default();
-		let shifted = [Act::Press(SHIFT, true), Act::Press(A, true), Act::Press(SHIFT, false)];
-		assert_eq!(reader.read(&[4, 1, 4, 0, 1], &Pc::default()), shifted);
-		assert_eq!(reader.read(&[4, 0, 4, 0, 1], &Pc::default()), [Act::Press(A, false)]);
+	fn a_modifier_said_but_not_held_is_down_as_long_as_its_key() {
+		let (mut reader, pc) = (Reader::default(), Pc::default());
+		let pressed = |what, down| Act::Press(what, down);
 		assert_eq!(
-			reader.read(&[4, 1, 0xe1, 0, 1], &Pc::default()),
-			[Act::Press(SHIFT, true)]
+			reader.read(&[4, 1, 4, 0, 1], &pc),
+			[pressed(SHIFT, true), pressed(A, true)]
 		);
-		assert_eq!(reader.read(&[4, 1, 4, 0, 1], &Pc::default()), [Act::Press(A, true)]);
+		assert_eq!(reader.held, [SHIFT, A], "it comes up whatever happens");
+		let up = [pressed(A, false), Act::Follow, pressed(SHIFT, false)];
+		assert_eq!(reader.read(&[4, 0, 4, 0, 1], &pc), up);
+		// A shortcut does both.
+		let shortcut = [&[pressed(SHIFT, true), pressed(A, true)][..], &up].concat();
+		assert_eq!(reader.read(&[6, 1, 1, b'a'], &pc), shortcut);
+		assert!(reader.held.is_empty() && reader.lent.is_empty());
+		// One held by itself stays, also where it was lent first.
+		reader.read(&[4, 1, 4, 0, 1], &pc);
+		assert_eq!(reader.read(&[4, 1, 0xe1, 0, 1], &pc), [pressed(SHIFT, true)]);
+		assert_eq!(reader.read(&[4, 0, 4, 0, 1], &pc), [pressed(A, false)]);
+		assert_eq!(reader.held, [SHIFT]);
+	}
+
+	#[test]
+	fn a_press_says_whether_it_is_one_more_of_a_double_click() {
+		let (mut reader, pc) = (Reader::default(), Pc::default());
+		let mut count = |body: &[u8]| {
+			let acts = reader.read(body, &pc);
+			acts.iter().find_map(|act| {
+				if let Act::Count(_, more) = act {
+					Some(*more)
+				} else {
+					None
+				}
+			})
+		};
+		assert_eq!(count(&[2, 0, 1, 1, 1, 0, 1, 0]), Some(false));
+		assert_eq!(count(&[2, 0, 0, 1, 1, 0, 1, 0]), None);
+		assert_eq!(count(&[2, 0, 1, 2, 1, 0, 1, 0]), Some(true));
 	}
 
 	#[test]
@@ -1107,7 +1173,7 @@ mod tests {
 		desk.pc.with(|state| state.elevated = false);
 		grip.input(text("a"));
 		desk.work();
-		assert_eq!(desk.pc.done(), [Act::Move { x: 1, y: 1 }]);
+		assert!(!desk.pc.done().iter().any(|act| matches!(act, Act::Press(..))));
 		grip.input(vec![record::RELEASE]);
 		grip.input(HOLD_A.to_vec());
 		desk.work();
@@ -1293,6 +1359,26 @@ mod tests {
 			"a click on an old picture"
 		);
 		drop((one, other));
+	}
+
+	#[test]
+	fn input_without_hands_is_said_to_go_nowhere_once_until_there_are_some() {
+		let desk = Desk::new();
+		let (grip, news) = desk.viewer();
+		let ignored = || news.try_iter().filter(|one| *one == News::Ignored).count();
+		grip.close();
+		grip.input(CLICK.to_vec());
+		grip.input(CLICK.to_vec());
+		assert_eq!(ignored(), 1);
+		assert!(grip.give(grip.asked(), &desk.queue, Area::default(), &desk.pc));
+		grip.input(CLICK.to_vec());
+		assert_eq!(ignored(), 0);
+		grip.close();
+		grip.input(CLICK.to_vec());
+		assert_eq!(ignored(), 1);
+		grip.end();
+		grip.input(CLICK.to_vec());
+		assert_eq!(ignored(), 0);
 	}
 
 	#[test]

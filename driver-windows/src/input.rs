@@ -13,9 +13,9 @@ use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-	GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, SM_CXVIRTUALSCREEN,
-	SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-	SendMessageTimeoutW, WM_NULL, WindowFromPoint,
+	GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, SM_CXDOUBLECLK,
+	SM_CXVIRTUALSCREEN, SM_CYDOUBLECLK, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+	SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL, WindowFromPoint,
 };
 
 use crate::apps::owner;
@@ -51,6 +51,8 @@ pub fn settle(most: Duration) {
 struct Computer {
 	/// Where the pointer was sent last, and when: Windows moves it a moment later.
 	pointer: Cell<Option<(POINT, Instant)>>,
+	/// The last press of a button: which, where and when.
+	pressed: Cell<Option<(Held, POINT, Instant)>>,
 }
 
 impl World for Computer {
@@ -70,7 +72,7 @@ impl World for Computer {
 	/// say so.
 	fn takes(&self, act: &Act) -> bool {
 		let at = match act {
-			Act::Follow => return true,
+			Act::Follow | Act::Count(..) => return true,
 			Act::Press(Held::Button(_), _) | Act::Wheel { .. } => {
 				let sent = self.pointer.get().filter(|(_, sent)| sent.elapsed() < MOVES);
 				Some(sent.map_or_else(pointer, |(at, _)| at))
@@ -101,6 +103,13 @@ impl World for Computer {
 			};
 			self.pointer.set(Some((at, Instant::now())));
 		}
+		if let Act::Count(button, more) = act {
+			return self.place_press(*button, *more, area);
+		}
+		if let Act::Press(button @ Held::Button(_), true) = act {
+			let at = self.pointer.get().map_or_else(pointer, |(at, _)| at);
+			self.pressed.set(Some((*button, at, Instant::now())));
+		}
 		perform(act, area)
 	}
 
@@ -120,6 +129,51 @@ impl World for Computer {
 	}
 }
 
+impl Computer {
+	/// Moves the pointer to where the next press of `button` counts as the viewer meant it. Answers whether that went well.
+	fn place_press(&self, button: Held, more: bool, area: &Area) -> bool {
+		let time = Duration::from_millis(unsafe { GetDoubleClickTime() }.into());
+		let last = self
+			.pressed
+			.get()
+			.filter(|(before, _, when)| *before == button && when.elapsed() <= time);
+		let Some((_, last, _)) = last else { return true };
+		let (at, sent) = self.pointer.get().unwrap_or_else(|| (pointer(), Instant::now()));
+		let within = |which| unsafe { GetSystemMetrics(which) } / 2;
+		let Some(place) = press_place(
+			at,
+			last,
+			more,
+			(within(SM_CXDOUBLECLK), within(SM_CYDOUBLECLK)),
+			area[0],
+		) else {
+			return true;
+		};
+		self.pointer.set(Some((place, sent)));
+		send(&[mouse_move(place)])
+	}
+}
+
+/// Where to press instead of `at`, soon after a press at `last`, or none where `at` is right. Windows takes two presses no
+/// farther apart than `within` for a double click. So a single one goes a little aside, or a tap and then a drag of a title bar
+/// would make the window as large as the screen; one `more` goes to where the last one was. Never left of `left`: another
+/// display may begin there.
+fn press_place(at: POINT, last: POINT, more: bool, within: (i32, i32), left: i32) -> Option<POINT> {
+	let step = within.0 + 1;
+	let (across, down) = ((at.x - last.x).abs(), (at.y - last.y).abs());
+	if more {
+		return (across <= step && down <= within.1 && at != last).then_some(last);
+	}
+	(across <= within.0 && down <= within.1).then_some(POINT {
+		x: if last.x - step >= left {
+			last.x - step
+		} else {
+			last.x + step
+		},
+		y: at.y,
+	})
+}
+
 /// How long Windows may take to move the pointer to where it was sent: after that somebody else may have moved it.
 const MOVES: Duration = Duration::from_millis(100);
 
@@ -127,6 +181,34 @@ fn pointer() -> POINT {
 	let mut at = POINT::default();
 	let _ = unsafe { GetCursorPos(&mut at) };
 	at
+}
+
+/// Sends `events`; answers whether Windows took all of them.
+fn send(events: &[INPUT]) -> bool {
+	let took = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+	person::sent();
+	took as usize == events.len()
+}
+
+/// Moves the pointer to pixel `at` of the desktop.
+fn mouse_move(at: POINT) -> INPUT {
+	let part = |pixel: i32, start, length| {
+		let (start, length) = unsafe { (GetSystemMetrics(start), GetSystemMetrics(length)) };
+		// The middle of the pixel: Windows rounds down.
+		((f64::from(pixel - start) + 0.5) * 65536.0 / f64::from(length)) as i32
+	};
+	INPUT {
+		r#type: INPUT_MOUSE,
+		Anonymous: INPUT_0 {
+			mi: MOUSEINPUT {
+				dx: part(at.x, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+				dy: part(at.y, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN),
+				dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+				dwExtraInfo: person::OWN,
+				..Default::default()
+			},
+		},
+	}
 }
 
 /// Does `act`; answers whether Windows took all of it.
@@ -250,7 +332,7 @@ fn event(act: &Act, area: &Area) -> INPUT {
 			key(code & 0xff, flags)
 		}
 		Act::Wheel { across, turn } => mouse(if across { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL }, 0, 0, turn),
-		Act::Character(_) | Act::Follow => unreachable!("no single event"),
+		Act::Character(_) | Act::Follow | Act::Count(..) => unreachable!("no single event"),
 	}
 }
 
@@ -363,5 +445,26 @@ pub fn release_when_over() {
 		if !held.is_empty() {
 			std::thread::sleep(Duration::from_millis(200));
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn presses_are_as_far_apart_as_their_count_says() {
+		let at = |x, y| POINT { x, y };
+		let place = |now, last, more| press_place(now, last, more, (2, 2), 100);
+		// A tap, then a drag; and farther away nothing changes.
+		assert_eq!(place(at(500, 20), at(500, 20), false), Some(at(497, 20)));
+		assert_eq!(place(at(503, 20), at(500, 20), false), None);
+		// A click, and soon after it a double click at the same place: its two presses are together.
+		assert_eq!(place(at(500, 20), at(497, 20), true), Some(at(497, 20)));
+		assert_eq!(place(at(500, 20), at(500, 20), true), None);
+		assert_eq!(place(at(520, 20), at(500, 20), true), None);
+		// Not onto the display beside this one.
+		assert_eq!(place(at(101, 5), at(101, 5), false), Some(at(104, 5)));
+		assert_eq!(place(at(103, 5), at(103, 5), false), Some(at(100, 5)));
 	}
 }

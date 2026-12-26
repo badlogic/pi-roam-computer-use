@@ -7,12 +7,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-	GA_ROOT, GUITHREADINFO, GetAncestor, GetCursorPos, GetGUIThreadInfo, WindowFromPoint,
+	GA_ROOT, GUITHREADINFO, GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, IsWindow,
+	SetForegroundWindow, WindowFromPoint,
 };
 
-use crate::apps::{Target, app, app_process, front_process, number, window_order};
+use crate::apps::{Target, app, app_process, front_process, number, owner, window_order};
 use crate::elements::{Element, Reader};
 use crate::wire::{Answer, Failure, Fields, Request, failure, fields};
 use crate::{menus, person, screenshot, system, turn};
@@ -20,6 +22,8 @@ use crate::{menus, person, screenshot, system, turn};
 /// What must not change.
 struct Surroundings {
 	front: u32,
+	/// Its window.
+	front_window: HWND,
 	/// Who gets what is typed; nothing where Windows does not tell.
 	keyboard: Option<u32>,
 	pointer: POINT,
@@ -32,6 +36,7 @@ impl Surroundings {
 		let _ = unsafe { GetCursorPos(&mut pointer) };
 		Surroundings {
 			front: front_process(),
+			front_window: unsafe { GetForegroundWindow() },
 			keyboard: keyboard_owner(),
 			pointer,
 			order: window_order(),
@@ -215,7 +220,8 @@ pub fn guarded(
 		"surroundings".into(),
 		json!({ "before": before.fields(), "after": after.fields() }),
 	);
-	let touched = person::idle() < started.elapsed();
+	// Whoever controls the computer from afar is a person at it too.
+	let touched = person::idle().min(person::since_sent()) < started.elapsed();
 	if touched {
 		let note = "A person used this computer meanwhile: what changed around may be theirs.";
 		fields.insert("note".into(), json!(note));
@@ -268,7 +274,19 @@ fn check(
 		return Ok(());
 	}
 	if before.front != after.front && after.front == pid {
-		return broke("took_focus", format!("{name} came to the front with it."));
+		let front = app(before.front).name;
+		// Some apps come to the front for some of what they do, whoever asks: seen for a moment, where the caller accepts that.
+		return match give_back(before) {
+			true if request.may_disturb => Ok(()),
+			true => broke(
+				"took_focus",
+				format!(
+					"{name} came to the front with it for a moment: {front} is in front again. Say mayDisturb: true if that \
+					 is all right."
+				),
+			),
+			false => broke("took_focus", format!("{name} came to the front with it.")),
+		};
 	}
 	if fields.contains_key("raised") && !request.may_disturb {
 		return broke("raised_window", "it brought the window above others.".to_owned());
@@ -277,6 +295,30 @@ fn check(
 		return broke("moved_pointer", "the pointer moved with it.".to_owned());
 	}
 	Ok(())
+}
+
+/// Brings the window that was in front there again, which another took; answers whether it is.
+fn give_back(before: &Surroundings) -> bool {
+	unsafe {
+		if !IsWindow(Some(before.front_window)).as_bool() {
+			return false;
+		}
+		// Windows lets only who has the front give it away: for the moment this thread counts as the one that has it.
+		let (own, theirs) = (GetCurrentThreadId(), owner(GetForegroundWindow()).1);
+		let joined = theirs != 0 && AttachThreadInput(own, theirs, true).as_bool();
+		let _ = SetForegroundWindow(before.front_window);
+		if joined {
+			let _ = AttachThreadInput(own, theirs, false);
+		}
+	}
+	let deadline = Instant::now() + Duration::from_millis(600);
+	while front_process() != before.front {
+		if Instant::now() > deadline {
+			return false;
+		}
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	true
 }
 
 /// Adds what the caller asked to see of the window after an action.

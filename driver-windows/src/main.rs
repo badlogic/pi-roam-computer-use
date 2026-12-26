@@ -11,16 +11,20 @@ mod actions;
 mod apps;
 mod bridge;
 mod capture;
+mod caret;
 mod changes;
+mod clock;
 mod elements;
 mod encode;
 mod guard;
 mod input;
 mod keys;
+mod line;
 mod menus;
 mod messages;
 mod person;
 mod pixels;
+mod pointer;
 mod queue;
 mod screens;
 mod screenshot;
@@ -306,7 +310,8 @@ fn answer(id: u32, request: &Request, reader: &mut Reader, output: &Output, view
 	}
 	match request.r#do.as_str() {
 		"status" | "permissions" => Ok(system::status().into()),
-		"ping" => Ok(wire::Fields::new().into()),
+		// What the viewers' pictures say when they were captured, by the same clock.
+		"ping" => Ok(wire::fields(serde_json::json!({ "at": clock::micros(None) })).into()),
 		"apps" => Ok(apps::apps(request)?.into()),
 		"tree" => Ok(reader.tree(request)?.into()),
 		"screenshot" => screenshot::screenshot(request),
