@@ -37,6 +37,7 @@ after(async () => {
 	await rm(plugin, { recursive: true, force: true });
 });
 
+const NAMES = ["LOG", "MISSING", "NEWS", "SLOW", "TYPES", "GRANTS"];
 let folder: string;
 let server: TestServer;
 let pi: WorkspaceId;
@@ -44,8 +45,7 @@ let machine: Awaited<ReturnType<typeof thisDevice>>;
 let screen: ScreenId;
 beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "screen-socket-"));
-	for (const name of ["LOG", "MISSING", "NEWS", "SLOW"])
-		process.env[`STAND_IN_${name}`] = join(folder, name.toLowerCase());
+	for (const name of NAMES) process.env[`STAND_IN_${name}`] = join(folder, name.toLowerCase());
 	server = await testServer({ plugins: [plugin] }, context);
 	pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 	machine = await server.host.root(thisDevice, context);
@@ -64,7 +64,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
 	await server?.close(context);
-	for (const name of ["LOG", "MISSING", "NEWS", "SLOW"]) delete process.env[`STAND_IN_${name}`];
+	for (const name of NAMES) delete process.env[`STAND_IN_${name}`];
 	await rm(folder, { recursive: true, force: true });
 });
 
@@ -199,7 +199,7 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 	it("when it sends input in pieces, which would leave the driver everyone shares waiting", async () => {
 		const { opened } = await controlling();
 		opened.does(pressKey(0xe1, true, 0));
-		const frame = encode(KIND.input, opened.state.view, typeText("a")[0]!);
+		const frame = encode(KIND.input, opened.state.view, typeText("a") as Uint8Array);
 		frame[4] = frame[4]! | 0x80;
 		opened.socket.send(frame);
 		await until(() => opened.state.code !== 0, "the close");
@@ -338,7 +338,7 @@ describe("several people at one computer", () => {
 		assert.equal(mine.state.people![0]!.name, "Ann");
 		hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 7, y: 9 })));
 		await until(() => mine.state.points.length === 1, "her pointer");
-		assert.deepEqual(mine.state.points, [[mine.state.people![0]!.seat, { x: 7, y: 9 }]]);
+		assert.deepEqual(mine.state.points, [[mine.state.people![0]!.id, { x: 7, y: 9 }]]);
 		assert.deepEqual(hers.state.points, []);
 		// Both click, one after the other.
 		mine.does(press(0, true, 1, at), press(0, false, 1, at));
@@ -354,11 +354,11 @@ describe("several people at one computer", () => {
 		const [mine, hers] = await two();
 		mine.does(press(0, true, 1, at));
 		await mine.ask({ do: "ping" });
-		hers.does(...typeText("no"));
+		hers.does(typeText("no") as Uint8Array);
 		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "the news of it");
 		assert.deepEqual(hers.events.at(-1)!.dropped, { by: (await owner(server, context)).name, why: "holds" });
 		// Ends the drag in time: what she did meanwhile arrives after it.
-		hers.does(...typeText("yes"));
+		hers.does(typeText("yes") as Uint8Array);
 		await hers.ask({ do: "ping" });
 		mine.does(press(0, false, 1, at));
 		await until(async () => (await inputs()).length === 3, "her text");
@@ -377,5 +377,67 @@ describe("several people at one computer", () => {
 		assert.equal((await inputs()).includes("07"), false);
 		mine.does(press(0, false, 1, at));
 		await until(async () => (await inputs()).length === 2, "the drag's end");
+	});
+
+	it("wait until the computer has typed another's long text, and are told when it takes too long", async () => {
+		const [mine, hers] = await two();
+		await writeFile(join(folder, "types"), "");
+		mine.does(typeText("a long text") as Uint8Array);
+		await mine.ask({ do: "ping" });
+		// Longer than anyone rests between two letters: it is still being typed.
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		hers.does(press(0, true, 1, at), press(0, false, 1, at), typeText("p") as Uint8Array);
+		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "the news of it");
+		await rm(join(folder, "types"));
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		hers.does(typeText("assword") as Uint8Array);
+		await until(() => hers.events.filter(({ dropped }) => dropped !== undefined).length === 2, "that this went too");
+		assert.deepEqual(
+			(await inputs()).map((hex) => hex.slice(0, 2)),
+			["05"],
+		);
+	});
+
+	it("hear that someone uses the computer itself, and that it is theirs again", async () => {
+		const [mine, hers] = await two();
+		mine.does(press(0, true, 1, at));
+		await mine.ask({ do: "ping" });
+		await news({ used: true });
+		await until(() => mine.events.some(({ dropped }) => dropped !== undefined), "the news of it");
+		assert.deepEqual(mine.events.at(-1)!.dropped, { why: "computer", by: "" });
+		hers.does(press(0, true, 1, at));
+		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "that hers did not arrive");
+		assert.deepEqual((await inputs()).at(-1), "07");
+		await news({ used: false });
+		await until(async () => {
+			hers.does(press(0, true, 1, at));
+			await hers.ask({ do: "ping" });
+			return (await inputs()).at(-1)?.startsWith("0200") === true;
+		}, "her click");
+	});
+
+	it("point nowhere any more on a display they left", async () => {
+		const [mine, hers] = await two();
+		hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 7, y: 9 })));
+		await until(() => mine.state.points.length === 1, "her pointer");
+		await hers.view();
+		await until(() => mine.state.points.length === 2, "its end");
+		assert.equal(mine.state.points[1]![1], undefined);
+	});
+
+	it("act on another display only once the driver gave them the control of that view too", async () => {
+		const [mine] = await two();
+		await writeFile(join(folder, "grants"), "");
+		await mine.view();
+		mine.does(press(0, true, 1, at));
+		await mine.ask({ do: "ping" });
+		assert.deepEqual(await inputs(), []);
+		await rm(join(folder, "grants"));
+		await until(async () => {
+			mine.does(press(1, true, 1, at));
+			await mine.ask({ do: "ping" });
+			return (await inputs()).length > 0;
+		}, "a click");
+		assert.match((await inputs())[0]!, /^0201/);
 	});
 });

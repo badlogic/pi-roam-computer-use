@@ -12,10 +12,10 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import type { TestServer } from "@earendil-works/pi-roam/v1/testing";
 import type { ScreenId } from "../contract.ts";
 import { type Point, parsePoint, screenPath } from "../own.ts";
+import type { Person } from "../people.ts";
 import { encodeFeedback } from "../picture.ts";
 import { Decoder, encode, KIND } from "../protocol.ts";
 import { moveTo } from "../screen-input.ts";
-import type { Person } from "../table.ts";
 
 /** Whose page it is. */
 export type Who = { readonly person: PersonId; readonly name: string };

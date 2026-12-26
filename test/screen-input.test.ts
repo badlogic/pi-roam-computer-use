@@ -48,15 +48,13 @@ describe("a key", () => {
 	});
 });
 
-it("text goes whole, in records that split no character", () => {
-	const text = "äö 👋🏽\r\n".repeat(4000);
-	const records = typeText(text);
-	assert.ok(records.length > 1);
-	const parts = records.map((record) => {
-		assert.equal(record[0], 5);
-		assert.equal(new DataView(record.buffer).getUint16(1, true), record.length - 3);
-		return new TextDecoder("utf-8", { fatal: true }).decode(record.subarray(3));
-	});
-	assert.equal(parts.join(""), text.replaceAll("\r\n", "\n"));
-	assert.deepEqual(typeText(""), []);
+it("text goes in one piece or not at all", () => {
+	const text = "äö 👋🏽\r\n".repeat(1000);
+	const record = typeText(text);
+	assert.ok(record instanceof Uint8Array);
+	assert.equal(record[0], 5);
+	assert.equal(new DataView(record.buffer).getUint16(1, true), record.length - 3);
+	assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(record.subarray(3)), text.replaceAll("\r\n", "\n"));
+	assert.equal(typeText("x".repeat(20_001)), "too long");
+	assert.equal(typeText(""), undefined);
 });

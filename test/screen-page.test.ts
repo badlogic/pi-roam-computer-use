@@ -536,6 +536,30 @@ it("leaves no picture on the page of someone whose sign-in ended", BROWSER, asyn
 	await page.browser.wait(`(document.querySelector("[data-screen] canvas")?.width ?? 0) === 0`);
 });
 
+it("takes another person's pointer away with the display it was on", BROWSER, async () => {
+	process.env.STAND_IN_DISPLAYS = "2";
+	try {
+		const screen = await openScreen(DESKTOP);
+		await showScreen();
+		const b = page.browser;
+		const { server } = page;
+		const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+		const hers = await plainPage({ server, workspace: pi, screen }, { ...page.as, name: "Ann" });
+		await hers.view();
+		hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 32_768, y: 16_384 })));
+		await b.wait(`document.querySelector("[data-screen-cursor]") !== null`);
+		await pickDisplay("2");
+		await b.wait(`document.querySelector("[data-screen-cursor]") === null`);
+		await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
+		hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 30_000, y: 16_384 })));
+		await hers.ask({ do: "ping" });
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		assert.equal(await b.evaluate(`document.querySelector("[data-screen-cursor]")`), null);
+	} finally {
+		delete process.env.STAND_IN_DISPLAYS;
+	}
+});
+
 it("shows another person's pointer with their name, and tells what they kept from arriving", BROWSER, async () => {
 	const screen = await openScreen(DESKTOP);
 	await showScreen();

@@ -3,7 +3,7 @@
 // long as it is open. When one goes it is over in the same moment: nothing goes either way any more, whatever the socket
 // still brings while it closes. The driver's frames pass through as they are; from the page only input and feedback go to
 // the driver, input only while the person controls the screen and may. Any number of people see and control a computer at
-// once: whose turn it is with its one pointer and keyboard is in `table.ts`.
+// once: whose turn it is with its one pointer and keyboard is in `turns.ts`.
 
 import {
 	type Ctx,
@@ -42,12 +42,14 @@ import {
 	ScreenRequest,
 	screenPath,
 } from "./own.ts";
+import { type Member, People, type Person } from "./people.ts";
 import { hasDrawn } from "./picture.ts";
 import { computerPlugin } from "./plugin.ts";
 import { Decoder, encode, frameBody, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
 import { SaidError } from "./said-error.ts";
+import { letGo } from "./screen-input.ts";
 import { SignInLives } from "./sign-in-lives.ts";
-import { type Busy, Company, type Member, type Person, type Seat, Table } from "./table.ts";
+import { type Seat, Turns, type Why } from "./turns.ts";
 
 /** A screen's machine: none until chosen. */
 const Shown = computerPlugin.thingValue(ScreenKind, "machine", { version: 1, schema: str(), empty: "" });
@@ -109,11 +111,11 @@ type Rooms = {
 };
 
 /** Everyone at one computer: who they are, and whose turn it is with its pointer and keyboard. */
-type Computer = { readonly company: Company; readonly table: Table };
+type Computer = { readonly people: People; readonly turns: Turns };
 
 /** Computer `machine`, kept while someone is there. */
 function computerOf({ computers }: Rooms, machine: MachineId): Computer {
-	const known = computers.get(machine) ?? { company: new Company(), table: new Table() };
+	const known = computers.get(machine) ?? { people: new People(), turns: new Turns() };
 	computers.set(machine, known);
 	return known;
 }
@@ -260,9 +262,6 @@ const UNSURE_MS = 500;
 /** How long a page may take to close its end of a socket that is over. */
 const CLOSING_MS = 2000;
 
-/** Record 7 of the input: lets go of every button and key. */
-const LET_GO = Uint8Array.of(7);
-
 /** What a socket may hold unsent at most: a page that reads none of it is cut off, and opens another. */
 const BACKLOG_MAX = 16 << 20;
 
@@ -281,13 +280,18 @@ type View = {
 	readonly id: number;
 	/** Input counts once a picture of it is drawn: before that the person can't have aimed at anything in it. */
 	stands: "waits" | "drawn" | "over";
+	/** The driver gave this view the mouse and keyboard. */
+	controls: boolean;
+	/** How many inputs went to the driver, and how many it has done: a move alone does not count. */
+	sent: number;
+	did: number;
 	release(): void;
 };
 
 /** The last view's number. */
 let lastView = 0;
 
-/** One page with a screen open. It is a seat at the computer's table while its person controls it. */
+/** One page with a screen open. It has a seat among those who control the computer while its person does. */
 class Viewer implements Member, Seat {
 	readonly #rooms: Rooms;
 	readonly #socket: WebSocketHandle;
@@ -298,7 +302,7 @@ class Viewer implements Member, Seat {
 	readonly #ctx: Ctx;
 	readonly #computer: Computer;
 	/** Its number among the people at the computer. */
-	#seat = 0;
+	#id = 0;
 	/** The display shown now. */
 	display: number | undefined;
 	readonly #decoder = new Decoder(
@@ -344,30 +348,39 @@ class Viewer implements Member, Seat {
 		return this.#watcher.controls;
 	}
 
-	/** Whether the person controls the view shown now and has seen a picture of it. */
+	/** Whether the person controls the view shown now, also by the driver's word, and has seen a picture of it. */
 	may(): boolean {
-		return this.#watcher.controls && this.#stream?.stands === "drawn" && this.#now() === "control";
+		const stream = this.#stream;
+		return (
+			this.#watcher.controls && stream?.controls === true && stream.stands === "drawn" && this.#now() === "control"
+		);
 	}
 
 	/** Gives the driver this person's `input`, when it is their turn. */
 	send(input: Uint8Array): void {
 		const stream = this.#stream;
-		stream?.driver.send(KIND.input, stream.id, input);
+		if (stream === undefined) return;
+		if (input[0] !== 1) stream.sent++;
+		stream.driver.send(KIND.input, stream.id, input);
 	}
 
-	dropped(by: string, why: Busy): void {
-		this.#answer(KIND.event, 0, { dropped: { by, why } });
+	isBusy(): boolean {
+		return this.#stream !== undefined && this.#stream.did < this.#stream.sent;
+	}
+
+	dropped(why: Why, by: string): void {
+		this.#answer(KIND.event, 0, { dropped: { why, by } });
 	}
 
 	people(others: readonly Person[]): void {
 		this.#answer(KIND.event, 0, { people: others });
 	}
 
-	pointed(seat: number, at: Point | undefined): void {
+	pointed(id: number, at: Point | undefined): void {
 		if (this.#socket.readyState !== this.#socket.OPEN) return;
 		// Where someone pointed a moment ago is worth nothing to a page that falls behind.
 		if (this.#socket.bufferedAmount > POINTS_MAX) return;
-		this.#socket.send(encode(KIND.point, seat, encodePoint(at)), { binary: true });
+		this.#socket.send(encode(KIND.point, id, encodePoint(at)), { binary: true });
 	}
 
 	start(): void {
@@ -375,13 +388,12 @@ class Viewer implements Member, Seat {
 			// The page's frames are whole messages of the socket; anything else is no page of ours.
 			try {
 				if (!binary || this.#closed) return;
-				this.#computer.table.heard(this);
 				this.#decoder.push(new Uint8Array(data));
 			} catch {
 				this.#end(CLOSE_GONE, "protocol");
 			}
 		});
-		this.#seat = this.#computer.company.join(this);
+		this.#id = this.#computer.people.join(this);
 		this.look();
 	}
 
@@ -429,9 +441,8 @@ class Viewer implements Member, Seat {
 		this.#setControls(false);
 		this.#endStream();
 		this.#controlTurn++;
-		this.#computer.company.points(this.#seat, undefined);
-		this.#computer.company.leave(this.#seat);
-		if (this.#computer.company.isEmpty) this.#rooms.computers.delete(this.#machine);
+		this.#computer.people.leave(this.#id);
+		if (this.#computer.people.isEmpty) this.#rooms.computers.delete(this.#machine);
 	}
 
 	/** Whether the person controls the screen now, once the driver gave them its mouse and keyboard, or why not. */
@@ -442,6 +453,7 @@ class Viewer implements Member, Seat {
 		await stream.driver.ask({ do: "control", stream: stream.id, on: true }, this.#ctx);
 		// Given back, withdrawn or another view meanwhile.
 		if (turn !== this.#controlTurn || stream !== this.#stream || this.#now() !== "control") return false;
+		stream.controls = true;
 		this.#setControls(true);
 		return true;
 	}
@@ -458,9 +470,9 @@ class Viewer implements Member, Seat {
 	#setControls(controls: boolean): void {
 		if (this.#watcher.controls === controls) return;
 		this.#watcher.controls = controls;
-		if (controls) this.#computer.table.join(this);
-		else this.#computer.table.leave(this);
-		this.#computer.company.changed();
+		if (controls) this.#computer.turns.join(this);
+		else this.#computer.turns.leave(this);
+		this.#computer.people.changed();
 	}
 
 	/**
@@ -478,8 +490,8 @@ class Viewer implements Member, Seat {
 		if (kind === KIND.feedback) {
 			if (hasDrawn(body)) stream.stands = "drawn";
 			stream.driver.forward(readdressed(frame, stream.id));
-		} else if (kind === KIND.point) this.#computer.company.points(this.#seat, parsePoint(body));
-		else if (this.may()) this.#computer.table.input(this, body);
+		} else if (kind === KIND.point) this.#computer.people.points(this.#id, parsePoint(body));
+		else if (this.may()) this.#computer.turns.input(this, body);
 		return true;
 	}
 
@@ -530,7 +542,7 @@ class Viewer implements Member, Seat {
 			{ onFrame: (frame) => this.#frame(frame, number), onEnd: (why) => this.#ended(why) },
 			this.#ctx,
 		);
-		this.#stream = { number, driver, id: stream, stands: "waits", release };
+		this.#stream = { number, driver, id: stream, stands: "waits", controls: false, sent: 0, did: 0, release };
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
@@ -554,26 +566,38 @@ class Viewer implements Member, Seat {
 	/** Passes a frame of view `number` on under that number. Its news count here too. */
 	#frame(frame: Uint8Array, number: number): void {
 		if (this.#closed || this.#stream?.number !== number) return;
-		if (frameHead(frame).kind === KIND.event) this.#heard(frameBody(frame));
-		else if (this.#stream.stands === "over") return;
+		if (frameHead(frame).kind === KIND.event) {
+			if (!this.#heard(frameBody(frame))) return;
+		} else if (this.#stream.stands === "over") return;
 		readdressed(frame, number);
 		if (this.#socket.bufferedAmount > BACKLOG_MAX) this.#socket.terminate();
 		else this.#socket.send(frame, { binary: true });
 	}
 
-	#heard(body: Uint8Array): void {
+	/** Takes the driver's news of the view; whether they are the page's too. */
+	#heard(body: Uint8Array): boolean {
 		// The driver's own JSON, by the protocol.
 		const news = JSON.parse(new TextDecoder().decode(body)) as {
 			readonly stopped?: string;
 			readonly locked?: boolean;
 			readonly controls?: boolean;
-			readonly busy?: "computer";
+			readonly did?: number;
+			readonly used?: boolean;
 		};
-		if (news.busy !== undefined) this.#computer.table.interrupted(this);
+		if (news.did !== undefined) {
+			if (this.#stream !== undefined) this.#stream.did = news.did;
+			this.#computer.turns.done(this);
+			return false;
+		}
+		if (news.used !== undefined) {
+			this.#computer.turns.used(news.used);
+			return false;
+		}
 		if (news.stopped !== undefined || news.locked === true || news.controls === false) this.#giveBack();
 		// Unlocked, the page asks for another view: this one only says when.
 		if (news.locked === true && this.#stream !== undefined) this.#stream.stands = "over";
 		if (news.stopped !== undefined) this.#endStream();
+		return true;
 	}
 
 	/** The driver ended on its own. */
@@ -587,8 +611,9 @@ class Viewer implements Member, Seat {
 
 	#endStream(): void {
 		this.#turn++;
-		// Another display is another view: what is held comes up in this one.
-		if (this.#watcher.controls) this.#computer.table.input(this, LET_GO);
+		// Another display is another view: what is held comes up in this one, and the person points nowhere in it any more.
+		if (this.#watcher.controls) this.#computer.turns.input(this, letGo());
+		this.#computer.people.points(this.#id, undefined);
 		const stream = this.#stream;
 		this.#stream = undefined;
 		stream?.driver.endStream(stream.id);

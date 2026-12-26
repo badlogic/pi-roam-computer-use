@@ -98,7 +98,7 @@ request read or saw is not told once the screen is locked, however late.
 | `ambiguous` | several elements fit (`candidates`) |
 | `in_use` | someone uses the app: nothing was done, or it stopped where it was |
 | `stopped` | the request was taken back |
-| `busy` | it needs a pause in the typing at the computer, and none came; nothing was done |
+| `busy` | someone types at the computer and the action needs a pause, or someone drags in this window; it was not begun, or stopped halfway |
 | `may_disturb` | needs `mayDisturb`; nothing was done, or the menu was closed again |
 | `took_keyboard`, `took_focus`, `raised_window`, `moved_pointer` | it was done, and broke the promise |
 | `disabled`, `no_action`, `no_focus`, `not_typed`, `scrolled_out`, `not_on_screen`, `menu_open` | it can't be done like this |
@@ -118,16 +118,19 @@ done yet is dropped. It fails with `not_permitted` or `locked`.
 Events: `{ stopped: why, byPerson? }`: the stream is over. `byPerson`: someone at the computer ended it, which ends every
 stream, and nobody asks again by itself. `{ locked: true }`: the screen was locked, and the stream is over but for one thing:
 nothing is captured or sent any more, the control is gone, and it says `{ locked: false }` once the screen is unlocked. The
-viewer then asks for another. `{ controls: false }`: the driver took the control away for another reason. `{ busy:
-"computer" }`: someone at the computer uses its own mouse or keyboard. What viewers hold comes up, and nothing of theirs
-counts until a second after; the control stays.
+viewer then asks for another. `{ controls: false }`: the driver took the control away for another reason.
 
-A stream's id is on every picture, on the feedback and on the input. The plugin gives each view of a page a number of its
-own in its place, from the page's asking for it to its end: a display changed or a screen unlocked is another view. What
-carries another number is dropped on both sides, and input counts only once a picture of its view was drawn.
+Any number of streams may show a computer and control it at once. The driver does the input messages of all of them one
+after the other, each whole. Whose turn it is with a drag or the keyboard is the plugin's to say, and it needs two events
+of every stream that has the control:
 
-Any number of streams may show a computer and control it at once. The driver does each input message whole, whoever's it is,
-one after the other; whose turn it is with a drag or the keyboard is the plugin's to say.
+- `{ did: n }`: n input messages of this stream are done, or dropped. Moves alone don't count. It comes when the last key of
+  a text is out, not when the text came in; until then nobody else gets the keyboard.
+- `{ used }`: someone at the computer uses its own mouse or keyboard, or rests: a second after their last event, and never
+  while they hold a button or key. It also comes with every `control` given, before the answer. While it is true nothing of
+  any viewer counts, and what they held comes up.
+
+A driver that can't notice the person at the computer refuses the control, and takes it back when it can't any more.
 
 **Video and stills** start with a header, then the picture:
 

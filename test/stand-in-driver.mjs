@@ -121,6 +121,21 @@ function view(id, { codecs, width, height }) {
 	for (const { kind, body } of recorded()) send(kind, id, body);
 }
 
+/** How many inputs of each view are done. */
+const did = new Map();
+
+/** Notes an input, and says that it is done: while `STAND_IN_TYPES` is there only once that is gone. */
+function take(id, body) {
+	note(`input ${body.toString("hex")}`);
+	if (body[0] === 1) return;
+	did.set(id, (did.get(id) ?? 0) + 1);
+	const isDone = () => {
+		if (process.env.STAND_IN_TYPES !== undefined && existsSync(process.env.STAND_IN_TYPES)) setTimeout(isDone, 5);
+		else send(6, id, json({ did: did.get(id) }));
+	};
+	isDone();
+}
+
 function answer(id, request) {
 	if (request.do === "view") {
 		if (seen.permissions.some(({ granted }) => !granted))
@@ -146,7 +161,13 @@ function answer(id, request) {
 			const message = "macOS does not allow this yet.";
 			return send(4, id, json({ code: "not_permitted", message, permission: "Accessibility" }));
 		}
-		return send(3, id, json({ controls: request.on }));
+		const give = () => {
+			if (process.env.STAND_IN_GRANTS !== undefined && existsSync(process.env.STAND_IN_GRANTS))
+				return setTimeout(give, 5);
+			if (request.on) send(6, request.stream, json({ used: false }));
+			return send(3, id, json({ controls: request.on }));
+		};
+		return give();
 	}
 	switch (request.do) {
 		case "ping":
@@ -203,7 +224,7 @@ process.stdin.on("data", (chunk) => {
 	rest = Buffer.concat([rest, chunk]);
 	while (rest.length >= 4 && rest.length >= rest.readUInt32LE(0) + 4) {
 		const length = rest.readUInt32LE(0);
-		if (rest[4] === 9) note(`input ${rest.subarray(9, length + 4).toString("hex")}`);
+		if (rest[4] === 9) take(rest.readUInt32LE(5), rest.subarray(9, length + 4));
 		if (rest[4] === 10) note(`drawn ${rest.readUInt32LE(9)} ${rest.readUInt32LE(13)}`);
 		if (rest[4] === 2) answer(rest.readUInt32LE(5), JSON.parse(rest.subarray(9, length + 4)));
 		rest = rest.subarray(length + 4);

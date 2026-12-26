@@ -108,17 +108,19 @@ const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe("the macOS driver", { skip }, () => {
 	let folder: string;
 	let locked: string;
+	let dragged: string;
 	/** Which permissions this Mac gives it. */
 	let may: Record<string, boolean>;
 	let driver: Real;
 	const start = (path?: string) => {
 		driver?.process.kill("SIGKILL");
-		driver = new Real({ COMPUTER_USE_LOCKED_FILE: locked }, path);
+		driver = new Real({ COMPUTER_USE_LOCKED_FILE: locked, COMPUTER_USE_DRAG_FILE: dragged }, path);
 		return driver;
 	};
 	before(async () => {
 		folder = await mkdtemp(join(tmpdir(), "mac-driver-"));
 		locked = join(folder, "locked");
+		dragged = join(folder, "dragged");
 		const { fields } = await start().ask({ do: "status" });
 		const permissions = fields.permissions as { readonly id: string; readonly granted: boolean }[];
 		may = Object.fromEntries(permissions.map(({ id, granted }) => [id, granted]));
@@ -127,6 +129,7 @@ describe("the macOS driver", { skip }, () => {
 	afterEach(async () => {
 		driver.process.kill("SIGKILL");
 		await rm(locked, { force: true });
+		await rm(dragged, { force: true });
 	});
 	after(() => rm(folder, { recursive: true, force: true }));
 
@@ -189,7 +192,7 @@ describe("the macOS driver", { skip }, () => {
 		driver.send(KIND.input, id, pressKey(0xe1, true, 0));
 		await until(() => driver.posted.length === 1, "the key down");
 		// Far more text than there is time for, then everything let go: it overtakes the text.
-		for (const record of typeText("x".repeat(60_000))) driver.send(KIND.input, id, record);
+		driver.send(KIND.input, id, typeText("x".repeat(20_000)) as Uint8Array);
 		await until(() => driver.posted.length > 5, "some of the text");
 		driver.send(KIND.input, id, Uint8Array.of(7));
 		await until(() => driver.posted.some(({ type, key }) => type === 12 && key === 56) && isUp(), "shift let go");
@@ -221,7 +224,7 @@ describe("the macOS driver", { skip }, () => {
 				[one, "a"],
 				[two, "b"],
 			] as const)
-				for (const record of typeText(letter.repeat(100))) driver.send(KIND.input, stream, record);
+				driver.send(KIND.input, stream, typeText(letter.repeat(100)) as Uint8Array);
 		}
 		await until(() => typed().length === 1000, "both texts");
 		assert.equal(typed(), `${"a".repeat(100)}${"b".repeat(100)}`.repeat(5));
@@ -235,6 +238,38 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
+	it("says when it has done what a viewer sent, a long text only at its end, and one that was let go too", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		const done = () => driver.events.findLast(({ did }) => did !== undefined)?.did;
+		driver.send(KIND.input, id, moveTo({ x: 0.5, y: 0.5 }));
+		driver.send(KIND.input, id, typeText("x".repeat(20_000)) as Uint8Array);
+		await until(() => driver.posted.length > 100, "some of the text");
+		assert.equal(done(), undefined);
+		const began = Date.now();
+		await until(() => done() === 1, "its end", 20_000);
+		console.log(`20,000 letters took ${Date.now() - began} ms`);
+		assert.equal(driver.posted.filter(({ type, text }) => type === 10 && text !== "").length, 1000);
+		driver.send(KIND.input, id, typeText("x".repeat(20_000)) as Uint8Array);
+		driver.send(KIND.input, id, Uint8Array.of(7));
+		await until(() => done() === 3, "both", 500);
+		return undefined;
+	});
+
+	it("gives nobody the control where the person at the Mac would go unnoticed, and goes on showing the screen", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		driver = new Real({ COMPUTER_USE_BLIND: "1" });
+		const id = await driver.view();
+		const { fields } = await driver.ask({ do: "control", stream: id, on: true });
+		assert.match(String(fields.message), /own mouse and keyboard/);
+		driver.send(KIND.input, id, moveTo({ x: 0.5, y: 0.5 }));
+		await until(() => driver.pictures > 0, "a picture");
+		assert.deepEqual(driver.posted, []);
+		return undefined;
+	});
+
 	it("lets the person at the Mac have it while they use their own mouse, and the others again after", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		// Another program's event passes for theirs: a move of the pointer to where it is.
@@ -244,17 +279,17 @@ describe("the macOS driver", { skip }, () => {
 		start();
 		const id = await driver.view();
 		await driver.ask({ do: "control", stream: id, on: true });
-		await rest(1200);
+		assert.deepEqual(driver.events, [{ used: false }]);
 		driver.send(KIND.input, id, press(0, true, 1, { x: 0.5, y: 0.5 }));
 		await until(() => driver.posted.length === 1, "the button down");
 		execFileSync(nudge);
-		await until(() => driver.events.some(({ busy }) => busy === "computer"), "the news of it", 1000);
+		await until(() => driver.events.some(({ used }) => used === true), "the news of it", 1000);
 		await until(() => driver.posted.at(-1)?.type === 2, "the button up", 500);
 		const { length } = driver.posted;
 		driver.send(KIND.input, id, moveTo({ x: 0.1, y: 0.1 }));
 		await rest(200);
 		assert.equal(driver.posted.length, length);
-		await rest(1000);
+		await until(() => driver.events.at(-1)?.used === false, "the news that they rest", 2000);
 		driver.send(KIND.input, id, moveTo({ x: 0.1, y: 0.1 }));
 		await until(() => driver.posted.length === length + 1, "input again", 1000);
 		return undefined;
@@ -432,6 +467,22 @@ describe("the macOS driver", { skip }, () => {
 			assert.equal(await holds("Colour"), "Green");
 			assert.equal(((await driver.ask({ ...press, mayDisturb: true })).fields.menu as unknown[]).length, 3);
 			assert.match(String((await driver.ask({ do: "close_menu", app })).fields.did), /no menu is open/);
+			return undefined;
+		});
+
+		it("waits for a drag in its window to end, and refuses when it does not", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			const press = { do: "press", app, label: "Colour", choose: "Red", mayDisturb: true };
+			await writeFile(dragged, "");
+			const { fields } = await driver.ask(press);
+			assert.equal(fields.code, "busy", JSON.stringify(fields));
+			const id = driver.tell(press);
+			await rest(400);
+			assert.equal(driver.said.has(id), false);
+			await rm(dragged);
+			assert.equal((await driver.answer(id)).fields.chose, "Red");
+			assert.equal((await driver.ask({ ...press, choose: "Green" })).fields.chose, "Green");
 			return undefined;
 		});
 

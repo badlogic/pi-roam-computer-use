@@ -36,14 +36,17 @@ final class Hands {
 	private var closings = 0
 	/// Called when they closed by themselves.
 	var onLost: () -> Void = {}
+	/// How many messages of input are done or dropped, and who hears of each. A move alone does not count.
+	private var done = 0
+	var onDone: (Int) -> Void = { _ in }
 	/// The round of what is being done now.
 	private var doing = 0
 
 	/// Hands over `area` of the screen, in points.
 	init(over area: CGRect) { self.area = area }
 
-	/// Opens them and calls `done` once they are, with why not where they can't be: they hold nothing without the second
-	/// process that lets it go.
+	/// Opens them and calls `done` once they are, with why not where they can't be: not without the second process that lets
+	/// go of what they hold, and not where the person at this Mac would go unnoticed.
 	func open(_ done: @escaping (Failure?) -> Void) {
 		let before = inGate { closings }
 		queue.async { [self] in
@@ -51,7 +54,12 @@ final class Hands {
 			guard tellReleaser() || releaser.start() else {
 				return done(Failure("failed", "the driver could not start the process that lets go of held keys"))
 			}
-			here.listen()
+			guard here.listen() else {
+				return done(
+					Failure(
+						"failed",
+						"macOS does not let the driver notice this Mac's own mouse and keyboard, so nobody controls it from afar"))
+			}
 			// Closed again meanwhile: closed it stays.
 			let opened = inGate { () -> Bool in
 				isOpen = closings == before
@@ -76,16 +84,20 @@ final class Hands {
 		queue.async { [self] in letGo() }
 	}
 
-	/// Does what the records in `body` say, one after the other; what is no record ends it.
+	/// Does what the records in `body` say, one after the other; what is no record ends it. Done or dropped, it says so.
 	func take(_ body: Data) {
 		// Before all that waits.
-		if body.count == 1, body.first == Input.release.rawValue { return release() }
+		if body.count == 1, body.first == Input.release.rawValue { release() }
 		let given = inGate { isOpen ? round : nil }
-		guard let given else { return }
 		queue.async { [self] in
-			doing = given
-			var at = 0
-			while at < body.count, goesOn, let next = one(body, at) { at = next }
+			if let given {
+				doing = given
+				var at = 0
+				while at < body.count, goesOn, let next = one(body, at) { at = next }
+			}
+			if body.first == Input.move.rawValue { return }
+			done += 1
+			onDone(done)
 		}
 	}
 
@@ -211,8 +223,12 @@ final class Hands {
 	/// Types `text`, a few characters at a time, until everything is let go.
 	private func text(_ text: String) {
 		var units: [UniChar] = []
+		var stopped = false
 		let flush = { [self] in
-			guard !units.isEmpty, goesOn else { return }
+			guard !units.isEmpty else { return }
+			// Before each event: looking takes longer than a letter does.
+			stopped = stopped || !goesOn
+			guard !stopped else { return }
 			for down in [true, false] {
 				guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
 				event.flags = []
@@ -223,10 +239,9 @@ final class Hands {
 			usleep(2_000)
 		}
 		for character in text {
-			guard goesOn else { return }
 			if character.isNewline || character == "\t" {
 				flush()
-				guard goesOn else { return }
+				guard !stopped, goesOn else { return }
 				let code = CGKeyCode(character == "\t" ? kVK_Tab : kVK_Return)
 				key(code, down: true, [])
 				key(code, down: false, [])
@@ -235,6 +250,7 @@ final class Hands {
 			let next = Array(String(character).utf16)
 			// An event takes twenty; a character is never split.
 			if units.count + next.count > 20 { flush() }
+			if stopped { return }
 			units += next
 		}
 		flush()

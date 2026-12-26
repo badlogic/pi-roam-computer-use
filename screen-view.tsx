@@ -22,15 +22,25 @@ import { ComputerRow } from "./computers-part.tsx";
 import type { ScreenKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ComputerChecks } from "./own.ts";
+import type { Person } from "./people.ts";
 import styles from "./screen.module.css";
 import { Cursors } from "./screen-cursors.tsx";
-import { ALT, CMD, CTRL, pressKey, SHIFT, typeText } from "./screen-input.ts";
+import { ALT, CMD, CTRL, pressKey, SHIFT } from "./screen-input.ts";
 import { OPENING, type Problem, ScreenSession, type ScreenState } from "./screen-session.ts";
 import { ScreenStage } from "./screen-stage.tsx";
-import type { Person } from "./table.ts";
 
 /** What the view reads of a screen, with Watch. */
 export const SCREEN_READ = ["machine"] as const;
+
+/** What a person is told of what was left out. */
+const DROPPED = {
+	holds: "droppedHolds",
+	types: "droppedTypes",
+	computer: "droppedComputer",
+	before: "droppedBefore",
+	expired: "droppedExpired",
+	long: "droppedLong",
+} as const;
 
 type Props = ThingViewProps<typeof ScreenKind, typeof SCREEN_READ>;
 
@@ -196,14 +206,13 @@ function OpenScreen({
 						)
 					}
 					point={(at) => session.current?.point(at)}
+					type={(text) => session.current?.type(text)}
 					resized={() => session.current?.resized()}
 					size={state.size}
 				/>
 				{state.dropped === undefined ? null : (
 					<output className={styles.dropped} data-screen-dropped={state.dropped.why}>
-						{state.dropped.why === "computer"
-							? t("droppedComputer")
-							: t(state.dropped.why === "holds" ? "droppedHolds" : "droppedTypes", state.dropped.by)}
+						{t(DROPPED[state.dropped.why], state.dropped.by)}
 					</output>
 				)}
 				<Notice
@@ -219,7 +228,15 @@ function OpenScreen({
 					workspace={workspace}
 				/>
 			</div>
-			{controls ? <KeyRow field={field} held={keys} input={input} setHeld={setKeys} /> : null}
+			{controls ? (
+				<KeyRow
+					field={field}
+					held={keys}
+					input={input}
+					setHeld={setKeys}
+					type={(text) => session.current?.type(text)}
+				/>
+			) : null}
 		</div>
 	);
 }
@@ -349,11 +366,13 @@ function KeyRow({
 	held,
 	input,
 	setHeld,
+	type,
 }: {
 	readonly field: { readonly current: HTMLTextAreaElement | null };
 	readonly held: number;
 	readonly input: (record: Uint8Array) => void;
 	readonly setHeld: (held: number) => void;
+	readonly type: (text: string) => void;
 }) {
 	const { t } = useMessages(messages);
 	const send = (usage: number) => {
@@ -363,7 +382,7 @@ function KeyRow({
 	};
 	const paste = async () => {
 		const text = await navigator.clipboard?.readText().catch(() => "");
-		for (const record of typeText(text ?? "")) input(record);
+		type(text ?? "");
 	};
 	const KEYS = [
 		["esc", 0x29],

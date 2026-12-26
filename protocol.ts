@@ -252,7 +252,7 @@ export type DriverStatus = {
 
 /** One record of a viewer's input (`docs/protocol.md`, "Input"), its bytes as they came. */
 export type InputRecord = { readonly bytes: Uint8Array } & (
-	| { readonly type: "move" | "scroll" | "text" | "release" }
+	| { readonly type: "move" | "scroll" | "text" | "shortcut" | "release" }
 	| { readonly type: "button" | "key"; readonly code: number; readonly down: boolean }
 );
 
@@ -265,20 +265,46 @@ export function records(body: Uint8Array): InputRecord[] {
 		if (length === undefined || at + length > body.length) throw new Error("input that is no record");
 		const bytes = body.subarray(at, at + length);
 		at += length;
-		if (bytes[0] === 2) found.push({ type: "button", code: bytes[1]!, down: bytes[2] !== 0, bytes });
-		else if (bytes[0] === 4) {
-			found.push({ type: "key", code: bytes[2]! | (bytes[3]! << 8), down: bytes[1] !== 0, bytes });
-		} else found.push({ type: TYPES[bytes[0]!]!, bytes });
+		found.push(recordOf(bytes));
 	}
 	return found;
 }
 
-/** The records that hold nothing down, by their number. A shortcut is typed as text is: down and up in one. */
-const TYPES: Readonly<Record<number, "move" | "scroll" | "text" | "release">> = {
+/** Record `bytes`; throws on a button or key no driver knows: it would count as held and never come up. */
+function recordOf(bytes: Uint8Array): InputRecord {
+	const [number, second, third, fourth] = bytes;
+	if (number === 2) {
+		if (second! > 2) throw new Error(`no button ${second}`);
+		return { type: "button", code: second!, down: third !== 0, bytes };
+	}
+	if (number === 4) {
+		const code = third! | (fourth! << 8);
+		if (!KEYS.has(code)) throw new Error(`no key ${code}`);
+		return { type: "key", code, down: second !== 0, bytes };
+	}
+	return { type: TYPES[number!]!, bytes };
+}
+
+/** The keys a driver knows, as USB HID usages: letters to the arrows without print screen and its like, Enter of the keypad,
+ * the key left of 1, and the modifiers. */
+const KEYS: ReadonlySet<number> = new Set([
+	...Array.from({ length: 0x46 - 0x04 }, (_, at) => 0x04 + at).filter((code) => code !== 0x32),
+	...Array.from({ length: 0x53 - 0x4a }, (_, at) => 0x4a + at),
+	...[0x58, 0x64],
+	...Array.from({ length: 8 }, (_, at) => 0xe0 + at),
+]);
+
+/** Whether key `code` only changes what others do: Shift, Control, Option, Command. */
+export function isModifier(code: number): boolean {
+	return code >= 0xe0 && code <= 0xe7;
+}
+
+/** The records that hold nothing down, by their number. */
+const TYPES: Readonly<Record<number, "move" | "scroll" | "text" | "shortcut" | "release">> = {
 	1: "move",
 	3: "scroll",
 	5: "text",
-	6: "text",
+	6: "shortcut",
 	7: "release",
 };
 

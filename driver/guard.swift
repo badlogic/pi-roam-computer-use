@@ -62,9 +62,13 @@ func goOn(_ target: Target) throws {
 	if isDragged(target) { throw dragging(target) }
 }
 
+/// For tests: someone drags in every window while this file is there (`COMPUTER_USE_DRAG_FILE`).
+private let dragFile = getenv("COMPUTER_USE_DRAG_FILE").map { String(cString: $0) }
+
 /// Whether someone holds a mouse button over the target's window, at the Mac or from afar: a window behind may be dragged,
 /// or dragged onto, without coming to the front.
 private func isDragged(_ target: Target) -> Bool {
+	if let dragFile, access(dragFile, F_OK) == 0 { return true }
 	let down = [CGMouseButton.left, .right].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
 	return down && windowAt(CGEvent(source: nil)?.location ?? .zero) == target.window.id
 }
@@ -88,12 +92,13 @@ private let settle: TimeInterval = 0.12
 /// Does `act` on `target`, takes what it wants of a menu that opens, and answers what it says with the surroundings before
 /// and after.
 func guarded(_ target: Target, _ request: Request, _ act: () throws -> Fields) throws -> Answer {
+	// Before anything is looked at: what the drag did is not the action's.
+	try waitForDrag(target)
 	let before = Surroundings.now()
 	if before.front?.processIdentifier == target.pid {
 		throw Failure(
 			"in_use", "\(target.name) is in front: someone is using it. Nothing was done. Act once another app is in front.")
 	}
-	try waitForDrag(target)
 	let menuBefore = menuIsOpen(target.pid)
 	let started = Date()
 	let shown = request.see == "changes" ? try snapshot(target) : nil

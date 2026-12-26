@@ -71,6 +71,7 @@ func controlView(_ id: UInt32, _ request: Request) {
 	}
 	view.hands.open { failure in
 		if let failure { return output.send(.failure, id, failure.fields) }
+		view.tell(["used": here.acts])
 		output.send(.answer, id, ["controls": true])
 	}
 }
@@ -84,17 +85,7 @@ func watchLock() {
 	) { _ in everyView { $0.locks() } }
 }
 
-/// The person at this Mac uses it themselves: what viewers hold comes up, and those who control it hear why nothing of
-/// theirs counts for the moment.
-func personActs() {
-	everyView { view in
-		guard view.hands.areOpen else { return }
-		view.hands.release()
-		view.tell(["busy": "computer"])
-	}
-}
-
-private func everyView(_ act: (View) -> Void) {
+func everyView(_ act: (View) -> Void) {
 	viewsLock.lock()
 	let all = Array(views.values)
 	viewsLock.unlock()
@@ -229,6 +220,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		queue = DispatchQueue(label: "view \(id)", qos: .userInteractive)
 		super.init()
 		hands.onLost = { output.send(.event, id, ["controls": false]) }
+		hands.onDone = { output.send(.event, id, ["did": $0]) }
 	}
 
 	func start(width: Int, height: Int) throws {

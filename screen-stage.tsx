@@ -26,7 +26,6 @@ import {
 	type Spot,
 	scrollBy,
 	shortcut,
-	typeText,
 } from "./screen-input.ts";
 import type { Size } from "./screen-session.ts";
 
@@ -44,7 +43,7 @@ const TOUCHED_MS = 3000;
 const FILLER = "\u200b";
 
 /**
- * The canvas of a screen `size` large, and the hands on it. `input` sends a record, `point` says where the person points
+ * The canvas of a screen `size` large, and the hands on it. `input` sends a record, `type` a text, `point` says where the person points
  * whether they control it or not, `resized` that it shows larger. `over` lies on the picture and moves with it, given how
  * much it is zoomed.
  */
@@ -55,6 +54,7 @@ export function ScreenStage({
 	controls,
 	held,
 	input,
+	type,
 	point,
 	resized,
 	label,
@@ -67,6 +67,7 @@ export function ScreenStage({
 	readonly controls: boolean;
 	readonly held: HeldKeys;
 	readonly input: (record: Uint8Array) => void;
+	readonly type: (text: string) => void;
 	readonly point: (at: Spot | undefined) => void;
 	readonly resized: () => void;
 	readonly label: string;
@@ -236,12 +237,12 @@ export function ScreenStage({
 		} else if (held.value !== 0 && [...text].length === 1) {
 			input(shortcut(held.value, text.toLowerCase()));
 			held.clear();
-		} else for (const record of typeText(text)) input(record);
+		} else type(text);
 		event.currentTarget.value = FILLER;
 	};
 	const pasted = (event: ClipboardEvent<HTMLTextAreaElement>) => {
 		event.preventDefault();
-		for (const record of typeText(event.clipboardData.getData("text/plain"))) input(record);
+		type(event.clipboardData.getData("text/plain"));
 	};
 	return (
 		<div
@@ -288,7 +289,7 @@ export function ScreenStage({
 				// Off the screen a held key would never come up.
 				onBlur={() => input(letGo())}
 				onCompositionEnd={(event) => {
-					for (const record of typeText(event.data)) input(record);
+					type(event.data);
 					event.currentTarget.value = FILLER;
 				}}
 				onInput={typed}

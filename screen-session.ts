@@ -5,12 +5,12 @@
 
 import type { MessageData } from "@earendil-works/pi-roam/v1";
 import { type Display, encodePoint, type Point } from "./own.ts";
+import type { Person } from "./people.ts";
 import { KIND } from "./protocol.ts";
-import { along, type Spot } from "./screen-input.ts";
+import { along, letGo, type Spot, typeText } from "./screen-input.ts";
 import { type Attach, type LinkState, Refused, type Run, ScreenLink } from "./screen-link.ts";
 import { type Codec, decodableCodecs, ScreenPlayer } from "./screen-player.ts";
-
-import type { Busy, Person } from "./table.ts";
+import type { Why } from "./turns.ts";
 
 /** A size in the device's pixels. */
 export type Size = { readonly width: number; readonly height: number };
@@ -31,8 +31,8 @@ export type ScreenState = {
 	readonly controlProblem?: Problem;
 	/** Who else has this computer's screen open. */
 	readonly people: readonly Person[];
-	/** What the person just did was dropped, for what someone else was doing. */
-	readonly dropped?: { readonly by: string; readonly why: Busy };
+	/** Something the person just did was left out: why, and for whom where someone else was in the way. */
+	readonly dropped?: { readonly why: Why | "long"; readonly by: string };
 };
 
 /** What stands in the way, `code` as the driver's. */
@@ -53,7 +53,7 @@ const AGAIN_MS = 30_000;
 /** How long it stands that something was dropped. */
 const DROPPED_MS = 2500;
 
-/** How often a page says where its person points, at most; and that it is still there while they hold a button. */
+/** How often a page says where its person points, at most; and that what they hold is held. */
 const POINT_MS = 50;
 const HOLDING_MS = 1000;
 
@@ -87,14 +87,16 @@ export class ScreenSession {
 	#stoppedThere = false;
 	/** Rises with each view asked: only the newest gets a player. */
 	#turn = 0;
-	/** Where the others point, by their seat, and who draws it. */
+	/** Where the others point, by their id, and who draws it. */
 	#points: ReadonlyMap<number, Point> = new Map();
 	readonly #pointers = new Set<() => void>();
 	/** Where the person points: said last, and to be said. */
 	#pointing: { readonly at: Spot | undefined } | undefined;
 	#pointTimer: ReturnType<typeof setTimeout> | undefined;
 	#dropped: ReturnType<typeof setTimeout> | undefined;
-	/** Runs while they hold a button. */
+	/** The buttons and keys the person holds here, the last move they made, and the timer that repeats it meanwhile. */
+	readonly #held = new Set<string>();
+	#lastMove: Uint8Array | undefined;
 	#holding: ReturnType<typeof setInterval> | undefined;
 	/** Rises with each asking for control and each loss of it, likewise. */
 	#controlTurn = 0;
@@ -113,14 +115,13 @@ export class ScreenSession {
 				this.#change({ link, controls: false, locked: false });
 				if (link === "open") this.#seen();
 				else {
-					this.#points = new Map();
 					this.#change({ people: [] });
 					this.#blank();
 				}
 			},
 			onVideo: (view, body) => this.#take({ view, kind: "video", body }),
 			onStill: (view, body) => this.#take({ view, kind: "still", body }),
-			onPoint: (seat, at) => this.#pointed(seat, at),
+			onPoint: (person, at) => this.#pointed(person, at),
 			onEvent: (view, { stopped, byPerson, locked, controls, people, dropped }) => {
 				if (people !== undefined) this.#change({ people });
 				if (dropped !== undefined) this.#droppedFor(dropped);
@@ -204,13 +205,26 @@ export class ScreenSession {
 	input(record: Uint8Array): void {
 		if (!this.#state.controls || this.#state.size === undefined || this.#view.kind !== "shown") return;
 		this.#link.send(KIND.input, record, this.#view.number);
-		// A button held still says nothing: the others would take its person for gone.
-		const [type, , down] = record;
-		if (type !== 2 && type !== 7) return;
+		this.#hold(record);
+	}
+
+	/** Types `text`, all of it or nothing. */
+	type(text: string): void {
+		const record = typeText(text);
+		if (record === "too long") this.#droppedFor({ why: "long", by: "" });
+		else if (record !== undefined) this.input(record);
+	}
+
+	/** Notes what `record` holds or lets go. While anything is held its last move is said again: it counts no longer else. */
+	#hold(record: Uint8Array): void {
+		const [type, second, third] = record;
+		if (type === 1) this.#lastMove = record;
+		if (type === 7) this.#held.clear();
+		if (type === 2) this.#held[third === 0 ? "delete" : "add"](`button ${second}`);
+		if (type === 4) this.#held[second === 0 ? "delete" : "add"](`key ${third}`);
 		clearInterval(this.#holding);
-		if (type === 2 && down !== 0) {
-			this.#holding = setInterval(() => void this.#link.ask({ do: "ping" }).catch(() => {}), HOLDING_MS);
-		}
+		if (this.#held.size > 0)
+			this.#holding = setInterval(() => this.#lastMove && this.input(this.#lastMove), HOLDING_MS);
 	}
 
 	/** Tells the others where the person points; nowhere: `undefined`. */
@@ -233,7 +247,7 @@ export class ScreenSession {
 		}, POINT_MS);
 	}
 
-	/** Where the others point now, by their seat: a new map at each change (`onPoints`). */
+	/** Where the others point now, by their id: a new map at each change (`onPoints`). */
 	readonly points = (): ReadonlyMap<number, Point> => this.#points;
 
 	/** Calls `changed` whenever `points` is another; answers how to end it. */
@@ -242,15 +256,17 @@ export class ScreenSession {
 		return () => this.#pointers.delete(changed);
 	};
 
-	#pointed(seat: number, at: Point | undefined): void {
+	#pointed(person: number, at: Point | undefined): void {
 		const points = new Map(this.#points);
-		if (at === undefined) points.delete(seat);
-		else points.set(seat, at);
+		if (at === undefined) points.delete(person);
+		else points.set(person, at);
 		this.#points = points;
 		for (const changed of this.#pointers) changed();
 	}
 
 	#droppedFor(dropped: NonNullable<ScreenState["dropped"]>): void {
+		// What was held came up there.
+		if (dropped.why === "expired" || dropped.why === "computer") this.#hold(letGo());
 		clearTimeout(this.#dropped);
 		this.#change({ dropped });
 		this.#dropped = setTimeout(() => {
@@ -337,9 +353,11 @@ export class ScreenSession {
 		}
 	}
 
-	/** Ends the pictures and takes the last one off the page. */
+	/** Ends the pictures and takes the last one off the page, and the others' pointers with it: they were in that one. */
 	#blank(): void {
 		this.#end();
+		this.#hold(letGo());
+		this.#points = new Map();
 		this.#canvas.width = 0;
 		const { size: _gone, ...state } = this.#state;
 		this.#state = state;

@@ -80,6 +80,7 @@ private func needSamePlace(_ target: Target) throws {
 /// Scrolls by `dx` and `dy` points, down and right positive, in steps as a trackpad sends them.
 func sendScroll(_ point: CGPoint, _ target: Target, dx: Double, dy: Double) throws {
 	try goOn(target)
+	try needSamePlace(target)
 	sendMouse(.mouseMoved, point, target)
 	usleep(20_000)
 	let steps = max(1, Int((max(abs(dx), abs(dy)) / 80).rounded(.up)))

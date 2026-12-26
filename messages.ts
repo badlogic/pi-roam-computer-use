@@ -52,7 +52,12 @@ export const messages = computerPlugin.messages({
 		controlsToo: (name: string) => `${name} (controls it)`,
 		droppedHolds: (name: string) => `${name} is dragging or holding a key, so what you just did was left out.`,
 		droppedTypes: (name: string) => `${name} is typing, so what you just did was left out.`,
-		droppedComputer: "Someone at the computer is using it. It is yours again a second after they stop.",
+		droppedComputer: (_name: string) =>
+			"Someone at the computer is using it, so what you just did was left out. It is yours again a second after they stop.",
+		droppedBefore: (_name: string) =>
+			"What you did before this was left out, so your typing was too: it would land in the wrong place. Click there again.",
+		droppedExpired: (_name: string) => "What you held came up: nothing was heard of it for a while.",
+		droppedLong: (_name: string) => "That text is too long to type at once, so none of it was. Paste it in parts.",
 		screenLocked: "The screen is locked. Someone at the computer has to unlock it.",
 		stopped: (why: string) => `The picture stopped: ${why}`,
 		again: "Try again",
@@ -132,7 +137,14 @@ export const messages = computerPlugin.messages({
 		controlsToo: (name: string) => `${name} (steuert)`,
 		droppedHolds: (name: string) => `${name} zieht etwas oder hält eine Taste, deshalb kam das eben nicht an.`,
 		droppedTypes: (name: string) => `${name} tippt gerade, deshalb kam das eben nicht an.`,
-		droppedComputer: "Jemand am Computer benutzt ihn gerade. Eine Sekunde danach gehört er wieder dir.",
+		droppedComputer: (_name: string) =>
+			"Jemand am Computer benutzt ihn gerade, deshalb kam das eben nicht an. Eine Sekunde danach gehört er wieder dir.",
+		droppedBefore: (_name: string) =>
+			"Was du davor getan hast, kam nicht an, deshalb auch dein Tippen nicht: es würde an der falschen Stelle landen. Klicke nochmal dorthin.",
+		droppedExpired: (_name: string) =>
+			"Was du gehalten hast, wurde losgelassen: es kam eine Weile nichts mehr davon.",
+		droppedLong: (_name: string) =>
+			"Der Text ist zu lang für einmal, deshalb kam nichts davon an. Füge ihn in Teilen ein.",
 		screenLocked: "Der Bildschirm ist gesperrt. Jemand am Computer muss ihn entsperren.",
 		stopped: (why: string) => `Das Bild hat aufgehört: ${why}`,
 		again: "Nochmal versuchen",

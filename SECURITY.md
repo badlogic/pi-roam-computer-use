@@ -17,6 +17,8 @@ someone can do that they should not, how, and with which version of the plugin a
 - **The person at the computer wins.** Agents are refused the app in front, and everything while the screen is locked; an
   action under way stops when either comes. Ending the recording in macOS's own menu ends every view and its control, and
   none starts again by itself.
+- **The driver sees that Mac's own mouse and keys only to stay out of their way**, from the first time someone controls the
+  screen until it ends. It uses when an event came and whether it is its own; what was typed is neither kept nor sent.
 
 A way around one of these is a vulnerability.
 

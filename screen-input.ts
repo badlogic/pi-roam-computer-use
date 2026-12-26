@@ -65,32 +65,23 @@ export function pressKey(usage: number, down: boolean, modifiers: number): Uint8
 	});
 }
 
-/** The most bytes of text in one record. */
-const TEXT_MAX = 16_000;
+/**
+ * The longest text at once, in bytes: one record, so that nothing of someone else's comes in between. The computer takes
+ * seconds to type it, and the others wait meanwhile.
+ */
+const TEXT_MAX = 20_000;
 
-/** Types `text`, in as many records as it takes, no character split. */
-export function typeText(text: string): Uint8Array<ArrayBuffer>[] {
-	const records: Uint8Array<ArrayBuffer>[] = [];
-	const encoder = new TextEncoder();
-	let part = "";
-	const flush = () => {
-		if (part === "") return;
-		const bytes = encoder.encode(part);
-		const body = record(3 + bytes.length, (view) => {
-			view.setUint8(0, 5);
-			view.setUint16(1, bytes.length, true);
-		});
-		body.set(bytes, 3);
-		records.push(body);
-		part = "";
-	};
-	for (const character of text.replaceAll("\r\n", "\n")) {
-		part += character;
-		// A character is at most four bytes.
-		if (part.length * 4 >= TEXT_MAX) flush();
-	}
-	flush();
-	return records;
+/** Types `text` in one piece; none for no text; "too long" for more than fits, of which nothing is typed. */
+export function typeText(text: string): Uint8Array<ArrayBuffer> | "too long" | undefined {
+	const bytes = new TextEncoder().encode(text.replaceAll("\r\n", "\n"));
+	if (bytes.length === 0) return undefined;
+	if (bytes.length > TEXT_MAX) return "too long";
+	const body = record(3 + bytes.length, (view) => {
+		view.setUint8(0, 5);
+		view.setUint16(1, bytes.length, true);
+	});
+	body.set(bytes, 3);
+	return body;
 }
 
 /** One character with modifiers: the computer finds its key on its own keyboard's layout. */
