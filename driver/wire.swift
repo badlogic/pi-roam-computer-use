@@ -167,13 +167,6 @@ final class Output {
 		changed.unlock()
 	}
 
-	/// Whether a picture of stream `id` still waits or is on its way.
-	func holds(_ id: UInt32) -> Bool {
-		changed.lock()
-		defer { changed.unlock() }
-		return waiting.contains { $0.id == id && [.video, .still].contains($0.kind) }
-	}
-
 	/// The next piece: only the first message of each lane may go.
 	private func next() -> (Kind, UInt32, Data, Bool) {
 		changed.lock()

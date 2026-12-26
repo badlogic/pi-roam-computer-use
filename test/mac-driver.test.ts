@@ -221,10 +221,13 @@ describe("the macOS driver", { skip }, () => {
 		assert.deepEqual([driver.pictures, driver.posted.length], seen);
 		await rm(locked);
 		await until(() => driver.events.some((event) => event.locked === false), "the news of it");
-		await until(() => driver.pictures > seen[0]!, "the picture again");
+		// That view stays over, whatever is asked of it; another one shows the screen.
+		driver.drawn(id);
 		driver.send(KIND.input, id, moveTo({ x: 0.1, y: 0.1 }));
-		await rest(100);
-		assert.equal(driver.posted.length, seen[1]);
+		await rest(400);
+		assert.deepEqual([driver.pictures, driver.posted.length], seen);
+		driver.drawn(await driver.view());
+		await until(() => driver.pictures > seen[0]!, "a picture of the next view");
 		return undefined;
 	});
 
@@ -320,15 +323,32 @@ describe("the macOS driver", { skip }, () => {
 			}
 		});
 
-		it("types nothing into the next field when the focus moves on by itself", async (t) => {
+		it("stops when the focus moves on by itself: no more than what was on its way reaches the next field", async (t) => {
 			if (!may.accessibility) return t.skip("no Accessibility here");
 			start();
 			const { fields } = await driver.ask({ do: "type", app, label: "Short", text: "y".repeat(200) });
 			assert.equal(fields.code, "no_focus", JSON.stringify(fields));
 			await rest(200);
 			assert.equal(await holds("Short"), "yyyyy");
-			// It is looked every 50 ms: what falls between is all there may be.
-			assert.ok((await holds("Next")).length < 12, await holds("Next"));
+			// Before each key it is looked who has the focus, but an app takes a key a moment after it was sent.
+			assert.ok((await holds("Next")).length <= 2, await holds("Next"));
+		});
+
+		it("tells nothing of what it read once the screen is locked, in a refusal neither", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			const press = { do: "press", app, role: "TextArea" };
+			assert.equal(((await driver.ask(press)).fields.candidates as unknown[]).length, 3);
+			// Locked at some moment of the search: whatever is answered then says nothing of the fields.
+			for (let ms = 0; ms < 30; ms += 3) {
+				const id = driver.tell(press);
+				await rest(ms);
+				await writeFile(locked, "");
+				const { fields } = await driver.answer(id);
+				if (fields.code !== "ambiguous") assert.deepEqual([fields.code, fields.candidates], ["locked", undefined]);
+				await rm(locked);
+			}
+			return undefined;
 		});
 
 		it("takes an item of a native menu, and leaves none open and the keyboard where it was", async (t) => {

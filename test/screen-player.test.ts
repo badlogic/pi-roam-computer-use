@@ -68,13 +68,6 @@ it("draws no still that is older than what it remembers of the video", async () 
 		assert.deepEqual([drawn, flags.at(-1)], [[], 2]);
 		await player.still(picture(3, 20_200, [0, 0, 10, 10]));
 		assert.deepEqual([drawn, flags.at(-1)], [["still"], 0]);
-		// Cleared, nothing but a key frame is drawn.
-		player.clear();
-		drawn.length = 0;
-		player.video(picture(203, 20_300, [0, 0, 10, 10]));
-		assert.deepEqual([drawn, canvas.width], [[], 0]);
-		player.video(picture(204, 20_400, [0, 0, 100, 100], true));
-		assert.deepEqual(drawn, ["video"]);
 	} finally {
 		Object.assign(globalThis, before);
 	}

@@ -58,8 +58,6 @@ export class ScreenPlayer {
 	/** A still was left out though nothing says that newer video drew over it: the driver sends all of it sharp again. */
 	#asksSharp = false;
 	#shown = { width: 0, height: 0 };
-	/** Rises when everything is taken off the canvas: a still being read then is not drawn any more. */
-	#round = 0;
 	#closed = false;
 
 	constructor(
@@ -97,9 +95,8 @@ export class ScreenPlayer {
 	/** Takes still message `body`. */
 	async still(body: Uint8Array<ArrayBuffer>): Promise<void> {
 		const picture = parsePicture(body);
-		const round = this.#round;
 		const bitmap = await createImageBitmap(new Blob([picture.data], { type: "image/png" })).catch(() => undefined);
-		if (this.#closed || round !== this.#round) return bitmap?.close();
+		if (this.#closed) return bitmap?.close();
 		const [place] = picture.places;
 		// Older than everything remembered: whether something was drawn over it can't be said any more.
 		const unknown = this.#drawn.length === REMEMBERED && this.#drawn[0]!.captured > picture.captured;
@@ -121,14 +118,6 @@ export class ScreenPlayer {
 		if (this.#shown.width === width && this.#shown.height === height) return;
 		this.#shown = { width, height };
 		this.#tell();
-	}
-
-	/** Takes everything off the canvas, also what is still being decoded: the next key frame starts it again. */
-	clear(): void {
-		this.#forget();
-		this.#round++;
-		this.#drawn = [];
-		this.#canvas.width = 0;
 	}
 
 	/** Ends it. */

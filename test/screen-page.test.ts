@@ -277,7 +277,9 @@ it("shows nothing more once someone at the computer stopped it, until the person
 	assert.deepEqual(await inputs(), before);
 	await b.click("[data-screen-note] button");
 	await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
-	await until(async () => (await log()).filter((line) => line.startsWith("drawn 6 4")).length > 1, "all of it drawn");
+	// Of the second view: the first one said it more than once.
+	const second = async () => (await log()).slice((await log()).findLastIndex((line) => line.startsWith("view ")));
+	await until(async () => (await second()).some((line) => line.startsWith("drawn 6 4")), "all of it drawn");
 	await near(440, 240, [255, 255, 0]);
 	assert.deepEqual([await views(), b.errors], [2, []]);
 });
@@ -295,7 +297,8 @@ it("takes the picture and the control away when the screen is locked, and shows 
 	await b.wait(`document.querySelector("[data-screen] canvas").width === 640`);
 	await b.wait(`document.querySelector("[data-screen-note]") === null`);
 	await watching();
-	assert.deepEqual([await views(), b.errors], [1, []]);
+	// Another view, not the old one going on.
+	assert.deepEqual([await views(), b.errors], [2, []]);
 });
 
 it("shows nothing of a picture that was still coming when the screen was locked", BROWSER, async () => {
@@ -316,6 +319,52 @@ it("shows nothing of a picture that was still coming when the screen was locked"
 	assert.equal(await b.evaluate(`document.querySelector("[data-screen] canvas").width`), 0);
 	assert.match(await b.text("[data-screen-note]"), /locked/);
 });
+
+it("draws no picture of the display before, however late it comes, and says nothing of it", BROWSER, async () => {
+	process.env.STAND_IN_MUTE = join(folder, "mute");
+	process.env.STAND_IN_DISPLAYS = "2";
+	try {
+		await openScreen(DESKTOP);
+		const b = page.browser;
+		// The page's own socket, with what came over it kept: to bring it again.
+		await b.call("Page.addScriptToEvaluateOnNewDocument", {
+			source: `window.kept = []; const Real = WebSocket; window.WebSocket = class extends Real {
+				constructor(...given) { super(...given); if (String(given[0]).includes("mac-cu")) { window.link = this; this.addEventListener("message", ({ data }) => window.kept.push(data)); } }
+			};`,
+		});
+		await b.evaluate("location.reload()");
+		await b.wait(`window.kept !== undefined && document.querySelector("[data-screen-machine] button") !== null`);
+		await showScreen();
+		await takeControl();
+		const count = await b.evaluate<number>("window.kept.length");
+		await writeFile(join(folder, "mute"), "");
+		await pickDisplay();
+		await until(async () => (await views()) === 2, "the other display asked for");
+		await blank();
+		const before = (await log()).length;
+		await b.evaluate(
+			`for (const data of window.kept.slice(0, ${count})) if ([7, 8].includes(new Uint8Array(data)[4])) window.link.onmessage({ data })`,
+		);
+		await b.evaluate(
+			`document.querySelector("[data-screen-stage]").dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 50, clientX: 400, clientY: 300 }))`,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.equal(await b.evaluate(`document.querySelector("[data-screen] canvas").width`), 0);
+		const after = (await log())
+			.slice(before)
+			.filter((line) => line.startsWith("input 03") || /^drawn [1-9]/.test(line));
+		assert.deepEqual(after, []);
+	} finally {
+		delete process.env.STAND_IN_MUTE;
+		delete process.env.STAND_IN_DISPLAYS;
+	}
+});
+
+/** Chooses the second display. */
+const pickDisplay = () =>
+	page.browser.evaluate(
+		`{ const e = document.querySelector("[data-screen] select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "2"); e.dispatchEvent(new Event("change", { bubbles: true })); }`,
+	);
 
 /** Says to the page that it is hidden, or seen again. */
 const hide = (hidden: boolean) =>
@@ -349,9 +398,7 @@ it("shows nothing of one display while another is asked for, and takes no click 
 		await takeControl();
 		const b = page.browser;
 		await writeFile(join(folder, "slow"), "");
-		await b.evaluate(
-			`{ const e = document.querySelector("[data-screen] select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "2"); e.dispatchEvent(new Event("change", { bubbles: true })); }`,
-		);
+		await pickDisplay();
 		await blank();
 		await until(async () => (await log()).includes("slow view"), "the other display asked for");
 		const before = await inputs();

@@ -116,9 +116,13 @@ until then, and what it sends is dropped. Given back they are gone at once: what
 done yet is dropped. It fails with `not_permitted` or `locked`.
 
 Events: `{ stopped: why, byPerson? }`: the stream is over. `byPerson`: someone at the computer ended it, which ends every
-stream, and nobody asks again by itself. `{ locked }`: the screen was locked or unlocked. A locked screen is not captured,
-nothing of it is sent any more, and the control is gone; unlocked, the pictures come again from a key frame. `{ controls:
-false }`: the driver took the control away for another reason.
+stream, and nobody asks again by itself. `{ locked: true }`: the screen was locked, and the stream is over but for one thing:
+nothing is captured or sent any more, the control is gone, and it says `{ locked: false }` once the screen is unlocked. The
+viewer then asks for another. `{ controls: false }`: the driver took the control away for another reason.
+
+A stream's id is on every picture, on the feedback and on the input. The plugin gives each view of a page a number of its
+own in its place, from the page's asking for it to its end: a display changed or a screen unlocked is another view. What
+carries another number is dropped on both sides, and input counts only once a picture of its view was drawn.
 
 **Video and stills** start with a header, then the picture:
 

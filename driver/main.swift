@@ -102,6 +102,15 @@ private func atOnce(_ id: UInt32, _ request: Request) -> Bool {
 	return true
 }
 
+/// `failure` as it is told: of a screen locked meanwhile nothing it showed, candidates and their values neither, only how
+/// far the request came.
+private func told(_ failure: Failure, _ body: Data) -> Failure {
+	let verb = (try? JSONDecoder().decode(Request.self, from: body))?.do ?? ""
+	guard !answersLocked.contains(verb), failure.code != "bad_request", screenLocked() else { return failure }
+	let locked = lockedMeanwhile()
+	return Failure(locked.code, locked.message, failure.more.filter { $0.key == "typed" })
+}
+
 /// Runs requests in their order.
 let work = DispatchQueue(label: "requests", qos: .userInitiated)
 
@@ -117,7 +126,7 @@ func reply(_ id: UInt32, _ body: Data) {
 		if let bytes = answer.bytes { output.send(.bytes, id, bytes) }
 		output.send(.answer, id, answer.fields)
 	} catch let failure as Failure {
-		output.send(.failure, id, failure.fields)
+		output.send(.failure, id, told(failure, body).fields)
 	} catch {
 		output.send(.failure, id, ["code": "bad_request", "message": "\(error)"])
 	}

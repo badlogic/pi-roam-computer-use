@@ -43,8 +43,20 @@ const HIDDEN_MS = 3000;
 /** Pictures that end twice within this time are not asked for again without the person. */
 const AGAIN_MS = 30_000;
 
-/** A picture that came before the answer naming its codec. */
-type Early = { readonly kind: "video" | "still"; readonly body: Uint8Array<ArrayBuffer> };
+/** A picture and the view it is of. */
+type Coming = { readonly view: number; readonly kind: "video" | "still"; readonly body: Uint8Array<ArrayBuffer> };
+
+/**
+ * The view of the screen on this page. The server numbers each, and the number is on every picture, on what was drawn and
+ * on all input: what is of another view is dropped, on both sides. A display changed, a screen unlocked or a tab seen again
+ * is a new view. While one is asked for, what comes waits for the answer that says its number.
+ */
+type View =
+	| { readonly kind: "none" }
+	| { readonly kind: "asked"; readonly early: Coming[] }
+	| { readonly kind: "shown"; readonly number: number; readonly player: ScreenPlayer };
+
+const NO_VIEW: View = { kind: "none" };
 
 /** One open screen, from `start` until `stop`. */
 export class ScreenSession {
@@ -54,8 +66,7 @@ export class ScreenSession {
 	readonly #onChange: (state: ScreenState) => void;
 	readonly #link: ScreenLink;
 	#state = OPENING;
-	#player: ScreenPlayer | undefined;
-	#early: Early[] = [];
+	#view = NO_VIEW;
 	#hidden: ReturnType<typeof setTimeout> | undefined;
 	#askedAgain = 0;
 	/** Someone at the computer stopped the pictures: only the person here asks for them again. */
@@ -80,9 +91,10 @@ export class ScreenSession {
 				if (link === "open") this.#seen();
 				else this.#blank();
 			},
-			onVideo: (body) => this.#take({ kind: "video", body }),
-			onStill: (body) => this.#take({ kind: "still", body }),
-			onEvent: ({ stopped, byPerson, locked, controls }) => {
+			onVideo: (view, body) => this.#take({ view, kind: "video", body }),
+			onStill: (view, body) => this.#take({ view, kind: "still", body }),
+			onEvent: (view, { stopped, byPerson, locked, controls }) => {
+				if (this.#view.kind === "shown" && view !== 0 && view !== this.#view.number) return;
 				if (locked === true || controls === false) this.#change({ controls: false });
 				if (locked !== undefined) this.#lock(locked);
 				if (stopped !== undefined) this.#stopped(stopped, byPerson === true);
@@ -113,6 +125,7 @@ export class ScreenSession {
 		const { problem: _solved, ...state } = this.#state;
 		this.#state = state;
 		this.#change(display === undefined ? {} : { display });
+		this.#view = { kind: "asked", early: [] };
 		const codecs = await decodableCodecs();
 		if (codecs.size === 0) return this.#change({ problem: { code: "no_codecs", message: "" } });
 		try {
@@ -124,7 +137,7 @@ export class ScreenSession {
 				...which,
 			});
 			if (turn !== this.#turn) return;
-			this.#play(codecs.get(answer.codec as Codec)!);
+			this.#play(Number(answer.view), codecs.get(answer.codec as Codec)!);
 			this.#change({ displays: answer.displays as Display[] });
 		} catch (error) {
 			// A lost connection says so itself.
@@ -151,13 +164,14 @@ export class ScreenSession {
 
 	/** Sends what the person did, while they control the screen and see it: before its first picture they aim at nothing. */
 	input(record: Uint8Array): void {
-		if (this.#state.controls && this.#state.size !== undefined) this.#link.send(KIND.input, record);
+		if (!this.#state.controls || this.#state.size === undefined || this.#view.kind !== "shown") return;
+		this.#link.send(KIND.input, record, this.#view.number);
 	}
 
 	/** The picture shows larger or smaller now. */
 	resized(): void {
 		const { width, height } = this.#shown();
-		this.#player?.show(width, height);
+		if (this.#view.kind === "shown") this.#view.player.show(width, height);
 	}
 
 	/** The pictures ended: asked for again by itself, but not twice in a row nor when someone at the computer ended them. */
@@ -181,46 +195,50 @@ export class ScreenSession {
 		}, 500);
 	}
 
-	/** The computer's screen was locked, or unlocked: then its pictures come by themselves. */
+	/** The computer's screen was locked: its view is over. Unlocked, another one is asked for. */
 	#lock(locked: boolean): void {
-		if (locked) {
-			this.#player?.clear();
-			this.#early = [];
-		}
+		if (locked) this.#blank();
 		this.#change({ locked });
+		if (!locked) this.#seen();
 	}
 
 	/** The page is seen, or the link is there: the pictures are asked for where that is still to do. */
 	readonly #seen = (): void => {
 		clearTimeout(this.#hidden);
 		if (!document.hidden) {
-			const wanted = this.#player === undefined && !this.#stoppedThere;
-			if (wanted && this.#state.link === "open") void this.view();
+			const { link, locked } = this.#state;
+			const wanted = this.#view.kind === "none" && !this.#stoppedThere && !locked;
+			if (wanted && link === "open") void this.view();
 			return;
 		}
 		this.#hidden = setTimeout(() => {
 			this.#blank();
-			this.#change({ controls: false });
+			// Nobody tells a page without a view when the screen is unlocked: it asks once it is seen again.
+			this.#change({ controls: false, locked: false });
 			void this.#link.ask({ do: "unview" }).catch(() => {});
 		}, HIDDEN_MS);
 	};
 
-	#play(config: VideoDecoderConfig): void {
-		this.#player = new ScreenPlayer(
+	/** Shows view `number`, and what came of it before its answer. */
+	#play(number: number, config: VideoDecoderConfig): void {
+		const early = this.#view.kind === "asked" ? this.#view.early : [];
+		const player = new ScreenPlayer(
 			this.#canvas,
 			config,
-			(feedback) => this.#link.send(KIND.feedback, feedback),
+			(feedback) => this.#link.send(KIND.feedback, feedback, number),
 			(size) => this.#change({ size }),
 		);
+		this.#view = { kind: "shown", number, player };
+		this.#link.shows(number);
 		this.resized();
-		for (const picture of this.#early.splice(0)) this.#take(picture);
+		for (const picture of early) this.#take(picture);
 	}
 
-	#take(picture: Early): void {
-		// The rest of one that was on its way when the screen was locked.
-		if (this.#state.locked) return;
-		if (this.#player === undefined) this.#early.push(picture);
-		else void this.#player[picture.kind](picture.body);
+	#take(picture: Coming): void {
+		if (this.#view.kind === "asked") this.#view.early.push(picture);
+		else if (this.#view.kind === "shown" && picture.view === this.#view.number) {
+			void this.#view.player[picture.kind](picture.body);
+		}
 	}
 
 	/** Ends the pictures and takes the last one off the page. */
@@ -234,9 +252,8 @@ export class ScreenSession {
 
 	#end(): void {
 		this.#turn++;
-		this.#player?.close();
-		this.#player = undefined;
-		this.#early = [];
+		if (this.#view.kind === "shown") this.#view.player.close();
+		this.#view = NO_VIEW;
 	}
 
 	#change(part: Partial<ScreenState>): void {

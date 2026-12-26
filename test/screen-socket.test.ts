@@ -108,9 +108,10 @@ async function page(who: { readonly person: PersonId; readonly name: string }) {
 	socket.binaryType = "arraybuffer";
 	const events: Record<string, unknown>[] = [];
 	const answers = new Map<number, Record<string, unknown>>();
-	const page = { signIn: signIn as SignInId, socket, events, pictures: 0, code: 0, ask, input, view, drawn };
+	const state = { pictures: 0, code: 0, view: 0 };
+	const page = { signIn: signIn as SignInId, socket, events, state, ask, input, view, drawn };
 	const decoder = new Decoder(({ kind, id, body }) => {
-		if (kind === KIND.video || kind === KIND.still) page.pictures++;
+		if (kind === KIND.video || kind === KIND.still) state.pictures++;
 		else {
 			const fields = JSON.parse(new TextDecoder().decode(body));
 			if (kind === KIND.event) events.push(fields);
@@ -119,7 +120,7 @@ async function page(who: { readonly person: PersonId; readonly name: string }) {
 	});
 	socket.onmessage = ({ data }) => decoder.push(new Uint8Array(data));
 	socket.onclose = ({ code }) => {
-		page.code = code;
+		state.code = code;
 	};
 	let last = 0;
 	const text = (value: object) => new TextEncoder().encode(JSON.stringify(value));
@@ -130,19 +131,20 @@ async function page(who: { readonly person: PersonId; readonly name: string }) {
 		return answers.get(id)!;
 	}
 	/** Sends input whatever it was told: a page of someone who does not care what they may. */
-	function input(x: number): void {
-		socket.send(encode(KIND.input, 0, moveTo({ x, y: 0 })));
+	function input(x: number, view = state.view): void {
+		socket.send(encode(KIND.input, view, moveTo({ x, y: 0 })));
 	}
 	/** Asks for the pictures and says that the first is drawn, unless it is not. */
 	async function view(isDrawn = true): Promise<void> {
 		const answer = await ask({ do: "view", codecs: ["h264"], width: 640, height: 360 });
 		assert.equal(answer.codec, "h264", JSON.stringify(answer));
+		state.view = Number(answer.view);
 		if (isDrawn) drawn(1);
 	}
 	/** Says which video picture was drawn last. */
-	function drawn(video: number): void {
+	function drawn(video: number, view = state.view): void {
 		const feedback = { video, still: 0, needsKey: false, needsSharp: false, width: 640, height: 360 };
-		socket.send(encode(KIND.feedback, 0, encodeFeedback(feedback)));
+		socket.send(encode(KIND.feedback, view, encodeFeedback(feedback)));
 	}
 	await until(() => socket.readyState !== WebSocket.CONNECTING, "the socket");
 	return page;
@@ -157,11 +159,11 @@ async function nothingAfterTheEnd(opened: Page, end: () => Promise<unknown>, cod
 	try {
 		await until(async () => (await inputs()).length > 3, "input");
 		await end();
-		await until(() => opened.code !== 0, "the close");
+		await until(() => opened.state.code !== 0, "the close");
 	} finally {
 		clearInterval(sending);
 	}
-	assert.equal(opened.code, code);
+	assert.equal(opened.state.code, code);
 	await until(async () => (await log()).includes("unview"), "the stream's end");
 	assert.deepEqual((await inputs()).at(-1), "07");
 }
@@ -170,12 +172,12 @@ describe("a role of the screen's own", () => {
 	it("lets someone watch, who then can't control it whatever their page sends", async () => {
 		const who = await ann();
 		const refused = await page(who);
-		await until(() => refused.code !== 0, "the refusal");
-		assert.equal(refused.code, 4403);
+		await until(() => refused.state.code !== 0, "the refusal");
+		assert.equal(refused.state.code, 4403);
 		await role(who.person, Watching, true);
 		const watching = await page(who);
 		await watching.view();
-		await until(() => watching.pictures > 5, "the pictures");
+		await until(() => watching.state.pictures > 5, "the pictures");
 		assert.deepEqual(await watching.ask({ do: "control", on: true }), { controls: false, failed: false });
 		watching.input(0.5);
 		await watching.ask({ do: "ping" });
@@ -205,7 +207,7 @@ describe("a role of the screen's own", () => {
 			opened.input(0.5);
 			await opened.ask({ do: "ping" });
 			assert.deepEqual(await inputs(), before);
-			assert.equal(opened.code, 0);
+			assert.equal(opened.state.code, 0);
 		}
 	});
 });
@@ -234,7 +236,7 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 			4403,
 		);
 		await other.ask({ do: "ping" });
-		assert.equal(other.code, 0);
+		assert.equal(other.state.code, 0);
 		const mine = await server.client(await owner(server, context), context);
 		await mine.root(async (ctx) => {
 			const held = withTicks(await ctx.get(ScreenKind.contract, { workspace: pi, thing: screen }), "watch")!;
@@ -256,10 +258,10 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 
 	it("when it sends input in pieces, which would leave the driver everyone shares waiting", async () => {
 		const { opened } = await controlling();
-		const frame = encode(KIND.input, 0, typeText("a")[0]!);
+		const frame = encode(KIND.input, opened.state.view, typeText("a")[0]!);
 		frame[4] = frame[4]! | 0x80;
 		opened.socket.send(frame);
-		await until(() => opened.code !== 0, "the close");
+		await until(() => opened.state.code !== 0, "the close");
 		assert.equal((await inputs()).at(-1), "07");
 	});
 });
@@ -306,26 +308,59 @@ describe("the person at the computer wins:", () => {
 		await writeFile(join(folder, "missing"), "accessibility");
 		const answer = await opened.ask({ do: "control", on: true });
 		assert.deepEqual([answer.failed, answer.code, answer.permission], [true, "not_permitted", "Accessibility"]);
-		assert.equal(opened.code, 0);
+		assert.equal(opened.state.code, 0);
 	});
 });
 
-it("takes no input for a view whose first picture is not drawn yet, the next one's neither", async () => {
-	const opened = await page(await owner(server, context));
-	for (const turn of [1, 2]) {
-		await opened.view(false);
-		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
-		const before = (await inputs()).filter((hex) => hex.startsWith("01")).length;
-		assert.equal(before, turn - 1);
-		opened.input(0.5);
-		opened.drawn(0);
-		opened.input(0.5);
-		await opened.ask({ do: "ping" });
-		assert.equal((await inputs()).filter((hex) => hex.startsWith("01")).length, before);
+describe("a view", () => {
+	const moves = async () => (await inputs()).filter((hex) => hex.startsWith("01")).length;
+
+	it("takes input once a picture of it is drawn, whatever is said of the one before", async () => {
+		const opened = await page(await owner(server, context));
+		let before = 0;
+		for (const _turn of [1, 2]) {
+			const old = opened.state.view;
+			await opened.view(false);
+			assert.notEqual(opened.state.view, old);
+			assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
+			opened.input(0.5);
+			opened.drawn(0);
+			// Drawn late, clicked late: of the display before.
+			opened.drawn(1, old);
+			opened.input(0.5, old);
+			opened.input(0.5);
+			await opened.ask({ do: "ping" });
+			assert.equal(await moves(), before);
+			opened.drawn(1);
+			opened.input(0.5, old);
+			opened.input(0.5);
+			await until(async () => (await moves()) === before + 1, "input");
+			before++;
+		}
+		assert.equal(await moves(), 2);
+	});
+
+	it("is over once the screen is locked: unlocked, only another one shows it and takes input", async () => {
+		const opened = await page(await owner(server, context));
+		await opened.view();
+		await news({ locked: true });
+		await until(() => opened.events.some(({ locked }) => locked === true), "the news of it");
+		await news({ locked: false });
+		await until(() => opened.events.some(({ locked }) => locked === false), "the news of it");
+		assert.equal((await opened.ask({ do: "control", on: true })).controls, false);
 		opened.drawn(1);
 		opened.input(0.5);
-		await until(async () => (await inputs()).at(-1)?.startsWith("01") === true, "input");
-	}
+		await opened.ask({ do: "ping" });
+		assert.equal(await moves(), 0);
+		await opened.view(false);
+		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
+		opened.input(0.5);
+		await opened.ask({ do: "ping" });
+		assert.equal(await moves(), 0);
+		opened.drawn(1);
+		opened.input(0.5);
+		await until(async () => (await moves()) === 1, "input");
+	});
 });
 
 it("takes a view back that never started once its page is gone", async () => {

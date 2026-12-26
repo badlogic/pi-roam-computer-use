@@ -23,14 +23,19 @@ export type LinkState = "connecting" | "open" | "lost" | "forbidden" | "gone";
 /** What the link tells its screen. */
 export type LinkEvents = {
 	onState(state: LinkState): void;
-	onVideo(body: Uint8Array<ArrayBuffer>): void;
-	onStill(body: Uint8Array<ArrayBuffer>): void;
-	onEvent(event: {
-		readonly stopped?: string;
-		readonly byPerson?: boolean;
-		readonly locked?: boolean;
-		readonly controls?: boolean;
-	}): void;
+	/** A picture of view `view`. */
+	onVideo(view: number, body: Uint8Array<ArrayBuffer>): void;
+	onStill(view: number, body: Uint8Array<ArrayBuffer>): void;
+	/** News of view `view`; 0: of whichever is shown. */
+	onEvent(
+		view: number,
+		event: {
+			readonly stopped?: string;
+			readonly byPerson?: boolean;
+			readonly locked?: boolean;
+			readonly controls?: boolean;
+		},
+	): void;
 };
 
 /** Why the computer refused a request: the driver's failure as it is. */
@@ -83,6 +88,7 @@ export class ScreenLink {
 	readonly #waiting = new Map<number, Waiting>();
 	#loop: { stop(): void } | undefined;
 	#socket: WebSocket | undefined;
+	#decoder: Decoder | undefined;
 	#last = 0;
 	/** How it ended for good, once it did. */
 	#final: LinkState | undefined;
@@ -122,11 +128,16 @@ export class ScreenLink {
 		});
 	}
 
-	/** Sends message `kind`; answers whether there was a connection to send it on. */
-	send(kind: number, body: Uint8Array, id = 0): boolean {
+	/** Sends message `kind` of `id`; answers whether there was a connection to send it on. */
+	send(kind: number, body: Uint8Array, id: number): boolean {
 		if (this.#socket?.readyState !== WebSocket.OPEN) return false;
 		this.#socket.send(encode(kind, id, body));
 		return true;
+	}
+
+	/** View `view` is shown from now on: what is unfinished of those before is nobody's. */
+	shows(view: number): void {
+		this.#decoder?.forgetBefore(view);
 	}
 
 	#changed(state: ConnectionState): void {
@@ -164,6 +175,7 @@ export class ScreenLink {
 			socket.onopen = () => {
 				if (abort.signal.aborted) return;
 				this.#socket = socket;
+				this.#decoder = decoder;
 				ping = setInterval(() => void this.ask({ do: "ping" }).catch(() => {}), PING_MS);
 				heard();
 				events.opened();
@@ -214,19 +226,20 @@ export class ScreenLink {
 	/** Leaves the socket: what was asked over it is not answered any more. */
 	#left(): void {
 		this.#socket = undefined;
+		this.#decoder = undefined;
 		for (const { reject } of this.#waiting.values()) reject(new Error("the connection was lost"));
 		this.#waiting.clear();
 	}
 
 	#take({ kind, id, body }: Message): void {
-		if (kind === KIND.video) this.#events.onVideo(body);
-		else if (kind === KIND.still) this.#events.onStill(body);
+		if (kind === KIND.video) this.#events.onVideo(id, body);
+		else if (kind === KIND.still) this.#events.onStill(id, body);
 		else this.#said(kind, id, JSON.parse(new TextDecoder().decode(body)));
 	}
 
 	/** An answer or an event: the server's own JSON. */
 	#said(kind: number, id: number, fields: Record<string, unknown>): void {
-		if (kind === KIND.event) this.#events.onEvent(fields);
+		if (kind === KIND.event) this.#events.onEvent(id, fields);
 		const waiting = this.#waiting.get(id);
 		if (kind === KIND.answer) waiting?.resolve(fields);
 		else if (kind === KIND.failure) waiting?.reject(new Refused(fields));

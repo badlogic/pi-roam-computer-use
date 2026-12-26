@@ -114,6 +114,14 @@ export class Decoder {
 		}
 	}
 
+	/** Forgets what is unfinished of the pictures of views before `view`: their rest may never come. */
+	forgetBefore(view: number): void {
+		for (const key of this.#parts.keys()) {
+			const [kind, id] = key.split(" ").map(Number);
+			if ((kind === KIND.video || kind === KIND.still) && id! < view) this.#parts.delete(key);
+		}
+	}
+
 	#frame(frame: Uint8Array<ArrayBuffer>): void {
 		if (this.#pass(frame)) return;
 		const { kind, id, last } = frameHead(frame);

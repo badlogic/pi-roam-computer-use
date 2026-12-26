@@ -2,7 +2,7 @@
 
 // A driver for tests, on any system: it speaks the real protocol (`docs/protocol.md`) and operates nothing. What it lacks
 // comes from files beside it: `missing` names a permission not granted. Lines a test adds to `STAND_IN_NEWS` go out as
-// events of the view it shows, `half` a picture's first piece and `rest` what is left of it; a view asked while `STAND_IN_SLOW` is there is never answered.
+// events of the view it shows, `half` a picture's first piece and `rest` what is left of it; a view asked while `STAND_IN_SLOW` is there is never answered, one asked while `STAND_IN_MUTE` is gets no picture.
 
 import { randomFillSync } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
@@ -106,8 +106,6 @@ if (news !== undefined) {
 				continue;
 			}
 			send(6, shown, Buffer.from(line));
-			// As the real one: an unlocked screen's pictures come again from a key frame.
-			if (JSON.parse(line).locked === false) for (const { kind, body } of recorded()) send(kind, shown, body);
 		}
 		said = text.length;
 	});
@@ -119,6 +117,7 @@ function view(id, { codecs, width, height }) {
 	const displays = [DISPLAY];
 	if (process.env.STAND_IN_DISPLAYS === "2") displays.push({ ...DISPLAY, display: 2, name: "Studio", main: false });
 	send(3, id, json({ codec: "h264", width: 640, height: 360, displays }));
+	if (process.env.STAND_IN_MUTE !== undefined && existsSync(process.env.STAND_IN_MUTE)) return;
 	for (const { kind, body } of recorded()) send(kind, id, body);
 }
 

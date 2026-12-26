@@ -3,8 +3,8 @@
 // the same rectangles follow as lossless stills, as video smears small coloured text. A viewer that falls behind gets no
 // more until it caught up, then the newest picture: nothing piles up. macOS shows its own sign while it captures.
 //
-// The person at the Mac wins: stopping the capture in macOS's own menu ends every view for good, and a locked screen is
-// neither captured nor controlled until it is unlocked.
+// The person at the Mac wins: stopping the capture in macOS's own menu ends every view for good, and so does locking the
+// screen; a viewer asks for another once it is unlocked.
 import Cocoa
 import ScreenCaptureKit
 import VideoToolbox
@@ -196,8 +196,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var rate = startRate
 	private var fastest: TimeInterval = 1
 	private var rateChanged = Date()
-	/// Since when the screen has not been locked any more: nothing is shown until that has held for a moment.
+	/// The screen was locked: the view shows nothing any more, and only says when it is unlocked.
 	private var locked = false
+	/// Since when it is not locked any more: said once that has held for a moment.
 	private var unlockedAt: Date?
 	/// Rises when what was captured before may no longer be sent: pictures still being encoded are dropped.
 	private var round = 0
@@ -298,7 +299,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 	}
 
-	/// Looks whether the screen is locked, and shows it again once it has been unlocked for a moment.
+	/// Looks whether the screen is locked, and says so once it has been unlocked for a moment.
 	private func lookAtLock() {
 		if screenLocked() { return locks() }
 		guard locked else { return }
@@ -306,11 +307,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			unlockedAt = Date()
 			return
 		}
-		// The rest of a picture from before goes first: after the news of it, it would be shown.
-		guard Date().timeIntervalSince(since) > 0.5, !output.holds(id) else { return }
-		locked = false
+		guard Date().timeIntervalSince(since) > 0.5 else { return }
 		output.send(.event, id, ["locked": false])
-		DispatchQueue.global(qos: .userInitiated).async { [self] in captureAgain("the screen was unlocked, but macOS gives no picture") }
+		timer?.cancel()
 	}
 
 	/// Takes the size for a viewer of `width` by `height` pixels: an eighth of the full size or more of them.

@@ -255,6 +255,24 @@ const BACKLOG_MAX = 16 << 20;
 /** Record 7 of the input: lets go of every button and key. */
 const LET_GO = Uint8Array.of(7);
 
+/**
+ * One view of a screen: a stream of the driver's, from the page's asking for it until another one, its end or a locked
+ * screen. Its number is on every picture, on what the page says it drew and on all input, so what belongs to another view
+ * counts nowhere, however late it comes.
+ */
+type View = {
+	/** Never used again, in no socket: a driver's own ids begin anew with each driver. */
+	readonly number: number;
+	readonly driver: Driver;
+	readonly id: number;
+	/** Input counts once a picture of it is drawn: before that the person can't have aimed at anything in it. */
+	stands: "waits" | "drawn" | "over";
+	release(): void;
+};
+
+/** The last view's number. */
+let lastView = 0;
+
 /** One page with a screen open. */
 class Viewer {
 	readonly #rooms: Rooms;
@@ -269,10 +287,8 @@ class Viewer {
 		(frame) => this.#fromPage(frame),
 		FROM_PAGE,
 	);
-	/** The stream shown now: its driver and id there. `undefined` while none is. */
-	#stream: { readonly driver: Driver; readonly id: number; release(): void } | undefined;
-	/** The page has drawn a picture of it: before that the person can't have aimed at anything in it. */
-	#isSeen = false;
+	/** The view shown now; `undefined` while none is. */
+	#stream: View | undefined;
 	/** Rises with each view asked and each end, so an answer that comes late starts nothing. */
 	#turn = 0;
 	/** Rises when control is asked for or given back, likewise. */
@@ -362,7 +378,7 @@ class Viewer {
 	async #control(): Promise<boolean> {
 		const turn = ++this.#controlTurn;
 		const stream = this.#stream;
-		if (stream === undefined || this.#now() !== "control") return false;
+		if (stream === undefined || stream.stands === "over" || this.#now() !== "control") return false;
 		await stream.driver.ask({ do: "control", stream: stream.id, on: true }, this.#ctx);
 		// Given back, withdrawn or another view meanwhile.
 		if (turn !== this.#controlTurn || stream !== this.#stream || this.#now() !== "control") return false;
@@ -386,16 +402,17 @@ class Viewer {
 		this.#tell();
 	}
 
-	/** The page's own input and feedback, passed on as they are. */
+	/** The page's own input and feedback, passed on as they are: those of the view shown now. */
 	#fromPage(frame: Uint8Array): boolean {
-		const { kind, last } = frameHead(frame);
+		const { kind, id, last } = frameHead(frame);
 		if (kind !== KIND.input && kind !== KIND.feedback) return false;
 		// Every page shares the driver: none may leave it waiting for the rest of something.
 		if (!last) throw new Error("input in pieces");
 		const stream = this.#stream;
-		if (stream === undefined || this.#closed) return true;
-		if (kind === KIND.feedback && !this.#isSeen) this.#isSeen = hasDrawn(frameBody(frame));
-		if (kind === KIND.input && !(this.#watcher.controls && this.#isSeen && this.#now() === "control")) return true;
+		if (this.#closed || stream?.number !== id || stream.stands === "over") return true;
+		if (kind === KIND.feedback) {
+			if (hasDrawn(frameBody(frame))) stream.stands = "drawn";
+		} else if (!this.#watcher.controls || stream.stands !== "drawn" || this.#now() !== "control") return true;
 		stream.driver.forward(readdressed(frame, stream.id));
 		return true;
 	}
@@ -441,17 +458,17 @@ class Viewer {
 		const driver = await drivers().driver(at.host, at.name, this.#ctx);
 		if (turn !== this.#turn) return;
 		const release = drivers().keep(at.host);
+		const number = ++lastView;
 		const { id: stream, answer } = driver.stream(
 			request,
-			{ onFrame: (frame) => this.#frame(frame), onEnd: (why) => this.#ended(why) },
+			{ onFrame: (frame) => this.#frame(frame, number), onEnd: (why) => this.#ended(why) },
 			this.#ctx,
 		);
-		this.#stream = { driver, id: stream, release };
-		this.#isSeen = false;
+		this.#stream = { number, driver, id: stream, stands: "waits", release };
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
-			this.#answer(KIND.answer, id, fields);
+			this.#answer(KIND.answer, id, { ...fields, view: number });
 		} catch (error) {
 			if (turn === this.#turn) this.#endStream();
 			throw error;
@@ -467,10 +484,12 @@ class Viewer {
 		this.#answer(KIND.event, 0, { controls: false });
 	}
 
-	/** Passes a frame of the driver's on. Its news count here too: a view that is over takes no input. */
-	#frame(frame: Uint8Array): void {
-		if (this.#closed) return;
+	/** Passes a frame of view `number` on under that number. Its news count here too. */
+	#frame(frame: Uint8Array, number: number): void {
+		if (this.#closed || this.#stream?.number !== number) return;
 		if (frameHead(frame).kind === KIND.event) this.#heard(frameBody(frame));
+		else if (this.#stream.stands === "over") return;
+		readdressed(frame, number);
 		if (this.#socket.bufferedAmount > BACKLOG_MAX) this.#socket.terminate();
 		else this.#socket.send(frame, { binary: true });
 	}
@@ -483,6 +502,8 @@ class Viewer {
 			readonly controls?: boolean;
 		};
 		if (news.stopped !== undefined || news.locked === true || news.controls === false) this.#giveBack();
+		// Unlocked, the page asks for another view: this one only says when.
+		if (news.locked === true && this.#stream !== undefined) this.#stream.stands = "over";
 		if (news.stopped !== undefined) this.#endStream();
 	}
 
