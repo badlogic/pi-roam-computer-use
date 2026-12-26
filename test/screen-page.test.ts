@@ -22,6 +22,10 @@ import {
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
 import { type ScreenId, ScreenKind } from "../contract.ts";
+import { encodePoint } from "../own.ts";
+import { encode, KIND } from "../protocol.ts";
+import { press } from "../screen-input.ts";
+import { plainPage } from "./plain-page.ts";
 import { passForMac, pluginCopy } from "./world.ts";
 
 const BROWSER = { timeout: 60_000, skip: process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : false };
@@ -78,7 +82,7 @@ async function showScreen(): Promise<void> {
 	await until(async () => (await log()).some((line) => line.startsWith("drawn 6 4")), "the last picture drawn");
 }
 
-async function until(done: () => Promise<boolean>, what: string): Promise<void> {
+async function until(done: () => boolean | Promise<boolean>, what: string): Promise<void> {
 	const deadline = Date.now() + 20_000;
 	while (!(await done())) {
 		if (Date.now() > deadline) throw new Error(`waited for ${what}; the driver's log: ${(await log()).join(" | ")}`);
@@ -151,7 +155,7 @@ it(
 		await shot("2-controlling");
 
 		await b.click("[data-screen-control]");
-		await until(async () => (await inputs()).at(-1) === "07", "everything let go");
+		await until(async () => (await log()).includes("control off"), "the control given back");
 		assert.deepEqual(b.errors, []);
 	},
 );
@@ -196,7 +200,9 @@ it(
 		await touch("touchStart", ...pair(0, 40));
 		for (const apart of [60, 80, 100, 120]) await touch("touchMove", ...pair(0, apart));
 		await touch("touchEnd");
-		await b.wait(`/scale\\((2|3)/.test(document.querySelector("[data-screen] canvas").style.transform)`);
+		await b.wait(
+			`/scale\\((2|3)/.test(document.querySelector("[data-screen] canvas").parentElement.style.transform)`,
+		);
 		assert.equal(await count("03"), scrolls);
 		await shot("3-phone");
 
@@ -238,6 +244,10 @@ it("stops the driver's pictures and lets everything go when the tab closes", BRO
 	await showScreen();
 	await page.browser.click("[data-screen-control]");
 	await page.browser.wait(`document.querySelector("[data-screen-stage]").dataset.controls === "true"`);
+	await page.browser.evaluate(`document.querySelector("[data-screen-stage] textarea").focus()`);
+	const shift = { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", modifiers: 8 };
+	await page.browser.call("Input.dispatchKeyEvent", shift);
+	await until(async () => (await inputs()).length > 0, "Shift down");
 	await page.browser.open("about:blank");
 	await until(async () => (await log()).includes("unview"), "the stream's end");
 	const last = (await log()).filter((line) => line === "unview" || line === "input 07");
@@ -491,7 +501,7 @@ it("names the permission control lacks over the picture, and goes on watching", 
 	assert.deepEqual([await colour(440, 240).then(([red]) => red! > 200), await inputs(), b.errors], [true, [], []]);
 });
 
-it("shows who controls it, and ends for a person at once when their right goes", BROWSER, async () => {
+it("is not for an Editor without a role, and ends for a person at once when their right goes", BROWSER, async () => {
 	const screen = await openScreen(DESKTOP);
 	await showScreen();
 	await page.browser.click("[data-screen-control]");
@@ -504,18 +514,13 @@ it("shows who controls it, and ends for a person at once when their right goes",
 		assert.equal(held?.granted.has("watch") ?? false, false);
 	}, context);
 	const own = await page.server.client(page.as, context);
-	await own.root(async (ctx) => {
-		const held = withTicks(await ctx.get(ScreenKind.contract, { workspace: pi, thing: screen }), "watch")!;
-		await until(async () => held.watchers.value.some(({ controls }) => controls), "the one who controls it");
-		assert.equal(held.watchers.value.length, 1);
-	}, context);
+	await page.browser.click("[data-screen-control]");
 	// Another machine chosen, or a right gone, ends the socket: here the thing goes.
 	await own.root(async (ctx) => {
 		const place = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;
 		await place.removeThing({ thing: screen }, ctx);
 	}, context);
 	await until(async () => (await log()).includes("unview"), "the stream's end");
-	assert.equal((await inputs()).at(-1), "07");
 });
 
 it("leaves no picture on the page of someone whose sign-in ended", BROWSER, async () => {
@@ -529,4 +534,35 @@ it("leaves no picture on the page of someone whose sign-in ended", BROWSER, asyn
 	}, context);
 	await until(async () => (await log()).includes("unview"), "the stream's end");
 	await page.browser.wait(`(document.querySelector("[data-screen] canvas")?.width ?? 0) === 0`);
+});
+
+it("shows another person's pointer with their name, and tells what they kept from arriving", BROWSER, async () => {
+	const screen = await openScreen(DESKTOP);
+	await showScreen();
+	await takeControl();
+	const b = page.browser;
+	const { server } = page;
+	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const hers = await plainPage({ server, workspace: pi, screen }, { ...page.as, name: "Ann" });
+	await hers.view();
+	assert.equal((await hers.ask({ do: "control", on: true })).controls, true);
+	assert.match(await b.text("[data-screen]"), /Also here: .*controls it/);
+	// The person's own pointer shows again: the one in the picture may be hers.
+	await b.wait(`document.querySelector("[data-screen-stage]").dataset.alone === "false"`);
+	hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 32_768, y: 16_384 })));
+	await b.wait(`document.querySelector("[data-screen-cursor]") !== null`);
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	const [tip, picture] = [await b.box("[data-screen-cursor]"), await b.box("[data-screen] canvas")];
+	assert.ok(Math.abs(tip.x - (picture.x + picture.width / 2)) < 2, `${tip.x}`);
+	assert.ok(Math.abs(tip.y - (picture.y + picture.height / 4)) < 2, `${tip.y}`);
+	hers.does(press(0, true, 1, { x: 0.5, y: 0.5 }));
+	await hers.ask({ do: "ping" });
+	await b.click("[data-screen] canvas");
+	await b.wait(`document.querySelector('[data-screen-dropped="holds"]') !== null`);
+	await shot("5-together");
+	await until(() => hers.state.points.length > 0, "where the person here pointed");
+	hers.socket.close();
+	await b.wait(`document.querySelector("[data-screen-cursor]") === null`);
+	await b.wait(`document.querySelector("[data-screen-stage]").dataset.alone === "true"`);
+	assert.deepEqual(b.errors, []);
 });

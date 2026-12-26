@@ -103,6 +103,26 @@ export const ScreenRequest = union([
 /** What a page asks over the socket (see `ScreenRequest`). */
 export type ScreenRequest = Static<typeof ScreenRequest>;
 
+/** A place in the picture as the protocol counts it: 0 to 65535 each way. */
+export type Point = { readonly x: number; readonly y: number };
+
+/** `point` as its message's body; nowhere: an empty one. */
+export function encodePoint(point: Point | undefined): Uint8Array<ArrayBuffer> {
+	if (point === undefined) return new Uint8Array(0);
+	const body = new Uint8Array(4);
+	const view = new DataView(body.buffer);
+	view.setUint16(0, point.x, true);
+	view.setUint16(2, point.y, true);
+	return body;
+}
+
+/** The point message `body` says; none for an empty one. */
+export function parsePoint(body: Uint8Array): Point | undefined {
+	if (body.length !== 4) return undefined;
+	const view = new DataView(body.buffer, body.byteOffset);
+	return { x: view.getUint16(0, true), y: view.getUint16(2, true) };
+}
+
 /** A display of a computer. */
 export type Display = {
 	readonly display: number;

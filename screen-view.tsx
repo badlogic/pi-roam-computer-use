@@ -19,16 +19,18 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComputerRow } from "./computers-part.tsx";
-import type { ScreenKind, Watcher } from "./contract.ts";
+import type { ScreenKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ComputerChecks } from "./own.ts";
 import styles from "./screen.module.css";
+import { Cursors } from "./screen-cursors.tsx";
 import { ALT, CMD, CTRL, pressKey, SHIFT, typeText } from "./screen-input.ts";
 import { OPENING, type Problem, ScreenSession, type ScreenState } from "./screen-session.ts";
 import { ScreenStage } from "./screen-stage.tsx";
+import type { Person } from "./table.ts";
 
-/** What the view reads of a screen: Watch gives both. */
-export const SCREEN_READ = ["machine", "watchers"] as const;
+/** What the view reads of a screen, with Watch. */
+export const SCREEN_READ = ["machine"] as const;
 
 type Props = ThingViewProps<typeof ScreenKind, typeof SCREEN_READ>;
 
@@ -113,7 +115,7 @@ function OpenScreen({
 	const runOf = useEffectEvent(() => overlap);
 	useEffect(() => {
 		const shown = () => {
-			const box = canvas.current?.parentElement?.getBoundingClientRect();
+			const box = canvas.current?.closest("[data-screen-stage]")?.getBoundingClientRect();
 			const own = canvas.current?.getBoundingClientRect();
 			// At least the pane's own size: before the first picture the canvas has none.
 			const width = Math.max(box?.width ?? 0, own?.width ?? 0) * devicePixelRatio;
@@ -143,7 +145,7 @@ function OpenScreen({
 				<span className={styles.who}>
 					<span className={styles.dot} />
 					{controls ? t("controlling") : t("watchOnly")}
-					<Others watchers={held.data.watchers} />
+					<Others people={state.people} />
 				</span>
 				{displays.length > 1 ? (
 					<select
@@ -180,11 +182,30 @@ function OpenScreen({
 					controls={controls}
 					field={field}
 					held={{ value: keys, clear: () => setKeys(0) }}
+					alone={!state.people.some((person) => person.controls)}
 					input={input}
 					label={t("screenView")}
+					over={(zoom) =>
+						session.current === undefined ? null : (
+							<Cursors
+								onPoints={session.current.onPoints}
+								people={state.people}
+								points={session.current.points}
+								zoom={zoom}
+							/>
+						)
+					}
+					point={(at) => session.current?.point(at)}
 					resized={() => session.current?.resized()}
 					size={state.size}
 				/>
+				{state.dropped === undefined ? null : (
+					<output className={styles.dropped} data-screen-dropped={state.dropped.why}>
+						{state.dropped.why === "computer"
+							? t("droppedComputer")
+							: t(state.dropped.why === "holds" ? "droppedHolds" : "droppedTypes", state.dropped.by)}
+					</output>
+				)}
 				<Notice
 					again={() => void session.current?.view()}
 					controlAgain={async () => {
@@ -203,11 +224,11 @@ function OpenScreen({
 	);
 }
 
-/** Who else has the screen open, those who control it said so. The reader is one of them: shown once more, twice open. */
-function Others({ watchers }: { readonly watchers: readonly Watcher[] }) {
+/** Who else has the computer's screen open, those who control it said so. */
+function Others({ people }: { readonly people: readonly Person[] }) {
 	const { t } = useMessages(messages);
-	if (watchers.length < 2) return null;
-	const names = watchers.map(({ name, controls }) => (controls ? t("controlsToo", name) : name));
+	if (people.length === 0) return null;
+	const names = people.map(({ name, controls }) => (controls ? t("controlsToo", name) : name));
 	return <span data-screen-others=""> · {t("alsoHere", names.join(", "))}</span>;
 }
 

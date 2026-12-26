@@ -11,7 +11,7 @@ import Foundation
 let protocolVersion = 1
 
 /// The driver's version, the tag of its release: a new one for every change of the driver.
-let driverVersion = "driver-v1"
+let driverVersion = "driver-v2"
 
 enum Kind: UInt8 {
 	case hello = 1

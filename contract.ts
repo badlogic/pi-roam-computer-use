@@ -3,7 +3,7 @@
 // them an agent operates every app of that computer's user. And a computer's screen (`badlogic.mac-cu.screen`), for people
 // alone: seen and controlled from the page. Neither gives the other. Data only: every facet imports it.
 
-import { admin, arr, bool, type IdOf, method, nul, obj, PersonId, type Static, str } from "@earendil-works/pi-roam/v1";
+import { admin, type IdOf, method, nul, obj, str } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -39,12 +39,6 @@ export const ComputerToolsKind = computerPlugin.thing("tools", {
 /** A computer use tools thing's id. */
 export type ComputerToolsId = IdOf<typeof ComputerToolsKind>;
 
-/** Someone with a screen open: whether they control it, or only watch. */
-export const Watcher = obj({ person: PersonId, name: str(), controls: bool() });
-
-/** Someone with a screen open (see `Watcher`). */
-export type Watcher = Static<typeof Watcher>;
-
 /** The roles that let someone watch a screen, and control it, without being an Admin: Share offers them on a screen. */
 export const Watching = computerPlugin.role("watching", { label: messages.message("roleWatching") });
 export const Controlling = computerPlugin.role("controlling", { label: messages.message("roleControlling") });
@@ -53,14 +47,14 @@ export const Controlling = computerPlugin.role("controlling", { label: messages.
 export const ScreenView = computerPlugin.view("screen");
 
 /**
- * A computer's screen: which machine (`""`: none chosen yet) and who has it open now. Watch shows it, Control also works
+ * A computer's screen: which machine (`""`: none chosen yet). Watch shows it, Control also works
  * its mouse and keyboard and chooses the machine: an Admin has both, anyone else what a role of the screen's own gives
  * them (`Watching`, `Controlling`). A person also needs Use on the machine. No right is an agent's.
  */
 export const ScreenKind = computerPlugin.thing("screen", {
 	version: 1,
 	make: { atLeast: admin, for: "people" },
-	state: { machine: str(), watchers: arr(Watcher) },
+	state: { machine: str() },
 	methods: {
 		/** Where a browser opens the screen's socket: signed in as the caller for one use, for this screen only. */
 		attach: method(obj({}), obj({ url: str() })),
@@ -71,7 +65,7 @@ export const ScreenKind = computerPlugin.thing("screen", {
 		watch: {
 			label: messages.message("tickWatch"),
 			for: "people",
-			gives: ["machine", "watchers", "attach"],
+			gives: ["machine", "attach"],
 			atLeast: [admin, Watching],
 		},
 		control: {

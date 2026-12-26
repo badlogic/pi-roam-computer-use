@@ -4,10 +4,13 @@
 // stopped the pictures, none is asked for until the person here says so.
 
 import type { MessageData } from "@earendil-works/pi-roam/v1";
-import type { Display } from "./own.ts";
+import { type Display, encodePoint, type Point } from "./own.ts";
 import { KIND } from "./protocol.ts";
+import { along, type Spot } from "./screen-input.ts";
 import { type Attach, type LinkState, Refused, type Run, ScreenLink } from "./screen-link.ts";
 import { type Codec, decodableCodecs, ScreenPlayer } from "./screen-player.ts";
+
+import type { Busy, Person } from "./table.ts";
 
 /** A size in the device's pixels. */
 export type Size = { readonly width: number; readonly height: number };
@@ -26,6 +29,10 @@ export type ScreenState = {
 	readonly problem?: Problem;
 	/** Why the person can't control it though they may: the computer said so. */
 	readonly controlProblem?: Problem;
+	/** Who else has this computer's screen open. */
+	readonly people: readonly Person[];
+	/** What the person just did was dropped, for what someone else was doing. */
+	readonly dropped?: { readonly by: string; readonly why: Busy };
 };
 
 /** What stands in the way, `code` as the driver's. */
@@ -35,13 +42,20 @@ export type Problem = { readonly code: string; readonly message: string; readonl
 const problemOf = ({ code, message, said }: Refused): Problem => ({ code, message, ...(said && { said }) });
 
 /** A screen just opened. */
-export const OPENING: ScreenState = { link: "connecting", controls: false, displays: [], locked: false };
+export const OPENING: ScreenState = { link: "connecting", controls: false, displays: [], locked: false, people: [] };
 
 /** How long a hidden page keeps its pictures: a glance at another tab starts nothing over. */
 const HIDDEN_MS = 3000;
 
 /** Pictures that end twice within this time are not asked for again without the person. */
 const AGAIN_MS = 30_000;
+
+/** How long it stands that something was dropped. */
+const DROPPED_MS = 2500;
+
+/** How often a page says where its person points, at most; and that it is still there while they hold a button. */
+const POINT_MS = 50;
+const HOLDING_MS = 1000;
 
 /** A picture and the view it is of. */
 type Coming = { readonly view: number; readonly kind: "video" | "still"; readonly body: Uint8Array<ArrayBuffer> };
@@ -73,6 +87,15 @@ export class ScreenSession {
 	#stoppedThere = false;
 	/** Rises with each view asked: only the newest gets a player. */
 	#turn = 0;
+	/** Where the others point, by their seat, and who draws it. */
+	#points: ReadonlyMap<number, Point> = new Map();
+	readonly #pointers = new Set<() => void>();
+	/** Where the person points: said last, and to be said. */
+	#pointing: { readonly at: Spot | undefined } | undefined;
+	#pointTimer: ReturnType<typeof setTimeout> | undefined;
+	#dropped: ReturnType<typeof setTimeout> | undefined;
+	/** Runs while they hold a button. */
+	#holding: ReturnType<typeof setInterval> | undefined;
 	/** Rises with each asking for control and each loss of it, likewise. */
 	#controlTurn = 0;
 
@@ -89,11 +112,18 @@ export class ScreenSession {
 			onState: (link) => {
 				this.#change({ link, controls: false, locked: false });
 				if (link === "open") this.#seen();
-				else this.#blank();
+				else {
+					this.#points = new Map();
+					this.#change({ people: [] });
+					this.#blank();
+				}
 			},
 			onVideo: (view, body) => this.#take({ view, kind: "video", body }),
 			onStill: (view, body) => this.#take({ view, kind: "still", body }),
-			onEvent: (view, { stopped, byPerson, locked, controls }) => {
+			onPoint: (seat, at) => this.#pointed(seat, at),
+			onEvent: (view, { stopped, byPerson, locked, controls, people, dropped }) => {
+				if (people !== undefined) this.#change({ people });
+				if (dropped !== undefined) this.#droppedFor(dropped);
 				if (this.#view.kind === "shown" && view !== 0 && view !== this.#view.number) return;
 				if (locked === true || controls === false) this.#change({ controls: false });
 				if (locked !== undefined) this.#lock(locked);
@@ -110,6 +140,9 @@ export class ScreenSession {
 	stop(): void {
 		document.removeEventListener("visibilitychange", this.#seen);
 		clearTimeout(this.#hidden);
+		clearTimeout(this.#pointTimer);
+		clearTimeout(this.#dropped);
+		clearInterval(this.#holding);
 		this.#end();
 		this.#link.stop();
 	}
@@ -171,6 +204,60 @@ export class ScreenSession {
 	input(record: Uint8Array): void {
 		if (!this.#state.controls || this.#state.size === undefined || this.#view.kind !== "shown") return;
 		this.#link.send(KIND.input, record, this.#view.number);
+		// A button held still says nothing: the others would take its person for gone.
+		const [type, , down] = record;
+		if (type !== 2 && type !== 7) return;
+		clearInterval(this.#holding);
+		if (type === 2 && down !== 0) {
+			this.#holding = setInterval(() => void this.#link.ask({ do: "ping" }).catch(() => {}), HOLDING_MS);
+		}
+	}
+
+	/** Tells the others where the person points; nowhere: `undefined`. */
+	point(at: Spot | undefined): void {
+		const waits = this.#pointTimer !== undefined;
+		this.#pointing = { at };
+		if (waits) return;
+		this.#sayPoint();
+	}
+
+	#sayPoint(): void {
+		const { at } = this.#pointing!;
+		this.#pointing = undefined;
+		if (this.#view.kind === "shown") {
+			this.#link.send(KIND.point, encodePoint(at && { x: along(at.x), y: along(at.y) }), this.#view.number);
+		}
+		this.#pointTimer = setTimeout(() => {
+			this.#pointTimer = undefined;
+			if (this.#pointing !== undefined) this.#sayPoint();
+		}, POINT_MS);
+	}
+
+	/** Where the others point now, by their seat: a new map at each change (`onPoints`). */
+	readonly points = (): ReadonlyMap<number, Point> => this.#points;
+
+	/** Calls `changed` whenever `points` is another; answers how to end it. */
+	readonly onPoints = (changed: () => void): (() => void) => {
+		this.#pointers.add(changed);
+		return () => this.#pointers.delete(changed);
+	};
+
+	#pointed(seat: number, at: Point | undefined): void {
+		const points = new Map(this.#points);
+		if (at === undefined) points.delete(seat);
+		else points.set(seat, at);
+		this.#points = points;
+		for (const changed of this.#pointers) changed();
+	}
+
+	#droppedFor(dropped: NonNullable<ScreenState["dropped"]>): void {
+		clearTimeout(this.#dropped);
+		this.#change({ dropped });
+		this.#dropped = setTimeout(() => {
+			const { dropped: _over, ...state } = this.#state;
+			this.#state = state;
+			this.#change({});
+		}, DROPPED_MS);
 	}
 
 	/** The picture shows larger or smaller now. */

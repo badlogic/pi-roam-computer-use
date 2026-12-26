@@ -19,7 +19,9 @@ private enum Input: UInt8 {
 final class Hands {
 	private let area: CGRect
 	private let source = CGEventSource(stateID: .hidSystemState)
-	private let queue = DispatchQueue(label: "input", qos: .userInteractive)
+	/// One for every viewer: the Mac has one pointer and one keyboard, and a text of one never runs into another's.
+	private static let all = DispatchQueue(label: "input", qos: .userInteractive)
+	private var queue: DispatchQueue { Hands.all }
 	private var buttons: Set<UInt8> = []
 	private var keys: Set<CGKeyCode> = []
 	private let releaser = Releaser()
@@ -27,6 +29,7 @@ final class Hands {
 	private var pointer = CGPoint.zero
 	private let gate = NSLock()
 	private var isOpen = false
+	var areOpen: Bool { inGate { isOpen } }
 	/// Rises when everything is let go: what was given before is not done any more.
 	private var round = 0
 	/// Rises with each close: an opening asked before it opens nothing.
@@ -48,6 +51,7 @@ final class Hands {
 			guard tellReleaser() || releaser.start() else {
 				return done(Failure("failed", "the driver could not start the process that lets go of held keys"))
 			}
+			here.listen()
 			// Closed again meanwhile: closed it stays.
 			let opened = inGate { () -> Bool in
 				isOpen = closings == before
@@ -89,7 +93,7 @@ final class Hands {
 	func wait() { queue.sync {} }
 
 	/// Whether what is being done still may be: asked before each event.
-	private var goesOn: Bool { inGate { isOpen && round == doing } && !screenLocked() }
+	private var goesOn: Bool { inGate { isOpen && round == doing } && !here.acts && !screenLocked() }
 
 	private func inGate<T>(_ act: () -> T) -> T {
 		gate.lock()
@@ -246,6 +250,7 @@ final class Hands {
 
 /// Gives `event` to the Mac as its own mouse's or keyboard's.
 func postInput(_ event: CGEvent) {
+	event.setIntegerValueField(.eventSourceUserData, value: ownMark)
 	if let dryRun {
 		dryRun(event)
 	} else {

@@ -1,8 +1,9 @@
-// A computer's screen on the server: the kind (which machine, who has it open), and the socket each open page has. The
+// A computer's screen on the server: the kind (which machine it shows), and the socket each open page has. The
 // socket is a sign-in's: it follows that sign-in, the person's rights on the screen and their Use of the machine for as
 // long as it is open. When one goes it is over in the same moment: nothing goes either way any more, whatever the socket
 // still brings while it closes. The driver's frames pass through as they are; from the page only input and feedback go to
-// the driver, input only while the person controls the screen and may.
+// the driver, input only while the person controls the screen and may. Any number of people see and control a computer at
+// once: whose turn it is with its one pointer and keyboard is in `table.ts`.
 
 import {
 	type Ctx,
@@ -17,10 +18,8 @@ import {
 	type Reference,
 	type SignInId,
 	str,
-	type ThingId,
 	until,
 	WorkspaceId,
-	type Writable,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
@@ -28,35 +27,38 @@ import { Http, type HttpRequest, Things, thingServer, type WebSocketHandle } fro
 import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { type DriversNow, reachFor } from "./computers.ts";
-import { ScreenId, ScreenKind, type Watcher } from "./contract.ts";
+import { ScreenId, ScreenKind } from "./contract.ts";
 import { type Driver, DriverFailure, refusal } from "./driver-process.ts";
 import { messages } from "./messages.ts";
-import { CLOSE_AGAIN, CLOSE_FORBIDDEN, CLOSE_GONE, SCREEN_PATH, ScreenRequest, screenPath } from "./own.ts";
+import {
+	CLOSE_AGAIN,
+	CLOSE_FORBIDDEN,
+	CLOSE_GONE,
+	type Display,
+	encodePoint,
+	type Point,
+	parsePoint,
+	SCREEN_PATH,
+	ScreenRequest,
+	screenPath,
+} from "./own.ts";
 import { hasDrawn } from "./picture.ts";
 import { computerPlugin } from "./plugin.ts";
 import { Decoder, encode, frameBody, frameHead, KIND, type Message, readdressed } from "./protocol.ts";
 import { SaidError } from "./said-error.ts";
 import { SignInLives } from "./sign-in-lives.ts";
+import { type Busy, Company, type Member, type Person, type Seat, Table } from "./table.ts";
 
 /** A screen's machine: none until chosen. */
 const Shown = computerPlugin.thingValue(ScreenKind, "machine", { version: 1, schema: str(), empty: "" });
 
-/** Who has each screen open now, by screen. */
-type Watching = Readonly<Record<ThingId, readonly Watcher[]>>;
-const WatchingNow = computerPlugin.registry<Watching, Watching>("watching", { version: 1 });
-
-const NOBODY: readonly Watcher[] = [];
-
 /** Serves the screens on `host`. */
 export function serveScreens(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void {
-	host.serve(WatchingNow, { compose: ([first]) => first?.value ?? {} });
 	serveKind(host, drivers);
 	contribute(host, computerPlugin.id("screens"), (self) => {
 		const keep = self.registry(MachineConnections);
 		const things = self.get(Things, {});
-		const watching = self.writable<Watching>({});
-		self.contribute(WatchingNow, watching);
-		const rooms: Rooms = { drivers, things, keep: () => keep.value, watching };
+		const rooms: Rooms = { drivers, things, keep: () => keep.value, computers: new Map() };
 		self.contribute(Http, {
 			sockets: {
 				[`${SCREEN_PATH}/:workspace/:screen`]: (socket, request, ctx) => attach(rooms, socket, request, ctx),
@@ -70,13 +72,11 @@ function serveKind(host: FacetHost<PiRoamPrincipal>, drivers: DriversNow): void 
 		values: [Shown],
 		implement: ({ thing, workspace, caller, self }) => {
 			const shown = Shown.at(self, thing);
-			const watching = self.registry(WatchingNow);
 			const things = self.get(Things, {});
 			const keep = self.registry(MachineConnections);
 			const signIns = self.get(SignIns, {});
 			return {
 				machine: () => shown.value,
-				watchers: () => self.derive([watching], ([all]) => [...(all[thing] ?? NOBODY)]),
 				attach: async (_args, ctx) => {
 					// The calling sign-in: one object serves every sign-in of the person.
 					const signedIn = ctx.principal;
@@ -104,8 +104,19 @@ type Rooms = {
 	readonly drivers: DriversNow;
 	readonly things: Reference<typeof Things>;
 	keep(): MachineKeep;
-	readonly watching: Writable<Watching>;
+	/** The computers someone has a screen of open: several screens may show the same. */
+	readonly computers: Map<MachineId, Computer>;
 };
+
+/** Everyone at one computer: who they are, and whose turn it is with its pointer and keyboard. */
+type Computer = { readonly company: Company; readonly table: Table };
+
+/** Computer `machine`, kept while someone is there. */
+function computerOf({ computers }: Rooms, machine: MachineId): Computer {
+	const known = computers.get(machine) ?? { company: new Company(), table: new Table() };
+	computers.set(machine, known);
+	return known;
+}
 
 /** What a socket's person may do now; `unsure` while it is being worked out anew, as at each change of a role. */
 type Right = "none" | "watch" | "control" | "unsure";
@@ -249,11 +260,14 @@ const UNSURE_MS = 500;
 /** How long a page may take to close its end of a socket that is over. */
 const CLOSING_MS = 2000;
 
+/** Record 7 of the input: lets go of every button and key. */
+const LET_GO = Uint8Array.of(7);
+
 /** What a socket may hold unsent at most: a page that reads none of it is cut off, and opens another. */
 const BACKLOG_MAX = 16 << 20;
 
-/** Record 7 of the input: lets go of every button and key. */
-const LET_GO = Uint8Array.of(7);
+/** What a socket may hold unsent and still be told where others point. */
+const POINTS_MAX = 256 << 10;
 
 /**
  * One view of a screen: a stream of the driver's, from the page's asking for it until another one, its end or a locked
@@ -273,8 +287,8 @@ type View = {
 /** The last view's number. */
 let lastView = 0;
 
-/** One page with a screen open. */
-class Viewer {
+/** One page with a screen open. It is a seat at the computer's table while its person controls it. */
+class Viewer implements Member, Seat {
 	readonly #rooms: Rooms;
 	readonly #socket: WebSocketHandle;
 	readonly #at: { readonly workspace: WorkspaceId; readonly thing: ScreenId };
@@ -282,6 +296,11 @@ class Viewer {
 	readonly #watcher: { readonly person: PersonId; readonly name: string; controls: boolean };
 	readonly #right: () => Right;
 	readonly #ctx: Ctx;
+	readonly #computer: Computer;
+	/** Its number among the people at the computer. */
+	#seat = 0;
+	/** The display shown now. */
+	display: number | undefined;
 	readonly #decoder = new Decoder(
 		(message) => this.#asked(message),
 		(frame) => this.#fromPage(frame),
@@ -314,18 +333,55 @@ class Viewer {
 		this.#watcher = { person, name, controls: false };
 		this.#right = right;
 		this.#ctx = ctx;
+		this.#computer = computerOf(rooms, machine);
+	}
+
+	get name(): string {
+		return this.#watcher.name;
+	}
+
+	get controls(): boolean {
+		return this.#watcher.controls;
+	}
+
+	/** Whether the person controls the view shown now and has seen a picture of it. */
+	may(): boolean {
+		return this.#watcher.controls && this.#stream?.stands === "drawn" && this.#now() === "control";
+	}
+
+	/** Gives the driver this person's `input`, when it is their turn. */
+	send(input: Uint8Array): void {
+		const stream = this.#stream;
+		stream?.driver.send(KIND.input, stream.id, input);
+	}
+
+	dropped(by: string, why: Busy): void {
+		this.#answer(KIND.event, 0, { dropped: { by, why } });
+	}
+
+	people(others: readonly Person[]): void {
+		this.#answer(KIND.event, 0, { people: others });
+	}
+
+	pointed(seat: number, at: Point | undefined): void {
+		if (this.#socket.readyState !== this.#socket.OPEN) return;
+		// Where someone pointed a moment ago is worth nothing to a page that falls behind.
+		if (this.#socket.bufferedAmount > POINTS_MAX) return;
+		this.#socket.send(encode(KIND.point, seat, encodePoint(at)), { binary: true });
 	}
 
 	start(): void {
 		this.#socket.on("message", (data: Buffer, binary: boolean) => {
 			// The page's frames are whole messages of the socket; anything else is no page of ours.
 			try {
-				if (binary && !this.#closed) this.#decoder.push(new Uint8Array(data));
+				if (!binary || this.#closed) return;
+				this.#computer.table.heard(this);
+				this.#decoder.push(new Uint8Array(data));
 			} catch {
 				this.#end(CLOSE_GONE, "protocol");
 			}
 		});
-		this.#tell();
+		this.#seat = this.#computer.company.join(this);
 		this.look();
 	}
 
@@ -369,9 +425,13 @@ class Viewer {
 		if (this.#closed) return;
 		this.#closed = true;
 		clearTimeout(this.#doubt);
+		// First what the person holds, over the view it was done through.
+		this.#setControls(false);
 		this.#endStream();
 		this.#controlTurn++;
-		this.#tell();
+		this.#computer.company.points(this.#seat, undefined);
+		this.#computer.company.leave(this.#seat);
+		if (this.#computer.company.isEmpty) this.#rooms.computers.delete(this.#machine);
 	}
 
 	/** Whether the person controls the screen now, once the driver gave them its mouse and keyboard, or why not. */
@@ -390,30 +450,36 @@ class Viewer {
 	#giveBack(): void {
 		this.#controlTurn++;
 		if (!this.#watcher.controls) return;
-		const stream = this.#stream;
-		stream?.driver.send(KIND.input, stream.id, LET_GO);
-		stream?.driver.tell({ do: "control", stream: stream.id, on: false });
 		this.#setControls(false);
+		const stream = this.#stream;
+		stream?.driver.tell({ do: "control", stream: stream.id, on: false });
 	}
 
 	#setControls(controls: boolean): void {
 		if (this.#watcher.controls === controls) return;
 		this.#watcher.controls = controls;
-		this.#tell();
+		if (controls) this.#computer.table.join(this);
+		else this.#computer.table.leave(this);
+		this.#computer.company.changed();
 	}
 
-	/** The page's own input and feedback, passed on as they are: those of the view shown now. */
+	/**
+	 * What the page sends all the time, of the view shown now alone: its feedback, passed on as it is, its input in its
+	 * turn, where it points.
+	 */
 	#fromPage(frame: Uint8Array): boolean {
 		const { kind, id, last } = frameHead(frame);
-		if (kind !== KIND.input && kind !== KIND.feedback) return false;
+		if (kind !== KIND.input && kind !== KIND.feedback && kind !== KIND.point) return false;
 		// Every page shares the driver: none may leave it waiting for the rest of something.
 		if (!last) throw new Error("input in pieces");
 		const stream = this.#stream;
 		if (this.#closed || stream?.number !== id || stream.stands === "over") return true;
+		const body = frameBody(frame);
 		if (kind === KIND.feedback) {
-			if (hasDrawn(frameBody(frame))) stream.stands = "drawn";
-		} else if (!this.#watcher.controls || stream.stands !== "drawn" || this.#now() !== "control") return true;
-		stream.driver.forward(readdressed(frame, stream.id));
+			if (hasDrawn(body)) stream.stands = "drawn";
+			stream.driver.forward(readdressed(frame, stream.id));
+		} else if (kind === KIND.point) this.#computer.company.points(this.#seat, parsePoint(body));
+		else if (this.may()) this.#computer.table.input(this, body);
 		return true;
 	}
 
@@ -468,6 +534,7 @@ class Viewer {
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
+			this.display = displayOf(request, fields.displays as readonly Display[]);
 			this.#answer(KIND.answer, id, { ...fields, view: number });
 		} catch (error) {
 			if (turn === this.#turn) this.#endStream();
@@ -500,7 +567,9 @@ class Viewer {
 			readonly stopped?: string;
 			readonly locked?: boolean;
 			readonly controls?: boolean;
+			readonly busy?: "computer";
 		};
+		if (news.busy !== undefined) this.#computer.table.interrupted(this);
 		if (news.stopped !== undefined || news.locked === true || news.controls === false) this.#giveBack();
 		// Unlocked, the page asks for another view: this one only says when.
 		if (news.locked === true && this.#stream !== undefined) this.#stream.stands = "over";
@@ -518,9 +587,10 @@ class Viewer {
 
 	#endStream(): void {
 		this.#turn++;
+		// Another display is another view: what is held comes up in this one.
+		if (this.#watcher.controls) this.#computer.table.input(this, LET_GO);
 		const stream = this.#stream;
 		this.#stream = undefined;
-		if (this.#watcher.controls) stream?.driver.send(KIND.input, stream.id, LET_GO);
 		stream?.driver.endStream(stream.id);
 		stream?.release();
 	}
@@ -529,18 +599,12 @@ class Viewer {
 		if (this.#socket.readyState !== this.#socket.OPEN) return;
 		this.#socket.send(encode(kind, id, new TextEncoder().encode(JSON.stringify(fields))), { binary: true });
 	}
+}
 
-	/** Shows everyone who has the screen open whether this person watches, controls, or left. */
-	#tell(): void {
-		const { watching } = this.#rooms;
-		const { thing } = this.#at;
-		const others = (watching.value[thing] ?? NOBODY).filter((one) => one !== this.#listed);
-		this.#listed = this.#closed ? undefined : { ...this.#watcher };
-		const now = this.#listed === undefined ? others : [...others, this.#listed];
-		const { [thing]: _before, ...rest } = watching.value;
-		watching.set(now.length === 0 ? rest : { ...rest, [thing]: now });
-	}
-	#listed: Watcher | undefined;
+/** The display a view shows: the one asked for, else the main one of the computer's, as the driver answered them. */
+function displayOf(request: ScreenRequest, displays: readonly Display[]): number | undefined {
+	const asked = request.do === "view" ? request.display : undefined;
+	return asked ?? displays.find(({ main }) => main)?.display;
 }
 
 /** What a page is told of `error`: the driver's own words, or `said` in words for a person where there are some. */

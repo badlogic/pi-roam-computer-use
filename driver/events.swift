@@ -28,6 +28,7 @@ func personActed(since start: Date) -> Bool {
 
 private func post(_ event: CGEvent, to pid: pid_t) {
 	lastSent[event.type] = Date()
+	event.setIntegerValueField(.eventSourceUserData, value: ownMark)
 	if let send = Private.postEvent { send(pid, event) } else { event.postToPid(pid) }
 }
 

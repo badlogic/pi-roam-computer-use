@@ -6,6 +6,7 @@ import {
 	type FormEvent,
 	type KeyboardEvent,
 	type PointerEvent,
+	type ReactNode,
 	type RefObject,
 	useEffect,
 	useEffectEvent,
@@ -36,10 +37,17 @@ export type HeldKeys = { readonly value: number; clear(): void };
 const DOUBLE_MS = 400;
 const DOUBLE_PX = 5;
 
+/** How long the others see where a finger touched. */
+const TOUCHED_MS = 3000;
+
 /** In the field at all times, so that a phone's keyboard has something to delete. */
 const FILLER = "\u200b";
 
-/** The canvas of a screen `size` large, and the hands on it. `input` sends a record; `resized` says it shows larger. */
+/**
+ * The canvas of a screen `size` large, and the hands on it. `input` sends a record, `point` says where the person points
+ * whether they control it or not, `resized` that it shows larger. `over` lies on the picture and moves with it, given how
+ * much it is zoomed.
+ */
 export function ScreenStage({
 	canvas,
 	field,
@@ -47,8 +55,11 @@ export function ScreenStage({
 	controls,
 	held,
 	input,
+	point,
 	resized,
 	label,
+	alone,
+	over,
 }: {
 	readonly canvas: RefObject<HTMLCanvasElement | null>;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
@@ -56,8 +67,12 @@ export function ScreenStage({
 	readonly controls: boolean;
 	readonly held: HeldKeys;
 	readonly input: (record: Uint8Array) => void;
+	readonly point: (at: Spot | undefined) => void;
 	readonly resized: () => void;
 	readonly label: string;
+	/** Nobody else controls it: the pointer in the picture is the person's own. */
+	readonly alone: boolean;
+	readonly over: (zoom: number) => ReactNode;
 }) {
 	const stage = useRef<HTMLDivElement>(null);
 	const [zoom, setZoom] = useState<Zoom>(UNZOOMED);
@@ -136,13 +151,16 @@ export function ScreenStage({
 			),
 	);
 	const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const pointed = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const lastDown = useRef({ at: { x: 0, y: 0 }, time: 0, clicks: 0, button: 0 });
 
 	const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
+		point(spot(at));
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
+			clearTimeout(pointed.current);
 			gestures.down(event.pointerId, at, event.timeStamp);
 			resting.current = setTimeout(() => gestures.rested(), LONG_MS);
 			return;
@@ -162,6 +180,7 @@ export function ScreenStage({
 	};
 	const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const at = { x: event.clientX, y: event.clientY };
+		point(spot(at));
 		if (event.pointerType === "touch") gestures.move(event.pointerId, at);
 		else if (controls) input(moveTo(spot(at)));
 	};
@@ -169,6 +188,7 @@ export function ScreenStage({
 		const at = { x: event.clientX, y: event.clientY };
 		if (event.pointerType === "touch") {
 			clearTimeout(resting.current);
+			pointed.current = setTimeout(() => point(undefined), TOUCHED_MS);
 			gestures.up(event.pointerId, at, event.timeStamp);
 			return;
 		}
@@ -227,6 +247,7 @@ export function ScreenStage({
 		<div
 			aria-label={label}
 			className={styles.stage}
+			data-alone={alone}
 			data-controls={controls}
 			data-screen-stage=""
 			onContextMenu={(event) => event.preventDefault()}
@@ -236,20 +257,27 @@ export function ScreenStage({
 				input(letGo());
 			}}
 			onPointerDown={pointerDown}
+			onPointerLeave={(event) => {
+				// A finger that went up pointed there a moment ago: that stays for a while (`TOUCHED_MS`).
+				if (event.pointerType !== "touch") point(undefined);
+			}}
 			onPointerMove={pointerMove}
 			onPointerUp={pointerUp}
 			ref={stage}
 			role="application"
 		>
-			<canvas
-				ref={canvas}
+			<div
+				className={styles.picture}
 				style={{
-					aspectRatio: size === undefined ? undefined : `${size.width}/${size.height}`,
 					// As large as fits the stage both ways: a maximum of its height alone would squash it.
 					width: size === undefined ? "100%" : `min(100cqw, ${(100 * size.width) / size.height}cqh)`,
+					height: size === undefined ? "100%" : `min(100cqh, ${(100 * size.height) / size.width}cqw)`,
 					transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
 				}}
-			/>
+			>
+				<canvas ref={canvas} />
+				{over(zoom.scale)}
+			</div>
 			<textarea
 				aria-label={label}
 				autoCapitalize="none"

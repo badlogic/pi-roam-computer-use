@@ -59,6 +59,27 @@ func goOn(_ target: Target) throws {
 	if target.inFront || keyboardOwner() == target.pid && !menuIsOpen(target.pid) {
 		throw Failure("in_use", "Someone is using \(target.name) now: the action stopped where it was.")
 	}
+	if isDragged(target) { throw dragging(target) }
+}
+
+/// Whether someone holds a mouse button over the target's window, at the Mac or from afar: a window behind may be dragged,
+/// or dragged onto, without coming to the front.
+private func isDragged(_ target: Target) -> Bool {
+	let down = [CGMouseButton.left, .right].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
+	return down && windowAt(CGEvent(source: nil)?.location ?? .zero) == target.window.id
+}
+
+private func dragging(_ target: Target) -> Failure {
+	Failure("busy", "Someone is dragging in this window of \(target.name): nothing more was done. Try again later.")
+}
+
+/// Waits up to a second for a drag in the target's window to end.
+private func waitForDrag(_ target: Target) throws {
+	let deadline = Date(timeIntervalSinceNow: 1)
+	while isDragged(target) {
+		if Date() > deadline { throw dragging(target) }
+		usleep(20_000)
+	}
 }
 
 /// How long the effects of an action get before the surroundings are read again.
@@ -72,6 +93,7 @@ func guarded(_ target: Target, _ request: Request, _ act: () throws -> Fields) t
 		throw Failure(
 			"in_use", "\(target.name) is in front: someone is using it. Nothing was done. Act once another app is in front.")
 	}
+	try waitForDrag(target)
 	let menuBefore = menuIsOpen(target.pid)
 	let started = Date()
 	let shown = request.see == "changes" ? try snapshot(target) : nil

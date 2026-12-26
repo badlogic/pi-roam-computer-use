@@ -57,6 +57,14 @@ func windowOrder() -> [(window: CGWindowID, pid: pid_t)] {
 	}
 }
 
+/// The ordinary window a click at `point` of the screen would reach.
+func windowAt(_ point: CGPoint) -> CGWindowID? {
+	windowRows(.optionOnScreenOnly).first { row in
+		guard row[kCGWindowLayer as String] as? Int == 0, let bounds = row[kCGWindowBounds as String] else { return false }
+		return CGRect(dictionaryRepresentation: bounds as! CFDictionary)?.contains(point) == true
+	}?[kCGWindowNumber as String] as? CGWindowID
+}
+
 /// Where window `id` is now; nothing once it is closed.
 func frameNow(_ id: CGWindowID) -> CGRect? {
 	// An array of the bare numbers, not of objects.

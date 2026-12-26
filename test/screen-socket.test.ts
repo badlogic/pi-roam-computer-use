@@ -12,7 +12,6 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type PersonId,
 	type Reference,
-	type SignInId,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
@@ -21,10 +20,10 @@ import { Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { ids, owner, person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { Controlling, type ScreenId, ScreenKind, Watching } from "../contract.ts";
-import { screenPath } from "../own.ts";
-import { encodeFeedback } from "../picture.ts";
-import { Decoder, encode, KIND } from "../protocol.ts";
-import { moveTo, typeText } from "../screen-input.ts";
+import { encodePoint } from "../own.ts";
+import { encode, KIND } from "../protocol.ts";
+import { press, pressKey, typeText } from "../screen-input.ts";
+import { type PlainPage, plainPage, until, type Who } from "./plain-page.ts";
 import { passForMac, pluginCopy, thisDevice } from "./world.ts";
 
 let plugin: string;
@@ -74,14 +73,6 @@ const log = async () => (await readFile(join(folder, "log"), "utf8").catch(() =>
 const inputs = async () => (await log()).filter((line) => line.startsWith("input ")).map((line) => line.slice(6));
 const news = (event: object) => appendFile(join(folder, "news"), `${JSON.stringify(event)}\n`);
 
-async function until(done: () => boolean | Promise<boolean>, what: string): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (!(await done())) {
-		if (Date.now() > deadline) throw new Error(`waited for ${what}; the driver's log: ${(await log()).join(" | ")}`);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-}
-
 /** Does `act` with the place's Share as its owner does it. */
 const share = (act: (place: Shared, ctx: Ctx) => Promise<unknown>) => async () => {
 	const link = await server.client(await owner(server, context), context);
@@ -96,65 +87,15 @@ const role = (who: PersonId, extra: { readonly name: string }, on: boolean) =>
 		place.setRoleExtra({ party: { kind: "person", person: who }, extra: extra.name, on, thing: screen }, ctx),
 	)();
 
-/** A page of person `who`, signed in anew, with the screen's socket open and everything it brought. */
-async function page(who: { readonly person: PersonId; readonly name: string }) {
-	const { signIn, url } = await server.host.root(async (ctx) => {
-		const signIns = await ctx.get(SignIns, {});
-		const said = { provider: "test", subject: who.person, label: "a page", kind: "browser" } as const;
-		const issued = await signIns.issue({ ...who, ...said }, ctx);
-		return { ...issued, ...(await signIns.urlToken({ signIn: issued.signIn, path: screenPath(pi, screen) }, ctx)) };
-	}, context);
-	const socket = new WebSocket(`ws://127.0.0.1:${server.port}${url}`);
-	socket.binaryType = "arraybuffer";
-	const events: Record<string, unknown>[] = [];
-	const answers = new Map<number, Record<string, unknown>>();
-	const state = { pictures: 0, code: 0, view: 0 };
-	const page = { signIn: signIn as SignInId, socket, events, state, ask, input, view, drawn };
-	const decoder = new Decoder(({ kind, id, body }) => {
-		if (kind === KIND.video || kind === KIND.still) state.pictures++;
-		else {
-			const fields = JSON.parse(new TextDecoder().decode(body));
-			if (kind === KIND.event) events.push(fields);
-			else answers.set(id, { ...fields, failed: kind === KIND.failure });
-		}
-	});
-	socket.onmessage = ({ data }) => decoder.push(new Uint8Array(data));
-	socket.onclose = ({ code }) => {
-		state.code = code;
-	};
-	let last = 0;
-	const text = (value: object) => new TextEncoder().encode(JSON.stringify(value));
-	async function ask(request: object): Promise<Record<string, unknown>> {
-		const id = ++last;
-		socket.send(encode(KIND.request, id, text(request)));
-		await until(() => answers.has(id), `the answer to ${JSON.stringify(request)}`);
-		return answers.get(id)!;
-	}
-	/** Sends input whatever it was told: a page of someone who does not care what they may. */
-	function input(x: number, view = state.view): void {
-		socket.send(encode(KIND.input, view, moveTo({ x, y: 0 })));
-	}
-	/** Asks for the pictures and says that the first is drawn, unless it is not. */
-	async function view(isDrawn = true): Promise<void> {
-		const answer = await ask({ do: "view", codecs: ["h264"], width: 640, height: 360 });
-		assert.equal(answer.codec, "h264", JSON.stringify(answer));
-		state.view = Number(answer.view);
-		if (isDrawn) drawn(1);
-	}
-	/** Says which video picture was drawn last. */
-	function drawn(video: number, view = state.view): void {
-		const feedback = { video, still: 0, needsKey: false, needsSharp: false, width: 640, height: 360 };
-		socket.send(encode(KIND.feedback, view, encodeFeedback(feedback)));
-	}
-	await until(() => socket.readyState !== WebSocket.CONNECTING, "the socket");
-	return page;
-}
-type Page = Awaited<ReturnType<typeof page>>;
+/** A page of person `who` without a browser, on this test's screen. */
+const page = (who: Who) => plainPage({ server, workspace: pi, screen }, who);
 
 const ann = () => person(server, { name: "Ann", in: [pi], role: "editor" }, context);
 
 /** Goes on sending input until `opened` is closed, and longer; then nothing of it may have come after the release. */
-async function nothingAfterTheEnd(opened: Page, end: () => Promise<unknown>, code: number): Promise<void> {
+async function nothingAfterTheEnd(opened: PlainPage, end: () => Promise<unknown>, code: number): Promise<void> {
+	// Something held, which has to come up.
+	opened.does(press(0, true, 1, { x: 0.5, y: 0.5 }));
 	const sending = setInterval(() => opened.input(0.5), 1);
 	try {
 		await until(async () => (await inputs()).length > 3, "input");
@@ -195,8 +136,8 @@ describe("a role of the screen's own", () => {
 			await role(who.person, Controlling, true);
 			// The role is there once the page is given the control.
 			await until(async () => (await opened.ask({ do: "control", on: true })).controls === true, "the control");
-			opened.input(0.5);
-			await until(async () => (await inputs()).at(-1)?.startsWith("01") === true, "input");
+			opened.does(pressKey(0xe1, true, 0));
+			await until(async () => (await inputs()).at(-1) === "0401e10000", "input");
 			await role(who.person, Controlling, false);
 			await until(
 				() => opened.events.filter(({ controls }) => controls === false).length === turn,
@@ -214,7 +155,10 @@ describe("a role of the screen's own", () => {
 
 describe("a socket is over at once, and nothing it still brings arrives,", () => {
 	/** Someone who controls the screen. */
-	async function controlling(): Promise<{ readonly who: Awaited<ReturnType<typeof ann>>; readonly opened: Page }> {
+	async function controlling(): Promise<{
+		readonly who: Awaited<ReturnType<typeof ann>>;
+		readonly opened: PlainPage;
+	}> {
 		const who = await ann();
 		await role(who.person, Controlling, true);
 		const opened = await page(who);
@@ -237,11 +181,7 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 		);
 		await other.ask({ do: "ping" });
 		assert.equal(other.state.code, 0);
-		const mine = await server.client(await owner(server, context), context);
-		await mine.root(async (ctx) => {
-			const held = withTicks(await ctx.get(ScreenKind.contract, { workspace: pi, thing: screen }), "watch")!;
-			await until(() => held.watchers.value.length === 1, "the watcher gone from the list");
-		}, context);
+		await until(() => other.state.people?.length === 0, "the news that they left");
 	});
 
 	it("when the role on the screen is taken away", async () => {
@@ -258,6 +198,7 @@ describe("a socket is over at once, and nothing it still brings arrives,", () =>
 
 	it("when it sends input in pieces, which would leave the driver everyone shares waiting", async () => {
 		const { opened } = await controlling();
+		opened.does(pressKey(0xe1, true, 0));
 		const frame = encode(KIND.input, opened.state.view, typeText("a")[0]!);
 		frame[4] = frame[4]! | 0x80;
 		opened.socket.send(frame);
@@ -288,6 +229,8 @@ describe("the person at the computer wins:", () => {
 
 	it("once the screen is locked the control is gone, also after it is unlocked", async () => {
 		const opened = await mine();
+		opened.does(pressKey(0xe1, true, 0));
+		await opened.ask({ do: "ping" });
 		await news({ locked: true });
 		await until(() => opened.events.some(({ locked }) => locked === true), "the news of it");
 		const before = await inputs();
@@ -370,4 +313,69 @@ it("takes a view back that never started once its page is gone", async () => {
 	await until(async () => (await log()).includes("slow view"), "the view asked");
 	opened.socket.close();
 	await until(async () => (await log()).includes("unview"), "the view taken back");
+});
+
+describe("several people at one computer", () => {
+	/** Two people who both control the screen, each on a page of their own. */
+	async function two() {
+		const who = await ann();
+		await role(who.person, Controlling, true);
+		const pages = [await page(await owner(server, context)), await page(who)] as const;
+		for (const one of pages) {
+			await one.view();
+			assert.equal((await one.ask({ do: "control", on: true })).controls, true);
+		}
+		return pages;
+	}
+	const at = { x: 0.5, y: 0.5 };
+
+	it("control it at the same time, know of each other, and see where the other points", async () => {
+		const [mine, hers] = await two();
+		await until(
+			() => mine.state.people?.[0]?.controls === true && hers.state.people?.[0]?.controls === true,
+			"each other",
+		);
+		assert.equal(mine.state.people![0]!.name, "Ann");
+		hers.socket.send(encode(KIND.point, hers.state.view, encodePoint({ x: 7, y: 9 })));
+		await until(() => mine.state.points.length === 1, "her pointer");
+		assert.deepEqual(mine.state.points, [[mine.state.people![0]!.seat, { x: 7, y: 9 }]]);
+		assert.deepEqual(hers.state.points, []);
+		// Both click, one after the other.
+		mine.does(press(0, true, 1, at), press(0, false, 1, at));
+		await mine.ask({ do: "ping" });
+		hers.does(press(1, true, 1, at), press(1, false, 1, at));
+		await until(async () => (await inputs()).length === 4, "both clicks");
+		hers.socket.close();
+		await until(() => mine.state.people?.length === 0, "the news that she left");
+		assert.deepEqual(mine.state.points.at(-1), [mine.state.points[0]![0], undefined]);
+	});
+
+	it("wait for each other's drag, and what waited too long is dropped and said so", async () => {
+		const [mine, hers] = await two();
+		mine.does(press(0, true, 1, at));
+		await mine.ask({ do: "ping" });
+		hers.does(...typeText("no"));
+		await until(() => hers.events.some(({ dropped }) => dropped !== undefined), "the news of it");
+		assert.deepEqual(hers.events.at(-1)!.dropped, { by: (await owner(server, context)).name, why: "holds" });
+		// Ends the drag in time: what she did meanwhile arrives after it.
+		hers.does(...typeText("yes"));
+		await hers.ask({ do: "ping" });
+		mine.does(press(0, false, 1, at));
+		await until(async () => (await inputs()).length === 3, "her text");
+		assert.deepEqual(
+			(await inputs()).map((hex) => hex.slice(0, 2)),
+			["02", "02", "05"],
+		);
+	});
+
+	it("whoever leaves lets go of what they hold, and of nothing else", async () => {
+		const [mine, hers] = await two();
+		mine.does(press(0, true, 1, at));
+		await mine.ask({ do: "ping" });
+		hers.socket.close();
+		await until(async () => (await log()).includes("unview"), "her end");
+		assert.equal((await inputs()).includes("07"), false);
+		mine.does(press(0, false, 1, at));
+		await until(async () => (await inputs()).length === 2, "the drag's end");
+	});
 });

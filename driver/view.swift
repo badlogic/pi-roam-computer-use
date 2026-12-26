@@ -84,6 +84,16 @@ func watchLock() {
 	) { _ in everyView { $0.locks() } }
 }
 
+/// The person at this Mac uses it themselves: what viewers hold comes up, and those who control it hear why nothing of
+/// theirs counts for the moment.
+func personActs() {
+	everyView { view in
+		guard view.hands.areOpen else { return }
+		view.hands.release()
+		view.tell(["busy": "computer"])
+	}
+}
+
 private func everyView(_ act: (View) -> Void) {
 	viewsLock.lock()
 	let all = Array(views.values)
@@ -286,6 +296,8 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			encoder = nil
 		}
 	}
+
+	func tell(_ news: Fields) { output.send(.event, id, news) }
 
 	/// The screen is being locked: nobody controls it, and nothing of it is captured or sent.
 	func locks() {

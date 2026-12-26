@@ -18,6 +18,8 @@ export const KIND = {
 	still: 8,
 	input: 9,
 	feedback: 10,
+	/** Where someone points in the picture: between pages and the server only, no driver hears of it. */
+	point: 11,
 } as const;
 
 /** In a frame's kind: more of the message follows. */
@@ -247,3 +249,57 @@ export type DriverStatus = {
 	/** The program its system's settings list for the permissions. */
 	readonly holder?: { readonly name: string; readonly path: string };
 };
+
+/** One record of a viewer's input (`docs/protocol.md`, "Input"), its bytes as they came. */
+export type InputRecord = { readonly bytes: Uint8Array } & (
+	| { readonly type: "move" | "scroll" | "text" | "release" }
+	| { readonly type: "button" | "key"; readonly code: number; readonly down: boolean }
+);
+
+/** The records of input message `body`, one after the other; throws on what is none. */
+export function records(body: Uint8Array): InputRecord[] {
+	const found: InputRecord[] = [];
+	const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+	for (let at = 0; at < body.length; ) {
+		const length = lengthOf(view, at);
+		if (length === undefined || at + length > body.length) throw new Error("input that is no record");
+		const bytes = body.subarray(at, at + length);
+		at += length;
+		if (bytes[0] === 2) found.push({ type: "button", code: bytes[1]!, down: bytes[2] !== 0, bytes });
+		else if (bytes[0] === 4) {
+			found.push({ type: "key", code: bytes[2]! | (bytes[3]! << 8), down: bytes[1] !== 0, bytes });
+		} else found.push({ type: TYPES[bytes[0]!]!, bytes });
+	}
+	return found;
+}
+
+/** The records that hold nothing down, by their number. A shortcut is typed as text is: down and up in one. */
+const TYPES: Readonly<Record<number, "move" | "scroll" | "text" | "release">> = {
+	1: "move",
+	3: "scroll",
+	5: "text",
+	6: "text",
+	7: "release",
+};
+
+/** How long the record at `at` is; none for one that is unknown or cut off. */
+function lengthOf(view: DataView, at: number): number | undefined {
+	const left = view.byteLength - at;
+	switch (view.getUint8(at)) {
+		case 1:
+		case 4:
+			return 5;
+		case 2:
+			return 8;
+		case 3:
+			return 9;
+		case 5:
+			return left < 3 ? undefined : 3 + view.getUint16(at + 1, true);
+		case 6:
+			return left < 3 ? undefined : 3 + view.getUint8(at + 2);
+		case 7:
+			return 1;
+		default:
+			return undefined;
+	}
+}

@@ -110,8 +110,13 @@ whatever is in front there. **Stop** gives them back; a lost connection does too
   roles": **Watch the computer's screen** or **Control the computer's screen**; and they need Use of the machine (Editor).
   All of it is checked while the screen is open: take a role away or end the sign-in, and it is over at once. The bar says
   who else is there.
+- **Several people at once**: whoever may control the screen does, nobody takes it from another. You see where the others
+  point, with their names. The Mac has one pointer and one keyboard, so a drag, a held key and typing are one person's until
+  they are done; what you do meanwhile waits for a second, then it is left out and the page says so. It is one company for
+  each Mac: people who see it through another place are there too, by name.
 - **Whoever is at the Mac has the last word.** macOS shows its own recording sign there all the while: stop the sharing in
-  it, and nobody sees or controls the screen until someone asks for it again. A locked screen is neither shown nor
+  it, and nobody sees or controls the screen until someone asks for it again. Their own mouse and keyboard come first too:
+  while they use them, and for a second after, nothing from afar counts. A locked screen is neither shown nor
   controlled; unlocked, the picture comes back, the control has to be taken anew.
 
 <img src="docs/2-phone.png" width="260" alt="The screen on a phone, zoomed in">
@@ -147,7 +152,7 @@ The driver took 5 to 9 % of one processor core meanwhile.
 - **A lot of text into an app that takes only keys** goes one character after the other, at most 4,000 at once.
 - **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
   video and password fields that keep other programs' keys out were not tried.
-- No sound, no files, no second person's pointer. Windows and Linux have no driver.
+- No sound, no files. Windows and Linux have no driver.
 
 ## What is left on the Mac
 

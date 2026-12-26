@@ -21,7 +21,7 @@ function record(length: number, write: (view: DataView) => void): Uint8Array<Arr
 }
 
 /** A place as the protocol counts it: 0 to 65535 over the picture. */
-const along = (part: number) => Math.round(Math.min(Math.max(part, 0), 1) * 65_535);
+export const along = (part: number) => Math.round(Math.min(Math.max(part, 0), 1) * 65_535);
 
 export function moveTo({ x, y }: Spot): Uint8Array<ArrayBuffer> {
 	return record(5, (view) => {

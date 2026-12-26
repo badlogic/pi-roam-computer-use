@@ -19,6 +19,13 @@ import { moveTo, press, pressKey, typeText } from "../screen-input.ts";
 const file = fileURLToPath(new URL("../driver/bin/computer-use-driver-macos", import.meta.url));
 const skip = process.platform !== "darwin" || !existsSync(file);
 
+/** Moves the pointer to where it is. */
+const NUDGE = `import Cocoa
+let at = CGEvent(source: nil)!.location
+CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)!.post(tap: .cghidEventTap)
+usleep(50_000)
+`;
+
 type Said = { readonly kind: number; readonly fields: Record<string, unknown> };
 
 /** One driver, and what it said. */
@@ -200,6 +207,57 @@ describe("the macOS driver", { skip }, () => {
 		function isUp(): boolean {
 			return driver.posted.findLast(({ key }) => key === 56)?.flags === 0;
 		}
+	});
+
+	it("does what two viewers send one whole message after the other, and lets each go of their own", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const [one, two] = [await driver.view(), await driver.view()];
+		for (const stream of [one, two]) await driver.ask({ do: "control", stream, on: true });
+		await rest(1200);
+		const typed = () => driver.posted.map(({ type, text }) => (type === 10 ? String(text) : "")).join("");
+		for (let turn = 0; turn < 5; turn++) {
+			for (const [stream, letter] of [
+				[one, "a"],
+				[two, "b"],
+			] as const)
+				for (const record of typeText(letter.repeat(100))) driver.send(KIND.input, stream, record);
+		}
+		await until(() => typed().length === 1000, "both texts");
+		assert.equal(typed(), `${"a".repeat(100)}${"b".repeat(100)}`.repeat(5));
+		driver.send(KIND.input, one, press(0, true, 1, { x: 0.5, y: 0.5 }));
+		await until(() => driver.posted.at(-1)?.type === 1, "the button down");
+		await driver.ask({ do: "unview", stream: two });
+		await rest(100);
+		assert.equal(driver.posted.at(-1)?.type, 1);
+		await driver.ask({ do: "unview", stream: one });
+		await until(() => driver.posted.at(-1)?.type === 2, "the button up");
+		return undefined;
+	});
+
+	it("lets the person at the Mac have it while they use their own mouse, and the others again after", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		// Another program's event passes for theirs: a move of the pointer to where it is.
+		const nudge = join(folder, "nudge");
+		await writeFile(`${nudge}.swift`, NUDGE);
+		execFileSync("swiftc", [`${nudge}.swift`, "-o", nudge]);
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		await rest(1200);
+		driver.send(KIND.input, id, press(0, true, 1, { x: 0.5, y: 0.5 }));
+		await until(() => driver.posted.length === 1, "the button down");
+		execFileSync(nudge);
+		await until(() => driver.events.some(({ busy }) => busy === "computer"), "the news of it", 1000);
+		await until(() => driver.posted.at(-1)?.type === 2, "the button up", 500);
+		const { length } = driver.posted;
+		driver.send(KIND.input, id, moveTo({ x: 0.1, y: 0.1 }));
+		await rest(200);
+		assert.equal(driver.posted.length, length);
+		await rest(1000);
+		driver.send(KIND.input, id, moveTo({ x: 0.1, y: 0.1 }));
+		await until(() => driver.posted.length === length + 1, "input again", 1000);
+		return undefined;
 	});
 
 	it("shows and does nothing while the screen counts as locked, and lets go of what was held", async (t) => {

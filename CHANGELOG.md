@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0]
+
+### Added
+
+- Several people see and control a screen at the same time. Each sees the others' pointers with their names. A drag, a held
+  key and typing are one person's until they are done; what another does meanwhile waits for a second, then it is left out
+  and they are told.
+- Whoever is at the Mac has it: while they use its own mouse or keyboard, and for a second after, nothing from afar counts.
+
+### Changed
+
+- An agent's action waits for a drag in the same window, and is refused when it goes on.
+
 ## [0.1.0]
 
 ### Added

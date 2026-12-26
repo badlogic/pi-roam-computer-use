@@ -14,8 +14,9 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { Action } from "@earendil-works/pi-roam/v1/web";
-import { CLOSE_FORBIDDEN, CLOSE_GONE, type ScreenRequest } from "./own.ts";
+import { CLOSE_FORBIDDEN, CLOSE_GONE, type Point, parsePoint, type ScreenRequest } from "./own.ts";
 import { Decoder, encode, KIND, type Message } from "./protocol.ts";
+import type { Busy, Person } from "./table.ts";
 
 /** How a connection stands. */
 export type LinkState = "connecting" | "open" | "lost" | "forbidden" | "gone";
@@ -26,6 +27,8 @@ export type LinkEvents = {
 	/** A picture of view `view`. */
 	onVideo(view: number, body: Uint8Array<ArrayBuffer>): void;
 	onStill(view: number, body: Uint8Array<ArrayBuffer>): void;
+	/** Where person `seat` points now; nowhere: `undefined`. */
+	onPoint(seat: number, at: Point | undefined): void;
 	/** News of view `view`; 0: of whichever is shown. */
 	onEvent(
 		view: number,
@@ -34,6 +37,8 @@ export type LinkEvents = {
 			readonly byPerson?: boolean;
 			readonly locked?: boolean;
 			readonly controls?: boolean;
+			readonly people?: readonly Person[];
+			readonly dropped?: { readonly by: string; readonly why: Busy };
 		},
 	): void;
 };
@@ -234,6 +239,7 @@ export class ScreenLink {
 	#take({ kind, id, body }: Message): void {
 		if (kind === KIND.video) this.#events.onVideo(id, body);
 		else if (kind === KIND.still) this.#events.onStill(id, body);
+		else if (kind === KIND.point) this.#events.onPoint(id, parsePoint(body));
 		else this.#said(kind, id, JSON.parse(new TextDecoder().decode(body)));
 	}
 
