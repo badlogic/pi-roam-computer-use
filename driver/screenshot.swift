@@ -10,9 +10,9 @@ func waitFor<T>(_ work: @escaping () async throws -> T) throws -> T {
 		do { result = .success(try await work()) } catch { result = .failure(error) }
 		done.signal()
 	}
-	if done.wait(timeout: .now() + 10) == .timedOut {
+	if done.wait(timeout: .now() + 5) == .timedOut {
 		task.cancel()
-		throw Failure("failed", "no picture from macOS within 10 s")
+		throw Failure("failed", "no picture from macOS within 5 s")
 	}
 	return try result.get()
 }
@@ -54,17 +54,21 @@ func picture(of target: Target, _ request: Request) throws -> (fields: Fields, b
 	configuration.ignoreShadowsSingleWindow = true
 	configuration.scalesToFit = true
 	if part != whole { configuration.sourceRect = part }
-	let filter = SCContentFilter(desktopIndependentWindow: try capturable(window))
-	let image: CGImage
-	do {
-		image = try waitFor {
+	let take = {
+		let filter = SCContentFilter(desktopIndependentWindow: try capturable(window))
+		return try waitFor {
 			try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
 		}
-	} catch let failure as Failure {
-		throw failure
+	}
+	let image: CGImage
+	do {
+		image = try take()
 	} catch {
+		// What was known of the windows may be old, and another driver's end interrupts this one too: once more.
 		captured = [:]
-		throw Failure("failed", "macOS gave no picture of this window: \(error.localizedDescription)")
+		do { image = try take() } catch let failure as Failure { throw failure } catch {
+			throw Failure("failed", "macOS gave no picture of this window: \(error.localizedDescription)")
+		}
 	}
 	let fields: Fields = [
 		"window": window.fields, "mimeType": "image/png", "width": image.width, "height": image.height,

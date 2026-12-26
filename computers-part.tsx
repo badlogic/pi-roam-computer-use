@@ -100,9 +100,10 @@ export function ComputerRow({
 				}
 				data={{ "data-computer": machine }}
 				label={name}
-				value={
+				// Beside a control a row has no room for a value: it stands below the name.
+				description={
 					found === undefined
-						? ""
+						? undefined
 						: missing.length === 0
 							? t("ready", system)
 							: t("missing", missing.map((permission) => permission.name).join(", "))

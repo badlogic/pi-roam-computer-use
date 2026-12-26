@@ -90,7 +90,7 @@
 	border-radius: 12px;
 	text-align: start;
 	color: var(--semantic-color-text-primary);
-	background: var(--semantic-color-background-primary);
+	background: var(--semantic-color-background-canvas);
 }
 .keys {
 	display: flex;

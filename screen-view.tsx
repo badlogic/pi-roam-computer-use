@@ -275,7 +275,9 @@ function PermissionNote({
 	const name = machines.held.data.machines.rows.find((row) => row.machine === machine)?.name ?? "";
 	return (
 		<div>
-			<ComputerRow asks checks={checks.held.plain} machine={machine} name={name} onReady={again} />
+			<RowList>
+				<ComputerRow asks checks={checks.held.plain} machine={machine} name={name} onReady={again} />
+			</RowList>
 			<Button onClick={again}>{t("again")}</Button>
 		</div>
 	);

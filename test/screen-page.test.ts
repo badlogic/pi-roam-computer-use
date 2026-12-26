@@ -43,10 +43,12 @@ let page: OpenedPage;
 beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "screen-page-"));
 	process.env.STAND_IN_LOG = join(folder, "log");
+	process.env.STAND_IN_MISSING = join(folder, "missing");
 });
 afterEach(async () => {
 	await page?.close(context);
 	delete process.env.STAND_IN_LOG;
+	delete process.env.STAND_IN_MISSING;
 	await rm(folder, { recursive: true, force: true });
 });
 
@@ -197,6 +199,27 @@ it(
 		await b.call("Input.insertText", { text: "c" });
 		await until(async () => (await inputs()).includes("06080163"), "cmd+c");
 		await b.wait(`document.querySelector('[data-screen-keys] [aria-pressed="true"]') === null`);
+		assert.deepEqual(b.errors, []);
+	},
+);
+
+it(
+	"names the permission a computer lacks and the program it belongs to, and shows the screen once it is granted",
+	BROWSER,
+	async () => {
+		await writeFile(join(folder, "missing"), "screenRecording");
+		await openScreen(DESKTOP);
+		const b = page.browser;
+		await b.click("[data-screen-machine] button");
+		await b.wait(
+			`document.querySelector("[data-screen-note] [data-computer]")?.textContent.includes("Screen Recording")`,
+		);
+		assert.match(await b.text("[data-screen-note]"), /"pi-env" in System Settings/);
+		assert.equal(await b.evaluate(`document.querySelector("[data-screen-control]").disabled`), true);
+		await shot("4-permission");
+		await rm(join(folder, "missing"));
+		await b.wait(`document.querySelector("[data-screen] canvas")?.width === 640`);
+		await b.wait(`document.querySelector("[data-screen-note]") === null`);
 		assert.deepEqual(b.errors, []);
 	},
 );

@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
-const KEPT = join(process.env.HOME ?? "/tmp", "stand-in-missing");
+const KEPT = process.env.STAND_IN_MISSING ?? join(process.env.HOME ?? "/tmp", "stand-in-missing");
 
 function status() {
 	const missing = existsSync(KEPT) ? readFileSync(KEPT, "utf8").trim() : "";

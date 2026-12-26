@@ -68,7 +68,7 @@ func startView(_ id: UInt32, _ request: Request) throws -> Fields {
 		throw Failure("bad_request", "no codec this driver encodes: \(codecs.keys.sorted().joined(separator: ", "))")
 	}
 	let (filter, area) = try source(request)
-	let view = try View(id, filter, area, codec.format, codec.type)
+	let view = View(id, filter, area, codec.format, codec.type) { try source(request).0 }
 	setView(id, view)
 	do {
 		try view.start(width: request.width ?? 0, height: request.height ?? 0)
@@ -119,7 +119,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private(set) var width = 0
 	private(set) var height = 0
 	private let id: UInt32
-	private let filter: SCContentFilter
+	private var filter: SCContentFilter
+	/// Finds what is captured anew, for a stream that starts over.
+	private let findAgain: () throws -> SCContentFilter
 	private let format: Format
 	private let type: CMVideoCodecType
 	private var stream: SCStream?
@@ -143,7 +145,11 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var stillTimer: DispatchSourceTimer?
 	private var stopped = false
 
-	fileprivate init(_ id: UInt32, _ filter: SCContentFilter, _ area: CGRect, _ format: Format, _ type: CMVideoCodecType) throws {
+	fileprivate init(
+		_ id: UInt32, _ filter: SCContentFilter, _ area: CGRect, _ format: Format, _ type: CMVideoCodecType,
+		findAgain: @escaping () throws -> SCContentFilter
+	) {
+		self.findAgain = findAgain
 		self.id = id
 		self.filter = filter
 		self.area = area
@@ -157,10 +163,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	func start(width: Int, height: Int) throws {
 		size(width, height)
 		try makeEncoder()
-		let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
-		try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-		self.stream = stream
-		try waitFor { try await stream.startCapture() }
+		try capture()
 		let timer = DispatchSource.makeTimerSource(queue: queue)
 		timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
 		var turn = 0
@@ -171,6 +174,13 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 		timer.resume()
 		stillTimer = timer
+	}
+
+	private func capture() throws {
+		let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
+		try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+		try waitFor { try await stream.startCapture() }
+		self.stream = stream
 	}
 
 	func stop() {
@@ -270,8 +280,32 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		encode()
 	}
 
+	/// macOS ends the captures of every driver when one of them ends, as they share a name: such a stream starts over. One
+	/// that a person stopped in macOS's own menu does not.
 	func stream(_ stream: SCStream, didStopWithError error: Error) {
-		output.send(.event, id, ["stopped": error.localizedDescription])
+		let code = (error as? SCStreamError)?.code
+		guard code == .failedApplicationConnectionInterrupted || code == .failedApplicationConnectionInvalid else {
+			output.send(.event, id, ["stopped": error.localizedDescription])
+			return stop()
+		}
+		DispatchQueue.global(qos: .userInitiated).async { [self] in startOver(error) }
+	}
+
+	private func startOver(_ why: Error) {
+		for _ in 0..<5 {
+			usleep(300_000)
+			if queue.sync(execute: { stopped }) { return }
+			do {
+				let found = try findAgain()
+				queue.sync {
+					filter = found
+					latest = nil
+					wantsKey = true
+				}
+				return try capture()
+			} catch { continue }
+		}
+		output.send(.event, id, ["stopped": why.localizedDescription])
 		stop()
 	}
 
