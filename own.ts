@@ -1,7 +1,25 @@
-// What the plugin's own facets share: the agents' object their tools call, and the permissions' object the page asks.
+// What the plugin's own facets share: the agents' object their tools call, the permissions' object the page asks, and the
+// screens' socket.
 
-import { arr, bool, bytes, method, obj, opt, Server, SessionId, str, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	bytes,
+	int,
+	lit,
+	method,
+	obj,
+	oneOf,
+	opt,
+	Server,
+	SessionId,
+	type Static,
+	str,
+	union,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import type { ScreenId } from "./contract.ts";
 import { computerPlugin } from "./plugin.ts";
 import { Command, Permission } from "./protocol.ts";
 
@@ -48,3 +66,45 @@ export const ComputerChecks = computerPlugin.remote("computer-checks", {
 		request: method(obj({ machine: MachineId }), ComputerCheck),
 	},
 });
+
+/** The screens' socket: below it, the workspace a screen is opened through and its id. */
+export const SCREEN_PATH = computerPlugin.route("screen");
+
+/** The socket's address of `screen` in `workspace`: both in the path, so a single-use sign-in is for it alone. */
+export function screenPath(workspace: WorkspaceId, screen: ScreenId): string {
+	return `${SCREEN_PATH}/${encodeURIComponent(workspace)}/${encodeURIComponent(screen)}`;
+}
+
+/** The close codes after which the page opens no socket again: no longer allowed, and gone. */
+export const CLOSE_FORBIDDEN = 4403;
+export const CLOSE_GONE = 4404;
+
+/**
+ * What a page asks over the socket, as a request of the driver's protocol (`protocol.ts`): the screen as video it decodes
+ * at the size it shows, no more of it, and to control it or only watch.
+ */
+export const ScreenRequest = union([
+	obj({
+		do: lit("view"),
+		codecs: arr(oneOf("hevc", "h264"), { max: 2 }),
+		width: int({ min: 0, max: 65_535 }),
+		height: int({ min: 0, max: 65_535 }),
+		display: opt(int()),
+	}),
+	obj({ do: lit("unview") }),
+	/** Answered at once: how a page notices a connection that died without a word. */
+	obj({ do: lit("ping") }),
+	obj({ do: lit("control"), on: bool() }),
+]);
+
+/** What a page asks over the socket (see `ScreenRequest`). */
+export type ScreenRequest = Static<typeof ScreenRequest>;
+
+/** A display of a computer. */
+export type Display = {
+	readonly display: number;
+	readonly name: string;
+	readonly width: number;
+	readonly height: number;
+	readonly main: boolean;
+};

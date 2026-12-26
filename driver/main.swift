@@ -6,7 +6,7 @@
 import Cocoa
 
 /// Answers `request`: what it did or found, or a thrown `Failure`.
-func answer(_ request: Request) throws -> Answer {
+func answer(_ id: UInt32, _ request: Request) throws -> Answer {
 	switch request.do {
 	case "status": return Answer(status())
 	case "permissions": return Answer(requestPermissions(settings: request.settings ?? false))
@@ -19,6 +19,8 @@ func answer(_ request: Request) throws -> Answer {
 	case "click": return try click(request)
 	case "scroll": return try scroll(request)
 	case "close_menu": return try closeMenu(request)
+	case "view": return Answer(try startView(id, request))
+	case "unview": return Answer(stopView(request))
 	default: throw Failure("bad_request", "unknown request \(request.do)")
 	}
 }
@@ -28,7 +30,7 @@ let work = DispatchQueue(label: "requests", qos: .userInitiated)
 
 func reply(_ id: UInt32, _ body: Data) {
 	do {
-		let answer = try answer(try JSONDecoder().decode(Request.self, from: body))
+		let answer = try answer(id, try JSONDecoder().decode(Request.self, from: body))
 		if let bytes = answer.bytes { output.send(.bytes, id, bytes) }
 		output.send(.answer, id, answer.fields)
 	} catch let failure as Failure {
@@ -51,9 +53,15 @@ output.start()
 output.send(.hello, 0, ["protocol": protocolVersion, "version": driverVersion, "system": "macos", "pid": Int(getpid())])
 Thread.detachNewThread {
 	readFrames { kind, id, body in
-		if kind == Kind.request.rawValue { work.async { autoreleasepool { reply(id, body) } } }
+		switch Kind(rawValue: kind) {
+		case .request: work.async { autoreleasepool { reply(id, body) } }
+		case .input: view(id)?.hands.take(body)
+		case .feedback: view(id)?.feedback(body)
+		default: break
+		}
 	}
-	// Whoever started the helper is gone.
+	// Whoever started the helper is gone: what a viewer held is let go first.
+	endViews()
 	exit(0)
 }
 RunLoop.main.run()

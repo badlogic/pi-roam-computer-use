@@ -37,6 +37,8 @@ export async function passForMac(): Promise<() => Promise<void>> {
 	const before = process.env.PATH;
 	process.env.PATH = `${bin}:${before}`;
 	process.env.MAC_CU_DRIVER_MACOS = join(ROOT, "test/stand-in-driver.mjs");
+	// The driver is copied away from the recording it plays.
+	process.env.STAND_IN_FIXTURE = join(ROOT, "test/screen.fixture");
 	return async () => {
 		process.env.PATH = before;
 		delete process.env.MAC_CU_DRIVER_MACOS;

@@ -21,6 +21,10 @@ enum Kind: UInt8 {
 	/// A picture's bytes, sent before the answer that describes it.
 	case bytes = 5
 	case event = 6
+	case video = 7
+	case still = 8
+	case input = 9
+	case feedback = 10
 }
 
 /// The most a frame carries, and the size of a long message's pieces.
@@ -61,6 +65,12 @@ struct Request: Decodable {
 	/// The part of a window a picture shows, in the window's points: x, y, width, height.
 	var region: [Double]?
 	var settings: Bool?
+	/// The live view: which display, the codecs the viewer decodes, the size it shows in pixels, the stream to end.
+	var display: Int?
+	var codecs: [String]?
+	var width: Int?
+	var height: Int?
+	var stream: UInt32?
 	/// Opens an element's context menu instead of pressing it.
 	var contextMenu: Bool?
 	/// The item to take of the menu an action opens: `Green`, `Font > Bold`.
@@ -122,13 +132,15 @@ final class Output {
 		send(kind, id, body)
 	}
 
-	/// The next piece. Messages of one id keep their order: only the first of each may go.
+	/// The next piece. Messages of one kind and id keep their order: only the first of each may go.
 	private func next() -> (Kind, UInt32, Data, Bool) {
 		changed.lock()
 		defer { changed.unlock() }
 		while waiting.isEmpty { changed.wait() }
-		var ids: Set<UInt32> = []
-		let first = waiting.indices.filter { ids.insert(waiting[$0].id).inserted }
+		var seen: Set<UInt64> = []
+		let first = waiting.indices.filter {
+			seen.insert(UInt64(waiting[$0].kind.rawValue) << 32 | UInt64(waiting[$0].id)).inserted
+		}
 		let at = first.min { waiting[$0].rest.count < waiting[$1].rest.count }!
 		let message = waiting[at]
 		let body = message.rest.prefix(piece)

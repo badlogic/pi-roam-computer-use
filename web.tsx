@@ -1,15 +1,43 @@
-// The plugin on the page: the tools kind's page (its switches, and below them what each computer lets the plugin do), and
-// its texts.
+// The plugin on the page: the tools kind's page (its switches, and below them what each computer lets the plugin do), a
+// computer's screen as a view of its own and as a pane beside a session, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, ComputerIcon } from "@earendil-works/pi-roam/v1/web";
+import { CheckRow, ComputerIcon, plugin, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
+import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { ComputersPart } from "./computers-part.tsx";
-import { COMPUTER_SWITCHES, ComputerToolsKind } from "./contract.ts";
+import { COMPUTER_SWITCHES, ComputerToolsKind, ScreenKind, ScreenView as ScreenViewId } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { computerPlugin } from "./plugin.ts";
+import { SCREEN_READ, ScreenView } from "./screen-view.tsx";
+import { SessionScreen } from "./session-screen.tsx";
+
+/** The pane beside a session. */
+const ScreenPane = plugin(computerPlugin.name).sidePart<undefined>("screen");
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	thingPage(self, ScreenKind, {
+		title: messages.message("screenTitle"),
+		icon: ComputerIcon,
+		views: [
+			{
+				id: ScreenViewId,
+				title: messages.message("screenView"),
+				area: "main",
+				component: ScreenView,
+				read: SCREEN_READ,
+			},
+		],
+	});
+	self.contribute(SessionParts, [
+		sidePart({
+			token: ScreenPane,
+			title: messages.message("screenTitle"),
+			icon: ComputerIcon,
+			component: SessionScreen,
+		}),
+	]);
 	switchesPage(self, ComputerToolsKind, {
 		makeRow: CheckRow,
 		title: messages.message("toolsTitle"),

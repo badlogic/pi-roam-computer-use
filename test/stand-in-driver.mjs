@@ -4,7 +4,7 @@
 // comes from files beside it: `missing` names a permission not granted.
 
 import { randomFillSync } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
@@ -56,7 +56,41 @@ const picture = png();
 const shot = { mimeType: "image/png", width: 300, height: 240, pixelsPerPoint: 1 };
 const surroundings = { front: "Notes", keyboard: "Notes", pointer: [1, 2], windowOrder: [7] };
 
+/** A view recorded from the macOS driver (`screen.fixture`): its video and stills, in the order they came. */
+function recorded() {
+	const bytes = readFileSync(process.env.STAND_IN_FIXTURE);
+	const messages = [];
+	for (let at = 0; at < bytes.length; ) {
+		const length = bytes.readUInt32LE(at);
+		messages.push({ kind: bytes[at + 4], body: bytes.subarray(at + 5, at + 5 + length) });
+		at += 5 + length;
+	}
+	return messages;
+}
+
+/** Notes for the test what a viewer did: a line per message. */
+function note(line) {
+	if (process.env.STAND_IN_LOG !== undefined) appendFileSync(process.env.STAND_IN_LOG, `${line}\n`);
+}
+
+const DISPLAY = { display: 1, name: "Built-in Display", width: 640, height: 360, main: true };
+
+function view(id, { codecs, width, height }) {
+	note(`view ${codecs.join(",")} ${width > 0 && height > 0}`);
+	send(3, id, json({ codec: "h264", width: 640, height: 360, displays: [DISPLAY] }));
+	for (const { kind, body } of recorded()) send(kind, id, body);
+}
+
 function answer(id, request) {
+	if (request.do === "view") {
+		if (seen.permissions.some(({ granted }) => !granted))
+			return send(4, id, json({ code: "not_permitted", message: "macOS does not allow this yet." }));
+		return view(id, request);
+	}
+	if (request.do === "unview") {
+		note("unview");
+		return send(3, id, json({}));
+	}
 	switch (request.do) {
 		case "status":
 			return send(3, id, json(seen));
@@ -103,6 +137,8 @@ process.stdin.on("data", (chunk) => {
 	rest = Buffer.concat([rest, chunk]);
 	while (rest.length >= 4 && rest.length >= rest.readUInt32LE(0) + 4) {
 		const length = rest.readUInt32LE(0);
+		if (rest[4] === 9) note(`input ${rest.subarray(9, length + 4).toString("hex")}`);
+		if (rest[4] === 10) note(`drawn ${rest.readUInt32LE(9)} ${rest.readUInt32LE(13)}`);
 		if (rest[4] === 2) answer(rest.readUInt32LE(5), JSON.parse(rest.subarray(9, length + 4)));
 		rest = rest.subarray(length + 4);
 	}

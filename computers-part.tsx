@@ -48,10 +48,16 @@ export function ComputerRow({
 	checks,
 	machine,
 	name,
+	asks = false,
+	onReady,
 }: {
 	readonly checks: PlainAccess<typeof ComputerChecks>;
 	readonly machine: MachineId;
 	readonly name: string;
+	/** It is known that something is missing: asks what at once. */
+	readonly asks?: boolean;
+	/** Called once nothing is missing any more. */
+	readonly onReady?: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const { overlap } = useAction(checks);
@@ -62,7 +68,9 @@ export function ComputerRow({
 	const ask = async (what: "check" | "request") => {
 		const answer = await overlap((ctx) => checks[what]({ machine }, ctx));
 		setError(answer.kind === "failed" ? answer.error : undefined);
-		if (answer.kind !== "failed") setFound(answer.value);
+		if (answer.kind === "failed") return;
+		setFound(answer.value);
+		if (answer.value.permissions.every(({ granted }) => granted)) onReady?.();
 	};
 	const pressed = async (what: "check" | "request") => {
 		setBusy(true);
@@ -70,6 +78,9 @@ export function ComputerRow({
 		setBusy(false);
 	};
 	const again = useEffectEvent(() => ask("check"));
+	useEffect(() => {
+		if (asks) void again();
+	}, [asks]);
 	const waits = missing.length > 0 && error === undefined;
 	useEffect(() => {
 		if (!waits) return;

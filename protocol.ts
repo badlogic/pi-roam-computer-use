@@ -52,17 +52,31 @@ export function encode(kind: number, id: number, body: Uint8Array): Uint8Array<A
 	return out;
 }
 
+/** The kind and id a whole frame names. */
+export function frameHead(frame: Uint8Array): { readonly kind: number; readonly id: number } {
+	return { kind: frame[4]! & ~MORE, id: new DataView(frame.buffer, frame.byteOffset).getUint32(5, true) };
+}
+
+/** Frame `frame` as one of id `id`: the same bytes, the id written over. */
+export function readdressed(frame: Uint8Array, id: number): Uint8Array {
+	new DataView(frame.buffer, frame.byteOffset).setUint32(5, id, true);
+	return frame;
+}
+
 /** Puts a stream of bytes, chunked anyhow, back together into messages. */
 export class Decoder {
 	readonly #take: (message: Message) => void;
+	/** Takes a frame as it is, when it answers so: what only passes through is never put together. */
+	readonly #pass: (frame: Uint8Array<ArrayBuffer>) => boolean;
 	/** Bytes not taken yet, in their chunks, and how many. */
 	#chunks: Uint8Array[] = [];
 	#length = 0;
 	/** Pieces of messages that are not whole yet, by kind and id. */
 	readonly #parts = new Map<string, Uint8Array[]>();
 
-	constructor(take: (message: Message) => void) {
+	constructor(take: (message: Message) => void, pass: (frame: Uint8Array<ArrayBuffer>) => boolean = () => false) {
 		this.#take = take;
+		this.#pass = pass;
 	}
 
 	/** Takes the next bytes. Throws when they break the protocol: the stream can't be read any further. */
@@ -80,6 +94,7 @@ export class Decoder {
 	}
 
 	#frame(frame: Uint8Array<ArrayBuffer>): void {
+		if (this.#pass(frame)) return;
 		const kind = frame[4]! & ~MORE;
 		const id = new DataView(frame.buffer, frame.byteOffset).getUint32(5, true);
 		const body = frame.subarray(HEAD);

@@ -1,0 +1,348 @@
+// A computer's screen: its picture, who has it open, and the one press that takes control. It opens watching. Until a
+// machine is chosen it offers those the person may use; a computer that lacks a permission says which, with the button
+// that asks for it there.
+
+import { Button } from "@earendil-works/elanor-react";
+import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type MachineId, Machines } from "@earendil-works/pi-roam/v1/environments";
+import {
+	ErrorLine,
+	RowHeading,
+	RowList,
+	RowNote,
+	type ThingViewProps,
+	useAction,
+	useHeld,
+	useMessages,
+	ValueRow,
+} from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { ComputerRow } from "./computers-part.tsx";
+import type { ScreenKind, Watcher } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { ComputerChecks } from "./own.ts";
+import styles from "./screen.module.css";
+import { ALT, CMD, CTRL, pressKey, SHIFT, typeText } from "./screen-input.ts";
+import { attachOf } from "./screen-link.ts";
+import { OPENING, ScreenSession, type ScreenState } from "./screen-session.ts";
+import { ScreenStage } from "./screen-stage.tsx";
+
+/** What the view reads of a screen: Watch gives both. */
+export const SCREEN_READ = ["machine", "watchers"] as const;
+
+type Props = ThingViewProps<typeof ScreenKind, typeof SCREEN_READ>;
+
+/** The view: the machines to choose from, or the chosen one's screen. */
+export function ScreenView({ held, thing, workspace }: Props) {
+	const { t } = useMessages(messages);
+	const [choosing, setChoosing] = useState(false);
+	const { machine } = held.data;
+	const choose = held.can.control?.choose;
+	if (machine !== "" && !choosing) {
+		// Another machine is another screen: nothing of the last one stays.
+		return (
+			<OpenScreen change={choose && (() => setChoosing(true))} held={held} key={machine} {...{ thing, workspace }} />
+		);
+	}
+	if (choose === undefined) return <RowNote>{t("notChosen")}</RowNote>;
+	return <MachineChoice choose={choose} done={() => setChoosing(false)} held={held} workspace={workspace} />;
+}
+
+/** The machines the person may use at the place; each is asked only once it is chosen. */
+function MachineChoice({
+	choose,
+	done,
+	held,
+	workspace,
+}: {
+	readonly choose: NonNullable<Props["held"]["can"]["control"]>["choose"];
+	readonly done: () => void;
+	readonly held: Props["held"];
+	readonly workspace: WorkspaceId;
+}) {
+	const { t } = useMessages(messages);
+	const machines = useHeld(Machines, { workspace }, ["machines"]);
+	const { run, pending, error } = useAction(held);
+	if (machines.kind !== "ready") return null;
+	const usable = machines.held.data.machines.rows.filter(({ access }) => access === "use");
+	const pick = async (machine: MachineId) => {
+		if ((await run((ctx) => choose({ machine }, ctx))).kind === "done") done();
+	};
+	return (
+		<div data-screen-choice="">
+			<RowHeading>{t("chooseMachine")}</RowHeading>
+			<RowNote>{usable.length === 0 ? t("noComputers") : t("chooseNote")}</RowNote>
+			<RowList>
+				{usable.map(({ machine, name }) => (
+					<ValueRow
+						control={
+							<Button disabled={pending} onClick={() => void pick(machine)}>
+								{t("choose")}
+							</Button>
+						}
+						data={{ "data-screen-machine": machine }}
+						key={machine}
+						label={name}
+					/>
+				))}
+			</RowList>
+			<ErrorLine text={error} />
+		</div>
+	);
+}
+
+/** The chosen machine's screen. */
+function OpenScreen({
+	held,
+	workspace,
+	change,
+}: {
+	readonly held: Props["held"];
+	readonly thing: ThingId;
+	readonly workspace: WorkspaceId;
+	readonly change: (() => void) | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const canvas = useRef<HTMLCanvasElement>(null);
+	const field = useRef<HTMLTextAreaElement>(null);
+	const session = useRef<ScreenSession>(undefined);
+	const [state, setState] = useState<ScreenState>(OPENING);
+	const [keys, setKeys] = useState(0);
+	const { overlap } = useAction(held);
+	const attach = useEffectEvent(() => attachOf(overlap, (ctx) => held.can.watch!.attach({}, ctx))());
+	useEffect(() => {
+		const shown = () => {
+			const box = canvas.current?.parentElement?.getBoundingClientRect();
+			const own = canvas.current?.getBoundingClientRect();
+			// At least the pane's own size: before the first picture the canvas has none.
+			const width = Math.max(box?.width ?? 0, own?.width ?? 0) * devicePixelRatio;
+			const height = Math.max(box?.height ?? 0, own?.height ?? 0) * devicePixelRatio;
+			return { width: Math.min(Math.round(width), 65_535), height: Math.min(Math.round(height), 65_535) };
+		};
+		const opened = new ScreenSession(canvas.current!, () => attach(), shown, setState);
+		session.current = opened;
+		opened.start();
+		return () => opened.stop();
+	}, []);
+	const mayControl = held.can.control !== undefined;
+	const { controls, displays } = state;
+	const input = (record: Uint8Array) => session.current?.input(record);
+	const control = async (on: boolean) => {
+		await session.current?.control(on);
+		if (on && !matchMedia("(pointer: coarse)").matches) field.current?.focus({ preventScroll: true });
+	};
+	return (
+		<div className={styles.screen} data-screen="" data-screen-link={state.link}>
+			<div className={styles.bar} data-controls={controls}>
+				<span className={styles.who}>
+					<span className={styles.dot} />
+					{controls ? t("controlling") : t("watchOnly")}
+					<Others watchers={held.data.watchers} />
+				</span>
+				{displays.length > 1 ? (
+					<select
+						aria-label={t("screenView")}
+						onChange={(event) => void session.current?.view(Number(event.target.value))}
+						value={state.display ?? displays.find(({ main }) => main)?.display}
+					>
+						{displays.map(({ display, name }) => (
+							<option key={display} value={display}>
+								{name}
+							</option>
+						))}
+					</select>
+				) : null}
+				{change === undefined ? null : (
+					<Button hierarchy="tertiary" onClick={change}>
+						{t("change")}
+					</Button>
+				)}
+				{mayControl ? (
+					<Button
+						data-screen-control=""
+						disabled={state.link !== "open" || state.problem !== undefined}
+						hierarchy={controls ? "secondary" : "primary"}
+						onClick={() => void control(!controls)}
+					>
+						{controls ? t("stopControl") : t("takeControl")}
+					</Button>
+				) : null}
+			</div>
+			<div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
+				<ScreenStage
+					canvas={canvas}
+					controls={controls}
+					field={field}
+					held={{ value: keys, clear: () => setKeys(0) }}
+					input={input}
+					label={t("screenView")}
+					resized={() => session.current?.resized()}
+					size={state.size}
+				/>
+				<Notice
+					again={() => void session.current?.view()}
+					machine={held.data.machine as MachineId}
+					state={state}
+					workspace={workspace}
+				/>
+			</div>
+			{controls ? <KeyRow field={field} held={keys} input={input} setHeld={setKeys} /> : null}
+		</div>
+	);
+}
+
+/** Who else has the screen open, those who control it said so. The reader is one of them: shown once more, twice open. */
+function Others({ watchers }: { readonly watchers: readonly Watcher[] }) {
+	const { t } = useMessages(messages);
+	if (watchers.length < 2) return null;
+	const names = watchers.map(({ name, controls }) => (controls ? t("controlsToo", name) : name));
+	return <span data-screen-others=""> · {t("alsoHere", names.join(", "))}</span>;
+}
+
+/** What stands in the way of the picture, over it. */
+function Notice({
+	state,
+	machine,
+	workspace,
+	again,
+}: {
+	readonly state: ScreenState;
+	readonly machine: MachineId;
+	readonly workspace: WorkspaceId;
+	readonly again: () => void;
+}) {
+	const { t } = useMessages(messages);
+	const note = (content: ReactNode) => (
+		<div className={styles.note} data-screen-note={state.problem?.code ?? state.link}>
+			{content}
+		</div>
+	);
+	switch (state.link) {
+		case "connecting":
+			return note(t("connecting"));
+		case "lost":
+			return note(t("reconnecting"));
+		case "forbidden":
+			return note(t("notAllowed"));
+		case "gone":
+			return note(t("gone"));
+		case "open":
+			break;
+	}
+	if (state.locked) return note(t("screenLocked"));
+	if (state.problem === undefined) return state.size === undefined ? note(t("starting")) : null;
+	switch (state.problem.code) {
+		case "no_codecs":
+			return note(t("noCodecs"));
+		case "locked":
+			return note(<LockedNote again={again} />);
+		case "not_permitted":
+			return note(<PermissionNote again={again} machine={machine} workspace={workspace} />);
+		default:
+			return note(
+				<>
+					{t("stopped", state.problem.message)}
+					<Button onClick={again}>{t("again")}</Button>
+				</>,
+			);
+	}
+}
+
+function LockedNote({ again }: { readonly again: () => void }) {
+	const { t } = useMessages(messages);
+	return (
+		<>
+			{t("screenLocked")}
+			<Button onClick={again}>{t("again")}</Button>
+		</>
+	);
+}
+
+/** The computer's own row of what it still has to allow; the picture comes once it does. */
+function PermissionNote({
+	machine,
+	workspace,
+	again,
+}: {
+	readonly machine: MachineId;
+	readonly workspace: WorkspaceId;
+	readonly again: () => void;
+}) {
+	const { t } = useMessages(messages);
+	const checks = useHeld(ComputerChecks, { workspace }, []);
+	const machines = useHeld(Machines, { workspace }, ["machines"]);
+	if (checks.kind !== "ready" || machines.kind !== "ready") return null;
+	const name = machines.held.data.machines.rows.find((row) => row.machine === machine)?.name ?? "";
+	return (
+		<div>
+			<ComputerRow asks checks={checks.held.plain} machine={machine} name={name} onReady={again} />
+			<Button onClick={again}>{t("again")}</Button>
+		</div>
+	);
+}
+
+/** The keys a phone's keyboard lacks, and the button that brings that keyboard up. */
+function KeyRow({
+	field,
+	held,
+	input,
+	setHeld,
+}: {
+	readonly field: { readonly current: HTMLTextAreaElement | null };
+	readonly held: number;
+	readonly input: (record: Uint8Array) => void;
+	readonly setHeld: (held: number) => void;
+}) {
+	const { t } = useMessages(messages);
+	const send = (usage: number) => {
+		input(pressKey(usage, true, held));
+		input(pressKey(usage, false, held));
+		setHeld(0);
+	};
+	const paste = async () => {
+		const text = await navigator.clipboard?.readText().catch(() => "");
+		for (const record of typeText(text ?? "")) input(record);
+	};
+	const KEYS = [
+		["esc", 0x29],
+		["tab", 0x2b],
+		["←", 0x50],
+		["↑", 0x52],
+		["↓", 0x51],
+		["→", 0x4f],
+	] as const;
+	const HELD = [
+		["⌘", CMD],
+		["⌃", CTRL],
+		["⌥", ALT],
+		["⇧", SHIFT],
+	] as const;
+	// A press must not take the focus from the field: the phone's keyboard would go.
+	const stay = { onPointerDown: (event: { preventDefault(): void }) => event.preventDefault() };
+	return (
+		<div className={styles.keys} data-screen-keys="">
+			<button onClick={() => field.current?.focus({ preventScroll: true })} type="button">
+				{t("keyboard")}
+			</button>
+			{KEYS.map(([name, usage]) => (
+				<button key={name} onClick={() => send(usage)} type="button" {...stay}>
+					{name}
+				</button>
+			))}
+			{HELD.map(([name, bit]) => (
+				<button
+					aria-pressed={(held & bit) !== 0}
+					key={name}
+					onClick={() => setHeld(held ^ bit)}
+					type="button"
+					{...stay}
+				>
+					{name}
+				</button>
+			))}
+			<button onClick={() => void paste()} type="button" {...stay}>
+				{t("paste")}
+			</button>
+		</div>
+	);
+}

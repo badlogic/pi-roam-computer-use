@@ -20,7 +20,7 @@ func waitFor<T>(_ work: @escaping () async throws -> T) throws -> T {
 /// The windows macOS lets capture, kept between pictures: asking for all of them takes most of a picture's time.
 private var captured: [CGWindowID: SCWindow] = [:]
 
-private func capturable(_ window: Window) throws -> SCWindow {
+func capturable(_ window: Window) throws -> SCWindow {
 	if let known = captured[window.id], known.frame.size == window.frame.size { return known }
 	let content = try waitFor {
 		try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -73,7 +73,7 @@ func picture(of target: Target, _ request: Request) throws -> (fields: Fields, b
 	return (fields, try png(image))
 }
 
-private func png(_ image: CGImage) throws -> Data {
+func png(_ image: CGImage) throws -> Data {
 	let data = NSMutableData()
 	guard let file = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
 		throw Failure("failed", "no PNG from macOS")

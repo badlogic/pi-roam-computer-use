@@ -89,24 +89,30 @@ with `choose` its item is taken, without it the items come back as `menu: [{ ite
 
 ## The live view
 
-`{ do: "view", display?, codecs, width, height }` starts a stream: `codecs` in the viewer's order of preference (`"hevc"`,
-`"h264"`), `width` and `height` the largest picture it can use, in pixels. It answers `{ stream, codec, width, height,
-displays: [{ display, name, width, height, main }] }`, `codec` as WebCodecs names it. `{ do: "unview", stream }` ends it.
-An event `{ stopped: why }` says that the driver ended it.
+`{ do: "view", display?, codecs, width, height }` starts a stream with the request's own id: `codecs` in the viewer's order
+of preference (`"hevc"`, `"h264"`), `width` and `height` what it shows, in pixels. It answers `{ codec, width, height,
+displays: [{ display, name, width, height, main }] }`, `codec` the one taken. `{ do: "unview", stream }` ends it. Events:
+`{ stopped: why }` when the driver ended it, `{ locked }` when the screen was locked or unlocked. Nothing is done to a
+locked screen.
 
-**Video and stills** start with 20 bytes, then the picture:
+**Video and stills** start with a header, then the picture:
 
 | Bytes | What |
 | --- | --- |
-| 4 | the picture's number, rising by one within the stream, stills counted too |
+| 4 | the picture's number, rising by one; video and stills are numbered apart |
 | 8 | when it was captured, in microseconds of the driver's clock |
-| 2, 2 | width, height in pixels |
+| 2, 2 | width, height of the whole screen as it is sent, in pixels |
 | 1 | the format: 1 H.264, 2 HEVC, 3 AV1, 16 PNG, 17 WebP |
 | 1 | flags: 1 a key frame |
-| 2 | zero |
+| 2 | how many rectangles follow |
+| 8 each | a rectangle that is new: x, y, width, height, 2 bytes each |
 
-H.264 and HEVC are Annex B, with the parameter sets in every key frame; no frame refers to a later one. A still is the
-whole screen, sharp, sent once it has not changed for a moment; the next video picture replaces it.
+A viewer draws only the rectangles of a video picture, so what it drew sharp before stays sharp. A still is one rectangle,
+lossless, and holds just that part: a driver sends it for a place that was sent as video and has been quiet for a moment.
+A viewer leaves out a still that a later captured video picture has drawn over. A key frame is new everywhere, and its size
+may differ from the one before.
+
+H.264 and HEVC are Annex B, with the parameter sets in every key frame; no frame refers to a later one. Colours are sRGB.
 
 **Input** is one record after the other, a byte for the type first. Places are 0 to 65535 over the picture.
 
@@ -122,5 +128,7 @@ whole screen, sharp, sent once it has not changed for a moment; the next video p
 
 Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases everything when the stream or its input ends.
 
-**Feedback**: u32 the last picture drawn, u8 flags (1 send a key frame, 2 send a still), u8 zero, u16 width, u16 height the
-viewer shows now, u32 the kbit/s it may use (0: not known). A driver sends no more than a few pictures ahead of it.
+**Feedback**, 18 bytes: u32 the last video picture drawn, u32 the last still drawn, u8 flags (1 send a key frame, 2 send
+everything sharp), u8 zero, u16 width, u16 height the viewer shows now, u32 the kbit/s it may use (0: not known). A viewer
+sends it after each picture and when something in it changes. A driver sends no more than a few pictures ahead of it and
+then the newest, follows the link with its bit rate, and takes a new size with a key frame.

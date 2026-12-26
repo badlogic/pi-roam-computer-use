@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { type Context, invalid } from "@earendil-works/pi-roam/v1";
 import { NodeExecutionEnv, openProcess, RemoteExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
-import { Decoder, encode, KIND, type Message, PROTOCOL } from "./protocol.ts";
+import { Decoder, encode, frameHead, KIND, type Message, PROTOCOL } from "./protocol.ts";
 
 /** A program running on a machine: bytes in, bytes out. */
 export type Program = {
@@ -81,10 +81,16 @@ type Waiting = {
 	reject(error: Error): void;
 };
 
+/** What a stream gives: each of its frames as the driver sent it, and the driver's own end. */
+export type StreamListener = {
+	onFrame(frame: Uint8Array<ArrayBuffer>): void;
+	onEnd(why: string): void;
+};
+
 /** One running driver. */
 export class Driver {
 	readonly #waiting = new Map<number, Waiting>();
-	readonly #streams = new Map<number, (message: Message) => void>();
+	readonly #streams = new Map<number, StreamListener>();
 	readonly #hello = Promise.withResolvers<{ readonly version: string }>();
 	readonly #ended = Promise.withResolvers<void>();
 	#program: Program | undefined;
@@ -98,7 +104,10 @@ export class Driver {
 	static async start(start: (output: ProgramOutput) => Promise<Program>): Promise<Driver> {
 		const driver = new Driver();
 		driver.#hello.promise.catch(() => {});
-		const decoder = new Decoder((message) => driver.#take(message));
+		const decoder = new Decoder(
+			(message) => driver.#take(message),
+			(frame) => driver.#passed(frame),
+		);
 		driver.#program = await start({
 			onStdout: (bytes) => {
 				try {
@@ -129,9 +138,31 @@ export class Driver {
 
 	/** Asks it `request`; rejects with its `DriverFailure`, or once it ended. A caller giving up only stops waiting. */
 	ask(request: object, context: Context): Promise<DriverAnswer> {
+		return this.#ask(++this.#last, request, context);
+	}
+
+	/** Starts the stream `request` asks for: its id, by which `listener` gets its frames, and the driver's answer. */
+	stream(
+		request: object,
+		listener: StreamListener,
+		context: Context,
+	): { readonly id: number; readonly answer: Promise<DriverAnswer> } {
+		const id = ++this.#last;
+		this.#streams.set(id, listener);
+		const answer = this.#ask(id, request, context);
+		answer.catch(() => this.#streams.delete(id));
+		return { id, answer };
+	}
+
+	/** Ends stream `id`: nothing more of it reaches its listener. */
+	endStream(id: number): void {
+		if (!this.#streams.delete(id)) return;
+		this.send(KIND.request, ++this.#last, new TextEncoder().encode(JSON.stringify({ do: "unview", stream: id })));
+	}
+
+	#ask(id: number, request: object, context: Context): Promise<DriverAnswer> {
 		context.abortSignal?.throwIfAborted();
 		if (this.#over) return Promise.reject(new Error("the driver ended: try again"));
-		const id = ++this.#last;
 		return new Promise((resolve, reject) => {
 			const settle = (act: () => void) => {
 				clearTimeout(timer);
@@ -158,10 +189,9 @@ export class Driver {
 		if (!this.#over) this.#program?.write(encode(kind, id, body));
 	}
 
-	/** Gives the messages of stream `id` to `listener` until the answer is called. */
-	listen(id: number, listener: (message: Message) => void): () => void {
-		this.#streams.set(id, listener);
-		return () => void this.#streams.delete(id);
+	/** Sends whole frame `frame` as it is; dropped once it ended. */
+	forward(frame: Uint8Array): void {
+		if (!this.#over) this.#program?.write(frame);
 	}
 
 	/** Ends it. */
@@ -190,9 +220,15 @@ export class Driver {
 				if (waiting !== undefined) waiting.picture = body;
 				return;
 			}
-			default:
-				this.#streams.get(id)?.({ kind, id, body });
 		}
+	}
+
+	/** Gives a stream's frame to its listener as it is; what is no stream's is put together. */
+	#passed(frame: Uint8Array<ArrayBuffer>): boolean {
+		const { kind, id } = frameHead(frame);
+		if (kind !== KIND.video && kind !== KIND.still && kind !== KIND.event) return false;
+		this.#streams.get(id)?.onFrame(frame);
+		return true;
 	}
 
 	#end(why: string): void {
@@ -201,6 +237,8 @@ export class Driver {
 		const error = new Error(why);
 		this.#hello.reject(error);
 		for (const waiting of [...this.#waiting.values()]) waiting.reject(error);
+		for (const { onEnd } of this.#streams.values()) onEnd(why);
+		this.#streams.clear();
 		this.#program?.close();
 		this.#ended.resolve();
 	}
