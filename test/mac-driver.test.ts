@@ -307,6 +307,28 @@ describe("the macOS driver", { skip }, () => {
 		return undefined;
 	});
 
+	it("goes on after a long text though the pointer moved all the while: a late move is only left out", async (t) => {
+		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
+		start();
+		const id = await driver.view();
+		await driver.ask({ do: "control", stream: id, on: true });
+		const news = () => driver.events.filter(({ did }) => did !== undefined);
+		driver.send(KIND.input, id, typeText("x".repeat(8000)) as Uint8Array);
+		for (let turn = 1; news().length === 0; turn++) {
+			driver.send(KIND.input, id, moveTo({ x: (turn % 100) / 100, y: 0.5 }));
+			await rest(20);
+		}
+		driver.send(KIND.input, id, press(0, true, 1, { x: 0.5, y: 0.5 }));
+		driver.send(KIND.input, id, press(0, false, 1, { x: 0.5, y: 0.5 }));
+		await until(() => news().length === 3, "a click after it");
+		assert.deepEqual(news(), [{ did: 1 }, { did: 2 }, { did: 3 }]);
+		assert.deepEqual(
+			driver.posted.slice(-2).map(({ type }) => type),
+			[1, 2],
+		);
+		return undefined;
+	});
+
 	it("gives nobody the control where the person at the Mac would go unnoticed, and goes on showing the screen", async (t) => {
 		if (!may.screenRecording || !may.accessibility) return t.skip("permissions are missing here");
 		driver = new Real({ COMPUTER_USE_BLIND: "1" });

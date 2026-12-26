@@ -101,7 +101,11 @@ final class Hands {
 		let came = Date()
 		queue.async { [self] in
 			// What had to wait for a long text is not done on a screen its viewer never saw; what goes up goes up all the same.
-			let isLate = given != nil && given == inGate { round } && Date().timeIntervalSince(came) > latest && !goesUp(body)
+			let waited = Date().timeIntervalSince(came) > latest
+			let isMove = body.first == Input.move.rawValue
+			// Nothing depends on a pointer that only moved, and nobody hears of it: it is left out alone.
+			if waited, isMove { return }
+			let isLate = waited && given != nil && given == inGate { round } && !goesUp(body)
 			if isLate {
 				inGate {
 					round += 1
@@ -113,7 +117,7 @@ final class Hands {
 				var at = 0
 				while at < body.count, goesOn, let next = one(body, at) { at = next }
 			}
-			if body.first == Input.move.rawValue { return }
+			if isMove { return }
 			done += 1
 			onDone(done, isLate)
 		}
