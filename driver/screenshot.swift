@@ -1,0 +1,90 @@
+// Pictures of one window, also while others cover it, by ScreenCaptureKit; never of the whole screen.
+import Cocoa
+import ScreenCaptureKit
+
+/// Runs `work` and waits for it: requests run one after the other.
+func waitFor<T>(_ work: @escaping () async throws -> T) throws -> T {
+	let done = DispatchSemaphore(value: 0)
+	var result: Result<T, Error> = .failure(Failure("failed", "no answer from macOS in time"))
+	let task = Task {
+		do { result = .success(try await work()) } catch { result = .failure(error) }
+		done.signal()
+	}
+	if done.wait(timeout: .now() + 10) == .timedOut {
+		task.cancel()
+		throw Failure("failed", "no picture from macOS within 10 s")
+	}
+	return try result.get()
+}
+
+/// The windows macOS lets capture, kept between pictures: asking for all of them takes most of a picture's time.
+private var captured: [CGWindowID: SCWindow] = [:]
+
+private func capturable(_ window: Window) throws -> SCWindow {
+	if let known = captured[window.id], known.frame.size == window.frame.size { return known }
+	let content = try waitFor {
+		try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+	}
+	captured = Dictionary(content.windows.map { ($0.windowID, $0) }) { first, _ in first }
+	guard let found = captured[window.id] else { throw Failure("no_window", "macOS gives no picture of this window") }
+	return found
+}
+
+/// The longest edge a model takes without scaling a picture down itself.
+private let longestEdge = 1568
+
+/// A picture of a target's window as PNG, one pixel per point unless that is too large; of `region`, sharper.
+func picture(of target: Target, _ request: Request) throws -> (fields: Fields, bytes: Data) {
+	try needScreenRecording()
+	let window = target.window
+	let whole = CGRect(origin: .zero, size: window.frame.size)
+	var part = whole
+	if let region = request.region {
+		guard region.count == 4 else { throw Failure("bad_request", "a region is x, y, width, height") }
+		part = CGRect(x: region[0], y: region[1], width: region[2], height: region[3]).intersection(whole)
+		guard part.width >= 1, part.height >= 1 else { throw Failure("bad_request", "the region is outside the window") }
+	}
+	let most = Double(min(max(request.size ?? longestEdge, 64), 4096))
+	// A part of a window is asked for to see it better: as sharp as the screen.
+	let scale = min(request.region == nil && request.size == nil ? 1 : 2, most / max(part.width, part.height))
+	let configuration = SCStreamConfiguration()
+	configuration.width = Int((part.width * scale).rounded())
+	configuration.height = Int((part.height * scale).rounded())
+	configuration.showsCursor = false
+	configuration.ignoreShadowsSingleWindow = true
+	configuration.scalesToFit = true
+	if part != whole { configuration.sourceRect = part }
+	let filter = SCContentFilter(desktopIndependentWindow: try capturable(window))
+	let image: CGImage
+	do {
+		image = try waitFor {
+			try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+		}
+	} catch let failure as Failure {
+		throw failure
+	} catch {
+		captured = [:]
+		throw Failure("failed", "macOS gave no picture of this window: \(error.localizedDescription)")
+	}
+	let fields: Fields = [
+		"window": window.fields, "mimeType": "image/png", "width": image.width, "height": image.height,
+		"region": numbers(part), "pixelsPerPoint": scale,
+	]
+	return (fields, try png(image))
+}
+
+private func png(_ image: CGImage) throws -> Data {
+	let data = NSMutableData()
+	guard let file = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+		throw Failure("failed", "no PNG from macOS")
+	}
+	CGImageDestinationAddImage(file, image, nil)
+	guard CGImageDestinationFinalize(file) else { throw Failure("failed", "no PNG from macOS") }
+	return data as Data
+}
+
+/// The `screenshot` request.
+func screenshot(_ request: Request) throws -> Answer {
+	let picture = try picture(of: try target(request), request)
+	return Answer(picture.fields, bytes: picture.bytes)
+}

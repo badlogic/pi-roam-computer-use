@@ -1,0 +1,145 @@
+// The promise of the background: an action leaves the frontmost app, the keyboard, the order of the windows and the
+// pointer as they were. All are read before and after; a change nobody at the Mac can have made fails the action, loudly.
+// An app in front is refused: someone is using it. A menu takes the keyboard while it is open (`popup.swift`).
+import Cocoa
+
+/// What must not change.
+struct Surroundings {
+	let front: NSRunningApplication?
+	/// Who gets what is typed; nothing where macOS does not tell.
+	let keyboard: pid_t?
+	let pointer: CGPoint
+	let order: [(window: CGWindowID, pid: pid_t)]
+
+	static func now() -> Surroundings {
+		Surroundings(
+			front: NSWorkspace.shared.frontmostApplication, keyboard: keyboardOwner(),
+			pointer: CGEvent(source: nil)?.location ?? .zero, order: windowOrder())
+	}
+
+	var fields: Fields {
+		[
+			"front": front?.localizedName ?? "",
+			"keyboard": keyboard.map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "\($0)" } ?? "unknown",
+			"pointer": [Int(pointer.x.rounded()), Int(pointer.y.rounded())],
+			"windowOrder": order.prefix(6).map { Int($0.window) },
+		]
+	}
+
+	/// The windows of other apps above the first window of app `pid`.
+	func above(_ pid: pid_t) -> Set<CGWindowID> {
+		guard let first = order.firstIndex(where: { $0.pid == pid }) else { return Set(order.map(\.window)) }
+		return Set(order[..<first].map(\.window))
+	}
+
+	/// Whether app `pid` has a window above one in `later` that was above all of its windows here.
+	func raised(_ pid: pid_t, in later: Surroundings) -> Bool {
+		let still = above(pid).intersection(later.order.map(\.window))
+		return !still.isSubset(of: later.above(pid))
+	}
+}
+
+/// Seconds since a person last did `event` with a mouse, a trackpad or a keyboard of this Mac.
+func idle(_ event: CGEventType = CGEventType(rawValue: ~0)!) -> Double {
+	CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: event)
+}
+
+/// How long the effects of an action get before the surroundings are read again.
+private let settle: TimeInterval = 0.12
+
+/// Does `act` on `target`, takes what it wants of a menu that opens, and answers what it says with the surroundings before
+/// and after.
+func guarded(_ target: Target, _ request: Request, _ act: () throws -> Fields) throws -> Answer {
+	let before = Surroundings.now()
+	if before.front?.processIdentifier == target.pid {
+		throw Failure(
+			"in_use", "\(target.name) is in front: someone is using it. Nothing was done. Act once another app is in front.")
+	}
+	let menuBefore = menuIsOpen(target.pid)
+	let started = Date()
+	let shown = request.see == "changes" ? try snapshot(target) : nil
+	var fields = try act()
+	if !menuBefore, waitForMenu(target, settle) {
+		fields.merge(try popup(target, request, fields)) { _, new in new }
+	} else if let choice = request.choose, fields["chose"] == nil {
+		fields.merge(try choosePageItem(choice, target)) { _, new in new }
+	}
+	let after = Surroundings.now()
+	fields["surroundings"] = ["before": before.fields, "after": after.fields]
+	let touched = idle() < Date().timeIntervalSince(started)
+	if touched { fields["note"] = "A person used this Mac meanwhile: what changed around may be theirs." }
+	if before.raised(target.pid, in: after) { fields["raised"] = true }
+	try check(before, after, target, request, touched: touched, fields)
+	return try seen(target, request, shown, fields)
+}
+
+/// Fails an action that changed what it must leave alone.
+private func check(
+	_ before: Surroundings, _ after: Surroundings, _ target: Target, _ request: Request, touched: Bool, _ fields: Fields
+) throws {
+	// Not a person's doing: whoever moves to an app also brings it to the front.
+	if after.keyboard == target.pid, before.keyboard != target.pid, after.front?.processIdentifier != target.pid {
+		let front = after.front?.localizedName ?? "the app in front"
+		throw Failure(
+			"took_keyboard",
+			"The action was done, but \(target.name) has the keyboard now: what a person types no longer reaches \(front).",
+			fields)
+	}
+	if touched { return }
+	if before.front?.processIdentifier != after.front?.processIdentifier,
+		after.front?.processIdentifier == target.pid
+	{
+		throw Failure("took_focus", "The action was done, but \(target.name) came to the front with it.", fields)
+	}
+	if fields["raised"] != nil, request.mayDisturb != true {
+		throw Failure("raised_window", "The action was done, but it brought the window above others.", fields)
+	}
+	if before.pointer != after.pointer {
+		throw Failure("moved_pointer", "The action was done, but the pointer moved with it.", fields)
+	}
+}
+
+/// Adds what the caller asked to see of the window after an action.
+private func seen(_ target: Target, _ request: Request, _ shown: Snapshot?, _ fields: Fields) throws -> Answer {
+	guard request.see != nil else { return Answer(fields) }
+	usleep(useconds_t(settle * 1_000_000))
+	var fields = fields
+	if let shown { fields["changes"] = shown.changes(to: try snapshot(target), pid: target.pid) }
+	guard request.see == "screenshot" else { return Answer(fields) }
+	// The action may have closed its window; what it did still counts.
+	do {
+		let picture = try picture(of: target, request)
+		fields["screenshot"] = picture.fields
+		return Answer(fields, bytes: picture.bytes)
+	} catch let failure as Failure {
+		fields["screenshotFailed"] = failure.message
+		return Answer(fields)
+	}
+}
+
+/// What a window showed at a time, by element.
+struct Snapshot {
+	fileprivate let rows: [(ref: String, item: Element)]
+
+	/// What differs in `later`: elements that came, went, or say something else; the first of each.
+	func changes(to later: Snapshot, pid: pid_t) -> Fields {
+		let old = Dictionary(rows.map { ($0.ref, $0.item) }) { first, _ in first }
+		let new = Set(later.rows.map(\.ref))
+		let came = later.rows.filter { old[$0.ref] == nil }
+		let went = rows.filter { !new.contains($0.ref) }
+		let changed = later.rows.filter { row in
+			guard let before = old[row.ref] else { return false }
+			return before.label != row.item.label || before.value != row.item.value || before.states != row.item.states
+		}
+		var fields: Fields = [:]
+		for (name, rows) in [("came", came), ("went", went), ("changed", changed)] {
+			fields[name] = rows.prefix(25).map { $0.item.fields(pid: pid) }
+			if rows.count > 25 { fields["\(name)More"] = rows.count - 25 }
+		}
+		return fields
+	}
+}
+
+private func snapshot(_ target: Target) throws -> Snapshot {
+	Snapshot(rows: try read(target).items.filter(\.says).map { (References.of($0.element, pid: target.pid), $0) })
+}

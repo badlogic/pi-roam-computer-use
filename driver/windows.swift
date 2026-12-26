@@ -1,0 +1,154 @@
+// Apps and their windows: found by name, never raised.
+import ApplicationServices
+import Cocoa
+
+/// A window as the window server knows it, with its accessibility element where the app gives one.
+struct Window {
+	let id: CGWindowID
+	let title: String
+	/// In screen points, the origin at the top left.
+	let frame: CGRect
+	let onScreen: Bool
+	var element: AXUIElement?
+
+	var fields: Fields {
+		["window": Int(id), "title": title, "at": numbers(frame), "onScreen": onScreen]
+	}
+}
+
+/// A frame as an answer gives it: x, y, width, height.
+func numbers(_ frame: CGRect) -> [Int] {
+	[frame.minX, frame.minY, frame.width, frame.height].map { $0.isFinite ? Int($0.rounded()) : 0 }
+}
+
+/// The window layer menus open on.
+private let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+
+private func windowRows(_ options: CGWindowListOption) -> [Fields] {
+	CGWindowListCopyWindowInfo(options.union(.excludeDesktopElements), kCGNullWindowID) as? [Fields] ?? []
+}
+
+/// The menus app `pid` has open in windows of their own, by their windows' frames.
+func menuFrames(_ pid: pid_t) -> [CGRect] {
+	windowRows(.optionOnScreenOnly).compactMap { row in
+		guard row[kCGWindowOwnerPID as String] as? pid_t == pid, row[kCGWindowLayer as String] as? Int == menuLayer,
+			let bounds = row[kCGWindowBounds as String]
+		else { return nil }
+		return CGRect(dictionaryRepresentation: bounds as! CFDictionary)
+	}
+}
+
+func menuIsOpen(_ pid: pid_t) -> Bool { !menuFrames(pid).isEmpty }
+
+/// The ordinary windows on screen, front to back, each with its app.
+func windowOrder() -> [(window: CGWindowID, pid: pid_t)] {
+	windowRows(.optionOnScreenOnly).compactMap { row in
+		guard row[kCGWindowLayer as String] as? Int == 0, let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+			let id = row[kCGWindowNumber as String] as? CGWindowID
+		else { return nil }
+		return (id, pid)
+	}
+}
+
+/// The ordinary windows of every app, those on screen first and front to back.
+private func serverWindows() -> [pid_t: [Window]] {
+	var windows: [pid_t: [Window]] = [:]
+	for row in windowRows(.optionAll) {
+		guard row[kCGWindowLayer as String] as? Int == 0, let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+			let id = row[kCGWindowNumber as String] as? CGWindowID, let bounds = row[kCGWindowBounds as String],
+			let frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary), frame.width > 40, frame.height > 40,
+			row[kCGWindowAlpha as String] as? Double ?? 1 > 0
+		else { continue }
+		let title = row[kCGWindowName as String] as? String ?? ""
+		let onScreen = row[kCGWindowIsOnscreen as String] as? Bool ?? false
+		windows[pid, default: []].append(Window(id: id, title: title, frame: frame, onScreen: onScreen))
+	}
+	return windows
+}
+
+/// The windows of app `pid` that a person can use: those its accessibility names, and any other on screen.
+private func usable(_ windows: [Window], of pid: pid_t) -> [Window] {
+	guard AXIsProcessTrusted() else { return windows.filter(\.onScreen) }
+	let elements = elements(application(pid), kAXWindowsAttribute)
+	var named: [CGWindowID: AXUIElement] = [:]
+	for element in elements {
+		var id: CGWindowID = 0
+		if Private.windowOf?(element, &id) == .success { named[id] = element }
+	}
+	return windows.compactMap { window in
+		var window = window
+		window.element = named[window.id] ?? elements.first { Private.windowOf == nil && frame(of: $0) == window.frame }
+		guard window.onScreen || window.element != nil else { return nil }
+		guard window.title.isEmpty, let element = window.element else { return window }
+		let title = attribute(element, kAXTitleAttribute) as? String ?? ""
+		return Window(id: window.id, title: title, frame: window.frame, onScreen: window.onScreen, element: element)
+	}
+}
+
+private func runningApps() -> [NSRunningApplication] {
+	NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited && !$0.isTerminated }
+}
+
+/// The running apps with a window or a place in the Dock, or the one named, each with its windows.
+func apps(_ request: Request) throws -> Fields {
+	let windows = serverWindows()
+	let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+	let named = try request.app.map { [try app(named: $0)] }
+	let rows = (named ?? runningApps()).compactMap { app -> Fields? in
+		let pid = app.processIdentifier
+		let own = usable(windows[pid] ?? [], of: pid)
+		if named == nil, own.isEmpty, app.activationPolicy != .regular { return nil }
+		return [
+			"app": app.localizedName ?? "", "bundle": app.bundleIdentifier ?? "", "pid": Int(pid),
+			"inFront": pid == front, "windows": own.map(\.fields),
+		]
+	}
+	return ["apps": rows]
+}
+
+/// The running app `name` names: a bundle id, a name or a process id, in any case.
+func app(named name: String) throws -> NSRunningApplication {
+	let wanted = name.lowercased()
+	let running = runningApps()
+	let found = running.filter {
+		$0.bundleIdentifier?.lowercased() == wanted || $0.localizedName?.lowercased() == wanted
+			|| String($0.processIdentifier) == wanted
+	}
+	// Of two copies, the one people see.
+	if let app = found.first(where: { $0.activationPolicy == .regular }) ?? found.first { return app }
+	let open = running.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName).sorted()
+	throw Failure("no_app", "\(name) is not running. Running: \(open.joined(separator: ", ")).")
+}
+
+/// What an action works on: an app and one of its windows.
+struct Target {
+	let app: NSRunningApplication
+	let window: Window
+	var pid: pid_t { app.processIdentifier }
+	var name: String { app.localizedName ?? app.bundleIdentifier ?? String(pid) }
+	/// Someone is using this app now.
+	var inFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+}
+
+/// The app and window a request names: without `window`, the one the app itself takes as its main window.
+func target(_ request: Request) throws -> Target {
+	guard let name = request.app else { throw Failure("bad_request", "name an app: its bundle id or its name") }
+	let app = try app(named: name)
+	let pid = app.processIdentifier
+	let windows = usable(serverWindows()[pid] ?? [], of: pid)
+	if let wanted = request.window {
+		let byTitle = windows.filter { $0.title.lowercased().contains(wanted.lowercased()) }
+		guard let window = windows.first(where: { String($0.id) == wanted }) ?? byTitle.first else {
+			throw Failure("no_window", "\(name) has no window \(wanted)", ["windows": windows.map(\.fields)])
+		}
+		return Target(app: app, window: window)
+	}
+	let main = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy
+		.compactMap { element(application(pid), $0) }
+		.compactMap { chosen in windows.first { $0.element.map { CFEqual($0, chosen) } ?? false } }
+		.first
+	guard let window = main ?? windows.first(where: \.onScreen) ?? windows.first else {
+		throw Failure("no_window", "\(name) has no window on this desktop")
+	}
+	return Target(app: app, window: window)
+}

@@ -1,0 +1,126 @@
+# The driver's protocol
+
+A driver is one program on the computer it operates. The plugin starts it over the machine's own connection and talks to
+it over its standard input and output. This page is what a driver has to do; `driver/wire.swift` is the macOS side,
+`protocol.ts` the plugin's.
+
+## Frames
+
+Both ways, one after the other, all numbers little endian:
+
+| Bytes | What |
+| --- | --- |
+| 4 | the length of what follows, 5 to 1,048,576 |
+| 1 | the kind; its high bit (`0x80`) is set while more of the same message follows |
+| 4 | the id of the request or stream |
+| the rest | the body |
+
+A message longer than 64 KiB goes in pieces of 64 KiB. Pieces of different messages may be mixed, so a click never waits
+for a picture. Order holds within one kind and id. A frame outside the bounds ends the connection. Logs go to standard
+error. The driver ends when its input ends.
+
+| Kind | From | Body |
+| --- | --- | --- |
+| 1 hello | driver, id 0, first and once | JSON `{ protocol: 1, version: "driver-v1", system: "macos", pid }` |
+| 2 request | plugin | JSON `{ do, … }`; the plugin chooses the id |
+| 3 answer | driver | JSON, the answer to the request with that id |
+| 4 failure | driver | JSON `{ code, message, … }`, instead of an answer |
+| 5 bytes | driver | a picture, sent before the answer of the same id that describes it |
+| 6 event | driver | JSON, the news of the stream with that id |
+| 7 video, 8 still | driver | a picture of the stream with that id (below) |
+| 9 input | plugin | what a viewer did (below) |
+| 10 feedback | plugin | what a viewer has drawn (below) |
+
+Requests run one after the other. The plugin refuses a driver whose `protocol` is not its own.
+
+## Requests
+
+Points are in the window, from its top left, in points (not pixels). A frame is `[x, y, width, height]`.
+
+Every request but `status`, `permissions`, `apps`, `view` and `unview` names a target: `app` (bundle id, name or process
+id) and optionally `window` (its number, or a part of its title; left out: the app's main window). An element is named by
+`ref`, or by `label` and `role`: the same label wins over one that starts with it, over one that holds it, in any case.
+
+| `do` | Takes | Answers |
+| --- | --- | --- |
+| `status` | | `{ system, osVersion, locked, permissions: [{ id, name, granted }], holder?: { name, path } }` and more a system has to say (`private` on macOS) |
+| `permissions` | `settings?` | brings up the system's own prompts for what is missing, with `settings` also its settings page; answers as `status` |
+| `apps` | `app?` | `{ apps: [{ app, bundle, pid, inFront, windows: [{ window, title, at, onScreen }] }] }` |
+| `tree` | `label?`, `role?`, `limit?` (300), `offscreen?` | `{ app, window, elements, more?, scrolledOut?, cut? }` |
+| `screenshot` | `size?` (longest edge, pixels), `region?` | a PNG as bytes, and `{ window, mimeType, width, height, region, pixelsPerPoint }` |
+| `press` | an element, or `menu` (`File > Save`); `contextMenu?` | `{ did, element }` |
+| `type` | `text`, an element?, `replace?` | `{ did, element, arrived: "yes" \| "changed" \| "unknown" }` |
+| `key` | `key` (`shift+tab`), an element?, `count?` | `{ did, focus?, selection?, warning? }`, or as `press` for a menu's shortcut |
+| `click` | an element or `x`, `y`; `button?`, `count?`; needs `mayDisturb` | `{ did, element? }` |
+| `scroll` | `dx?`, `dy?` (down and right positive), an element or `x`, `y`? | `{ did, element? }` |
+| `close_menu` | | `{ did }` |
+
+An element is `{ ref, role, at, label?, value?, valueLength?, states? }`. A `ref` (`e12`) names the same element for as
+long as it lives. Roles are macOS's without `AX`: `Button`, `CheckBox`, `RadioButton`, `TextField`, `TextArea`,
+`PopUpButton`, `ComboBox`, `MenuItem`, `Link`, `Row`, `Cell`, `StaticText`, `Image`, `Slider`, `Tab`, `Heading`, `Group`,
+`Window`. States: `disabled`, `focused`, `selected`, `expanded`, `collapsed`, `password`.
+
+Every action (`press` to `close_menu`) also takes and answers:
+
+- `see: "changes"`: `changes: { came, went, changed }`, each a list of elements, at most 25 (`cameMore`, … say how many
+  more); `see: "screenshot"`: `screenshot` as that request answers it, and its bytes.
+- `choose`: the item to take of the menu the action opens (`Green`, `Font > Bold`); answers `chose`.
+- `mayDisturb`: the caller accepts what the person at the computer notices: a click that brings the window above others, a
+  menu that has the keyboard while it is open.
+- `surroundings: { before, after }`, each `{ front, keyboard, pointer: [x, y], windowOrder: [window, …] }`. `keyboard` is
+  the app that gets what is typed; it is not always the one in front.
+- `raised: true` when the window came above others, `keyboardAwayMs`, and `note` when a person used the computer meanwhile.
+
+**The promise.** An action leaves the app in front, the keyboard, the order of the windows and the pointer as they were,
+and fails if it did not. An app in front is refused: someone is using it. A menu in a window of its own is never left open:
+with `choose` its item is taken, without it the items come back as `menu: [{ item, disabled }]` and it is closed. Without
+`mayDisturb` it is not opened, or closed at once if it opens after all. No key is sent that nothing takes.
+
+| Failure | Means |
+| --- | --- |
+| `not_permitted` | a permission is missing (`permission`, `holder`) |
+| `no_app`, `no_window`, `no_match`, `gone` | not there (any more) |
+| `ambiguous` | several elements fit (`candidates`) |
+| `in_use` | the app is in front; nothing was done |
+| `may_disturb` | needs `mayDisturb`; nothing was done, or the menu was closed again |
+| `took_keyboard`, `took_focus`, `raised_window`, `moved_pointer` | it was done, and broke the promise |
+| `disabled`, `no_action`, `no_focus`, `not_typed`, `scrolled_out`, `not_on_screen`, `menu_open` | it can't be done like this |
+| `bad_request`, `unsupported`, `failed` | the request is wrong; the system lacks what it needs; anything else |
+
+## The live view
+
+`{ do: "view", display?, codecs, width, height }` starts a stream: `codecs` in the viewer's order of preference (`"hevc"`,
+`"h264"`), `width` and `height` the largest picture it can use, in pixels. It answers `{ stream, codec, width, height,
+displays: [{ display, name, width, height, main }] }`, `codec` as WebCodecs names it. `{ do: "unview", stream }` ends it.
+An event `{ stopped: why }` says that the driver ended it.
+
+**Video and stills** start with 20 bytes, then the picture:
+
+| Bytes | What |
+| --- | --- |
+| 4 | the picture's number, rising by one within the stream, stills counted too |
+| 8 | when it was captured, in microseconds of the driver's clock |
+| 2, 2 | width, height in pixels |
+| 1 | the format: 1 H.264, 2 HEVC, 3 AV1, 16 PNG, 17 WebP |
+| 1 | flags: 1 a key frame |
+| 2 | zero |
+
+H.264 and HEVC are Annex B, with the parameter sets in every key frame; no frame refers to a later one. A still is the
+whole screen, sharp, sent once it has not changed for a moment; the next video picture replaces it.
+
+**Input** is one record after the other, a byte for the type first. Places are 0 to 65535 over the picture.
+
+| Type | Then |
+| --- | --- |
+| 1 move | u16 x, u16 y |
+| 2 button | u8 button (0 left, 1 right, 2 middle), u8 down, u8 click count, u16 x, u16 y |
+| 3 scroll | i16 dx, i16 dy (points, down and right positive), u16 x, u16 y |
+| 4 key | u8 down, u16 USB HID usage (page 7), u8 modifiers |
+| 5 text | u16 length, UTF-8 |
+| 6 shortcut | u8 modifiers, u8 length, one character as UTF-8: the driver finds its key on the computer's own layout |
+| 7 release | every button and key that is down |
+
+Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases everything when the stream or its input ends.
+
+**Feedback**: u32 the last picture drawn, u8 flags (1 send a key frame, 2 send a still), u8 zero, u16 width, u16 height the
+viewer shows now, u32 the kbit/s it may use (0: not known). A driver sends no more than a few pictures ahead of it.
