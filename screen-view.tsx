@@ -11,7 +11,6 @@ import { ComputerRow } from "./computers-part.tsx";
 import { messages } from "./messages.ts";
 import { Meter } from "./meter.tsx";
 import { ComputerChecks } from "./own.ts";
-import type { Person } from "./people.ts";
 import { computerPlugin } from "./plugin.ts";
 import styles from "./screen.module.css";
 import { Cursors } from "./screen-cursors.tsx";
@@ -49,9 +48,10 @@ export function OpenScreen({
 	mayUse,
 	attach,
 	overlap,
-	closeForAll,
-	onLeft,
-	other,
+	display,
+	isFront,
+	isMetered,
+	onState,
 }: {
 	readonly machine: MachineId;
 	readonly workspace: WorkspaceId;
@@ -59,11 +59,14 @@ export function OpenScreen({
 	readonly mayUse: boolean;
 	readonly attach: Attach;
 	readonly overlap: Run;
-	readonly closeForAll: () => void;
-	/** It was closed for everyone, or nobody shows it any more. */
-	readonly onLeft: () => void;
-	/** Leads to the other computers, where there are any. */
-	readonly other: (() => void) | undefined;
+	/** The display to show; its main one where none is given. */
+	readonly display: number | undefined;
+	/** The person has it before them; one behind another tab keeps its last picture and stops its video. */
+	readonly isFront: boolean;
+	/** The readout is asked for. */
+	readonly isMetered: boolean;
+	/** Tells how it stands, for the row of tabs above it. */
+	readonly onState: (state: ScreenState) => void;
 }) {
 	const { t } = useMessages(messages);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -72,9 +75,12 @@ export function OpenScreen({
 	const [state, setState] = useState<ScreenState>(OPENING);
 	const [keys, setKeys] = useState(0);
 	const [touch, setTouch] = usePageSlot(Touch);
-	const [metered, setMetered] = useState(false);
+	/** What it showed last, while another tab was in front. */
+	const last = useRef<HTMLCanvasElement>(null);
 	const ask = useEffectEvent(attach);
-	const left = useEffectEvent(onLeft);
+	const told = useEffectEvent(onState);
+	const kept = useEffectEvent(() => keepPicture(canvas.current, last.current));
+	const first = useEffectEvent(() => display);
 	const runOf = useEffectEvent(() => overlap);
 	useEffect(() => {
 		const shown = () => {
@@ -91,14 +97,25 @@ export function OpenScreen({
 			shown,
 			(next) => {
 				setState(next);
-				if (next.link === "closed") left();
+				told(next);
 			},
+			() => kept(),
+			first(),
 		);
 		session.current = opened;
 		opened.start();
 		return () => opened.stop();
 	}, []);
-	const { controls, displays } = state;
+	useEffect(() => session.current?.setFront(isFront), [isFront]);
+	const isShowing = useRef(display);
+	useEffect(() => {
+		if (isShowing.current === display) return;
+		isShowing.current = display;
+		// Another display is another picture: it takes another click.
+		void session.current?.control(false);
+		void session.current?.show(display);
+	}, [display]);
+	const { controls } = state;
 	const input = (record: Uint8Array) => session.current?.input(record);
 	const use = () => {
 		if (mayUse) session.current?.use();
@@ -131,47 +148,7 @@ export function OpenScreen({
 		if (on && !matchMedia("(pointer: coarse)").matches) field.current?.focus({ preventScroll: true });
 	};
 	return (
-		<div className={styles.screen} data-screen="" data-screen-link={state.link} ref={root}>
-			<div className={styles.bar} data-controls={controls}>
-				<button
-					aria-expanded={metered}
-					className={styles.who}
-					data-screen-status=""
-					onClick={() => setMetered(!metered)}
-					type="button"
-				>
-					<span className={styles.dot} />
-					{t(controls ? "controlling" : mayUse ? "clickToUse" : "watchOnly")}
-					<Others people={state.people} />
-				</button>
-				{displays.length > 1 ? (
-					<select
-						aria-label={t("screenView")}
-						onChange={(event) => {
-							// Another display is another picture: it takes another click.
-							void session.current?.control(false);
-							void session.current?.view(Number(event.target.value));
-						}}
-						value={state.display ?? displays.find(({ main }) => main)?.display}
-					>
-						{displays.map(({ display, name }) => (
-							<option key={display} value={display}>
-								{name}
-							</option>
-						))}
-					</select>
-				) : null}
-				{other === undefined ? null : (
-					<Button hierarchy="tertiary" onClick={other}>
-						{t("change")}
-					</Button>
-				)}
-				{mayUse ? (
-					<Button data-screen-close="" hierarchy="tertiary" onClick={closeForAll}>
-						{t("closeForAll")}
-					</Button>
-				) : null}
-			</div>
+		<div className={styles.screen} data-front={isFront} data-screen="" data-screen-link={state.link} ref={root}>
 			<div style={{ position: "relative", display: "flex", flex: 1, minHeight: 0 }}>
 				<ScreenStage
 					canvas={canvas}
@@ -205,7 +182,13 @@ export function OpenScreen({
 						{t(DROPPED[state.dropped.why], state.dropped.by)}
 					</output>
 				)}
-				{metered && session.current !== undefined ? <Meter session={session.current} /> : null}
+				<canvas
+					className={styles.last}
+					data-screen-last=""
+					hidden={state.size !== undefined || state.locked || state.problem !== undefined || state.link !== "open"}
+					ref={last}
+				/>
+				{isMetered && session.current !== undefined ? <Meter session={session.current} state={state} /> : null}
 				<Notice
 					again={() => void session.current?.view()}
 					controlAgain={async () => {
@@ -239,12 +222,12 @@ export function OpenScreen({
 	);
 }
 
-/** Who else has the computer's screen open, those who control it said so. */
-function Others({ people }: { readonly people: readonly Person[] }) {
-	const { t } = useMessages(messages);
-	if (people.length === 0) return null;
-	const names = people.map(({ name, controls }) => (controls ? t("controlsToo", name) : name));
-	return <span data-screen-others=""> · {t("alsoHere", names.join(", "))}</span>;
+/** Copies what `from` shows to `to`, for as long as nothing new comes. */
+function keepPicture(from: HTMLCanvasElement | null, to: HTMLCanvasElement | null): void {
+	if (from === null || to === null || from.width === 0) return;
+	to.width = from.width;
+	to.height = from.height;
+	to.getContext("2d")?.drawImage(from, 0, 0);
 }
 
 /** What stands in the way of the picture, over it. */

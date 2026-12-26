@@ -3,9 +3,11 @@
 
 import {
 	arr,
+	type Brand,
 	bool,
 	bytes,
 	int,
+	listOf,
 	lit,
 	method,
 	obj,
@@ -68,20 +70,33 @@ export const ComputerChecks = computerPlugin.remote("computer-checks", {
 	},
 });
 
+/** A tab's id, the page's own making. */
+export type TabId = Brand<string, "mac-cu-tab">;
+export const TabId = str<TabId>({ min: 1, max: 60 });
+
+/** A tab of a session's remote desktop: the computer it shows, and which display of it (0: its main one). */
+export const ScreenTab = obj({ tab: TabId, machine: MachineId, display: int({ min: 0, max: 0xffff_ffff }) });
+
+/** A tab of a session's remote desktop (see `ScreenTab`). */
+export type ScreenTab = Static<typeof ScreenTab>;
+
 /**
- * A session's screens, for the people present in it: `open` names the machines whose screens someone who may use them has
- * open there. `attach` answers where a page opens one (the screens' socket), signed in for one use: with Use of the machine,
- * or with Read alone one that is open. `close` closes one for everyone there, with Use.
+ * A session's screens, for the people present in it: `tabs`, oldest first, are the session's, the same for everyone;
+ * opening, changing and closing one takes Use of its machine. `open` names the machines whose pictures someone who may use
+ * them has there now. `attach` answers where a page opens one (the screens' socket), signed in for one use: with Use of the machine,
+ * or with Read alone one that is open. Closing a tab ends its screen for everyone there.
  */
 export const SessionScreens = computerPlugin.remote("session-screens", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { open: arr(MachineId) },
+	state: { tabs: listOf(ScreenTab), open: arr(MachineId) },
 	methods: {
 		attach: method(obj({ machine: MachineId }), obj({ url: str() })),
-		close: method(obj({ machine: MachineId })),
+		openTab: method(ScreenTab),
+		changeTab: method(ScreenTab),
+		closeTab: method(obj({ tab: TabId })),
 	},
 });
 

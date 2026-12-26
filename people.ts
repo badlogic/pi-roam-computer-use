@@ -12,6 +12,8 @@ export type Member = {
 	readonly name: string;
 	readonly controls: boolean;
 	readonly session: SessionId;
+	/** Whether they have pictures of it now: a page behind another is nobody there. */
+	readonly shows: boolean;
 	/** Whether they are told of someone in `session`, who they are and where they point. */
 	hears(session: SessionId): boolean;
 	readonly display: number | undefined;
@@ -45,7 +47,9 @@ export class People {
 	/** Tells everyone who else is there now. */
 	changed(): void {
 		for (const [id, member] of this.#members) {
-			const others = [...this.#members].filter(([other, { session }]) => other !== id && member.hears(session));
+			const others = [...this.#members].filter(
+				([other, { session, shows }]) => other !== id && shows && member.hears(session),
+			);
 			member.people(others.map(([other, { name, controls }]) => ({ id: other, name, controls })));
 		}
 	}

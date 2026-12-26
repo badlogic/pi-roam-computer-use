@@ -1,9 +1,10 @@
-// A session's screens for the people in it: which are open, where a page opens one, and closing one for everyone. The rule
+// A session's screens for the people in it: its tabs, which screens are open, and where a page opens one. The rule
 // is the terminals': Use of the machine in the session opens, works and closes its screen, Read alone watches one that is
 // open there. Agents get nothing of it. The screens themselves go over a socket of their own (`screens.ts`).
 
 import {
 	allow,
+	type Ctx,
 	deny,
 	type FacetHost,
 	forbidden,
@@ -22,7 +23,8 @@ import {
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { messages } from "./messages.ts";
 import type { OpenScreens } from "./open-screens.ts";
-import { SessionScreens, screenPath } from "./own.ts";
+import { type ScreenTab, SessionScreens, screenPath, type TabId } from "./own.ts";
+import { TabsStore } from "./tabs-store.ts";
 
 const PRESENT = allow({});
 const NOT_HERE = deny("computer use: people present in this session only");
@@ -36,7 +38,23 @@ export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: O
 			const caller = callerOfPrincipal(principal);
 			const things = self.get(Things, {});
 			const signIns = self.get(SignIns, {});
+			const store = self.get(TabsStore, {});
+			const tabsNow = async (ctx: Ctx) => (await store.tabs.ofSession.page({ session }, 100, ctx)).items;
+			const tabOf = async (tab: TabId, ctx: Ctx) => (await tabsNow(ctx)).find((row) => row.tab === tab);
+			const needUse = async (machine: MachineId, ctx: Ctx) => {
+				checkMachine(machine, caller, await machineAnswer(things, workspace, machine, caller, ctx));
+				ctx.abortSignal?.throwIfAborted();
+			};
+			/** Takes a tab off `machine`: with Use of it, or once there is no such machine any more. */
+			const mayTake = async (machine: MachineId, ctx: Ctx) => {
+				if ((await things.kindOf({ thing: machine }, ctx)) !== null) await needUse(machine, ctx);
+			};
+			/** Tab `before` is gone: with the last one of its machine that screen is over for everyone here. */
+			const ended = async ({ machine }: ScreenTab, ctx: Ctx) => {
+				if (!(await tabsNow(ctx)).some((row) => row.machine === machine)) screens.close(session, machine);
+			};
 			return {
+				tabs: self.list("tabs", [[store.tabs.ofSession, { session }]]).value,
 				open: self.follow<MachineId[]>(async (observer, context) => {
 					const tell = () => {
 						const value = screens.shownIn(session);
@@ -65,10 +83,25 @@ export function serveSessionScreens(host: FacetHost<PiRoamPrincipal>, screens: O
 					}
 					return signIns.urlToken({ signIn: signedIn.signIn, path: screenPath(session, machine) }, ctx);
 				},
-				close: async ({ machine }, ctx) => {
-					checkMachine(machine, caller, await machineAnswer(things, workspace, machine, caller, ctx));
-					ctx.abortSignal?.throwIfAborted();
-					screens.close(session, machine);
+				openTab: async ({ tab, machine, display }, ctx) => {
+					await needUse(machine, ctx);
+					await store.add({ session, tab, machine, display }, ctx);
+					return null;
+				},
+				changeTab: async ({ tab, machine, display }, ctx) => {
+					const before = await tabOf(tab, ctx);
+					await needUse(machine, ctx);
+					if (before !== undefined && before.machine !== machine) await mayTake(before.machine, ctx);
+					await store.change({ session, tab, machine, display }, ctx);
+					if (before !== undefined && before.machine !== machine) await ended(before, ctx);
+					return null;
+				},
+				closeTab: async ({ tab }, ctx) => {
+					const before = await tabOf(tab, ctx);
+					if (before === undefined) return null;
+					await mayTake(before.machine, ctx);
+					await store.remove({ session, tab }, ctx);
+					await ended(before, ctx);
 					return null;
 				},
 			};

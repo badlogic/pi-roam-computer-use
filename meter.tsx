@@ -5,13 +5,14 @@ import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useRef, useState } from "react";
 import { FingerTrace } from "./finger-trace.ts";
 import { messages } from "./messages.ts";
+import type { Person } from "./people.ts";
 import styles from "./screen.module.css";
-import type { Measured, ScreenSession } from "./screen-session.ts";
+import type { Measured, ScreenSession, ScreenState } from "./screen-session.ts";
 
 /** How often it counts anew. */
 const EVERY_MS = 1000;
 
-export function Meter({ session }: { readonly session: ScreenSession }) {
+export function Meter({ session, state }: { readonly session: ScreenSession; readonly state: ScreenState }) {
 	const { t } = useMessages(messages);
 	const [measured, setMeasured] = useState<Measured>();
 	const root = useRef<HTMLDivElement>(null);
@@ -36,6 +37,10 @@ export function Meter({ session }: { readonly session: ScreenSession }) {
 	};
 	return (
 		<div className={styles.meter} data-screen-meter="" ref={root}>
+			<span>
+				{t(state.controls ? "controlling" : "watchOnly")}
+				<Others people={state.people} />
+			</span>
 			<output>{measured === undefined ? "…" : lineOf(measured)}</output>
 			<button data-screen-record="" onClick={() => (trace === undefined ? record() : trace.stop())} type="button">
 				{trace === undefined ? t("recordFingers") : t("stopRecording", trace.count)}
@@ -58,4 +63,12 @@ function lineOf({ pictures, bytes, answerMs, delay, size }: Measured): string {
 	const pixels = size === undefined ? "–" : `${size.width}×${size.height}`;
 	const late = delay === undefined ? "–" : `${Math.round(delay.half)} (${Math.round(delay.worst)}) ms`;
 	return `${late} · ${pictures}/s · ${megabits.toFixed(1)} Mbit/s · ↔ ${Math.round(answerMs)} ms · ${pixels}`;
+}
+
+/** Who else has the computer's screen open, those who control it said so. */
+export function Others({ people }: { readonly people: readonly Person[] }) {
+	const { t } = useMessages(messages);
+	if (people.length === 0) return null;
+	const names = people.map(({ name, controls }) => (controls ? t("controlsToo", name) : name));
+	return <span data-screen-others=""> · {t("alsoHere", names.join(", "))}</span>;
 }

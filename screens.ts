@@ -315,6 +315,12 @@ class Viewer implements Member, Seat, Shower {
 		stream.driver.send(KIND.input, stream.id, input);
 	}
 
+	/** It has pictures now, or no longer: that counts for who may see it and for who is there. */
+	#showsNow(): void {
+		this.#rooms.screens.changed();
+		this.#computer.people.changed();
+	}
+
 	get shows(): boolean {
 		return this.#stream !== undefined;
 	}
@@ -527,7 +533,7 @@ class Viewer implements Member, Seat, Shower {
 			this.#ctx,
 		);
 		this.#stream = { number, driver, id: stream, stands: "waits", sent: 0, did: 0, release };
-		this.#rooms.screens.changed();
+		this.#showsNow();
 		try {
 			const { fields } = await answer;
 			if (turn !== this.#turn) return;
@@ -586,7 +592,7 @@ class Viewer implements Member, Seat, Shower {
 	#ended(why: string): void {
 		this.#stream?.release();
 		this.#stream = undefined;
-		this.#rooms.screens.changed();
+		this.#showsNow();
 		this.#turn++;
 		this.#giveBack();
 		if (!this.#closed) this.#answer(KIND.event, 0, { stopped: why });
@@ -598,7 +604,7 @@ class Viewer implements Member, Seat, Shower {
 		const stream = this.#stream;
 		this.#stream = undefined;
 		stream?.driver.endStream(stream.id);
-		if (stream !== undefined) this.#rooms.screens.changed();
+		if (stream !== undefined) this.#showsNow();
 		stream?.release();
 	}
 

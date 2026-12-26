@@ -112,6 +112,8 @@ export class ScreenSession {
 	#state = OPENING;
 	#view = NO_VIEW;
 	#hidden: ReturnType<typeof setTimeout> | undefined;
+	#isFront = true;
+	readonly #onAway: () => void;
 	#askedAgain = 0;
 	/** Someone at the computer stopped the pictures: only the person here asks for them again. */
 	#stoppedThere = false;
@@ -139,7 +141,12 @@ export class ScreenSession {
 		link: { readonly attach: Attach; readonly runOf: () => Run },
 		shown: () => Size,
 		onChange: (state: ScreenState) => void,
+		/** Before its picture goes because nobody looks at it: the last moment to keep one. */
+		onAway: () => void = () => {},
+		display?: number,
 	) {
+		this.#onAway = onAway;
+		if (display !== undefined) this.#state = { ...this.#state, display };
 		this.#canvas = canvas;
 		this.#shown = shown;
 		this.#onChange = onChange;
@@ -198,6 +205,14 @@ export class ScreenSession {
 		this.#link.stop();
 	}
 
+	/** Shows display `display` from now on, its main one where none is given: at once, or when the person looks at it. */
+	async show(display: number | undefined): Promise<void> {
+		const { display: _before, ...state } = this.#state;
+		this.#state = display === undefined ? state : { ...state, display };
+		if (this.#isFront) await this.view();
+		else this.#blank();
+	}
+
 	/** The person asks for the pictures, of display `display` from now on where one is given. */
 	async view(display = this.#state.display): Promise<void> {
 		// Nothing of the last view stays: neither its picture, which another display's is easily taken for, nor its lock.
@@ -205,7 +220,7 @@ export class ScreenSession {
 		// Who controlled the last view is given the control of this one, and watches until then.
 		this.#change({ locked: false, controls: false });
 		this.#stoppedThere = false;
-		if (document.hidden) return;
+		if (document.hidden || !this.#isFront) return;
 		const turn = this.#turn;
 		const { problem: _solved, ...state } = this.#state;
 		this.#state = state;
@@ -395,16 +410,25 @@ export class ScreenSession {
 		else this.#seen();
 	}
 
+	/** Whether the person has this screen before them: one behind another tab stops as on a hidden page. */
+	setFront(isFront: boolean): void {
+		if (this.#isFront === isFront) return;
+		this.#isFront = isFront;
+		if (!isFront && (this.#state.controls || this.#state.taking)) void this.control(false);
+		this.#seen();
+	}
+
 	/** The page is seen, or the link is there: the pictures are asked for where that is still to do. */
 	readonly #seen = (): void => {
 		clearTimeout(this.#hidden);
-		if (!document.hidden) {
+		if (!document.hidden && this.#isFront) {
 			const { link, locked } = this.#state;
 			const wanted = this.#view.kind === "none" && !this.#stoppedThere && !locked;
 			if (wanted && link === "open") void this.view();
 			return;
 		}
 		this.#hidden = setTimeout(() => {
+			this.#onAway();
 			this.#blank();
 			// Nobody tells a page without a view when the screen is unlocked: it asks once it is seen again.
 			this.#change({ controls: false, locked: false });

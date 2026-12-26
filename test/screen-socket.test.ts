@@ -31,7 +31,7 @@ import {
 	testHarness,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { encodePoint, SessionScreens } from "../own.ts";
+import { encodePoint, SessionScreens, type TabId } from "../own.ts";
 import { encode, KIND } from "../protocol.ts";
 import { encodeHeld, press, pressKey, typeText } from "../screen-input.ts";
 import { type PlainPage, plainPage, until, type Who } from "./plain-page.ts";
@@ -142,10 +142,6 @@ describe("someone who may only read the session", () => {
 			await watching.ask({ do: "ping" });
 			assert.deepEqual(await inputs(), []);
 			assert.equal((await log()).includes("control on"), false);
-			await assert.rejects(
-				screensOf(who, (held, ctx) => held.close({ machine }, ctx)),
-				{ code: "forbidden" },
-			);
 			assert.equal(watching.state.code, 0);
 			shows.socket.close();
 			await until(() => watching.state.code !== 0, "the end with the last who shows it");
@@ -200,22 +196,29 @@ describe("someone who may only read,", () => {
 });
 
 describe("someone who may use the machine in the session", () => {
-	it("opens its screen, controls it, and closes it for everyone", async () => {
-		const who = await ann();
+	it("opens a tab everyone there sees, and closes it for everyone; who only reads changes nothing", async () => {
+		const [who, reader] = [await ann(), await person(server, { name: "Vi", in: [place()], role: "viewer" }, context)];
+		const tab = "one" as TabId;
 		const opened = await page(who);
 		await opened.view();
-		assert.equal((await opened.ask({ do: "control", on: true })).controls, true);
 		const other = await page(await owner(server, context));
 		await other.view();
-		await screensOf(who, async (held, ctx) => {
-			assert.deepEqual(held.open.value, [machine]);
-			await held.close({ machine }, ctx);
+		await screensOf(who, (held, ctx) => held.openTab({ tab, machine, display: 0 }, ctx));
+		await screensOf(reader, async (held, ctx) => {
+			await untilHeld(held.tabs, ({ rows }) => rows.length === 1, ctx);
+			for (const refused of [
+				held.openTab({ tab: "two" as TabId, machine, display: 0 }, ctx),
+				held.changeTab({ tab, machine, display: 2 }, ctx),
+				held.closeTab({ tab }, ctx),
+			])
+				await assert.rejects(refused, { code: "forbidden" });
+			const listed = await held.tabs.watch(ctx);
+			assert.deepEqual(listed.value.rows, [{ tab, machine, display: 0 }]);
+			await listed.stop();
 		});
+		await screensOf(who, (held, ctx) => held.closeTab({ tab }, ctx));
 		await until(() => opened.state.code !== 0 && other.state.code !== 0, "both closed");
 		assert.deepEqual([opened.state.code, other.state.code], [4410, 4410]);
-		await screensOf(who, async (held, ctx) => {
-			await untilHeld(held.open, (open) => open.length === 0, ctx);
-		});
 	});
 
 	it("goes on watching what others show when they may only read from now on, and controls nothing", async () => {
