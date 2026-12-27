@@ -30,7 +30,7 @@ import { whileAllowed } from "./agent-rights.ts";
 import { ComputerToolsKind } from "./contract.ts";
 import pins from "./driver.json" with { type: "json" };
 import { DriverFiles } from "./driver-file.ts";
-import { refusal } from "./driver-process.ts";
+import { againWhenLost, refusal } from "./driver-process.ts";
 import { Drivers } from "./drivers.ts";
 import { messages } from "./messages.ts";
 import { AgentComputers, ComputerChecks } from "./own.ts";
@@ -114,12 +114,22 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>, drivers: DriversNo
 				run: async ({ machine, command }, ctx) => {
 					const action = { session, machine, command };
 					return whileAllowed(action, ctx, async (context) => {
-						const at = await reachFor({ things, keep: keep.value }, placeOf(session), machine, caller, context);
-						try {
+						const work = async () => {
+							// Asked anew each time: whether they may, and the machine's connection.
+							const at = await reachFor(
+								{ things, keep: keep.value },
+								placeOf(session),
+								machine,
+								caller,
+								context,
+							);
 							const driver = await drivers().driver(at.host, at.name, context);
 							const { fields, picture } = await driver.ask(command, context);
 							const more = command.do === "status" ? await local(drivers(), at.host, context) : {};
 							return { answer: JSON.stringify({ ...fields, ...more }), ...(picture && { picture }) };
+						};
+						try {
+							return await againWhenLost(command.do, context, work);
 						} catch (error) {
 							context.abortSignal?.throwIfAborted();
 							throw refusal(error);

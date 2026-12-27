@@ -6,7 +6,7 @@ import { type ChordError, type Context, invalid, isChordError, type MessageData 
 import { NodeExecutionEnv, openProcess, RemoteExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
 import { messages } from "./messages.ts";
-import { Decoder, encode, frameHead, KIND, type Message, PROTOCOL } from "./protocol.ts";
+import { type Command, Decoder, encode, frameHead, KIND, type Message, PROTOCOL } from "./protocol.ts";
 import { SaidError } from "./said-error.ts";
 
 /** A program running on a machine: bytes in, bytes out. */
@@ -16,7 +16,7 @@ export type Program = {
 	closeInput(): void;
 	/** Ends it at once. */
 	kill(): void;
-	/** Resolves or rejects once it ended. */
+	/** Resolves once it ended, to its exit code where it is known; rejects when the connection to it is lost. */
 	readonly exited: Promise<unknown>;
 };
 
@@ -53,11 +53,10 @@ function startHere(cwd: string, argv: readonly string[], output: ProgramOutput):
 	child.stderr.on("data", output.onStderr);
 	// A write after its end: `exited` says so.
 	child.stdin.on("error", () => {});
-	const exited = new Promise((resolve, reject) => {
-		child.once("close", resolve);
-		child.once("error", reject);
+	const exited = new Promise((resolve) => {
+		child.once("close", (code, signal) => resolve(signal ?? code));
+		child.once("error", resolve);
 	});
-	exited.catch(() => {});
 	return new Promise((resolve, reject) => {
 		child.once("error", reject);
 		child.once("spawn", () =>
@@ -83,6 +82,42 @@ export class DriverFailure extends Error {
 	constructor(fields: Readonly<Record<string, unknown>>) {
 		super(String(fields.message));
 		this.fields = fields;
+	}
+}
+
+/** The connection to the computer is gone, and its driver with it. */
+export class ConnectionLost extends SaidError {
+	constructor(why: string) {
+		super(`the connection to the computer was lost: ${why}`, messages.message("connectionLost"));
+	}
+}
+
+/** Whether `error` says that a connection was lost: the driver's own, or that of a command on the computer. */
+function isLost(error: unknown): boolean {
+	return (
+		error instanceof ConnectionLost || (error as { fields?: { lost?: unknown } } | undefined)?.fields?.lost === true
+	);
+}
+
+/** What only reads: done twice it does nothing twice. */
+const READS: ReadonlySet<Command["do"]> = new Set(["status", "apps", "tree", "screenshot"]);
+
+/**
+ * Does `work`, which asks a driver for `verb`. A connection lost meanwhile is there again at the next use: what only reads is
+ * asked once more. Anything else may be done already, and is said to be.
+ */
+export async function againWhenLost<T>(verb: Command["do"], context: Context, work: () => Promise<T>): Promise<T> {
+	try {
+		return await work();
+	} catch (error) {
+		if (!isLost(error)) throw error;
+		context.abortSignal?.throwIfAborted();
+		if (READS.has(verb)) return work();
+		const why = error instanceof Error ? error.message : String(error);
+		throw new SaidError(
+			`${why}. Whether ${verb} was done is not known: look before you do it again`,
+			messages.message("connectionLost"),
+		);
 	}
 }
 
@@ -114,7 +149,8 @@ export class Driver {
 	#program: Program | undefined;
 	#last = 0;
 	#log = "";
-	#over = false;
+	/** Why it is over, once it is. */
+	#over: Error | undefined;
 	readonly #answerMs: number;
 
 	private constructor(answerMs: number) {
@@ -132,7 +168,7 @@ export class Driver {
 		driver.#program = await start({
 			onStdout: (bytes) => {
 				try {
-					if (!driver.#over) decoder.push(bytes);
+					if (driver.#over === undefined) decoder.push(bytes);
 				} catch (error) {
 					driver.#end(`the driver broke its protocol: ${String(error)}`);
 				}
@@ -141,8 +177,13 @@ export class Driver {
 				driver.#log = (driver.#log + Buffer.from(bytes).toString()).slice(-LOG_MAX);
 			},
 		});
-		const ended = () => driver.#end(`the driver ended${driver.#log === "" ? "" : `: ${driver.#log.trim()}`}`);
-		driver.#program.exited.then(ended, ended);
+		const log = () => (driver.#log === "" ? "" : `: ${driver.#log.trim()}`);
+		driver.#program.exited.then(
+			(code) =>
+				driver.#end(`the driver ended${code === 0 || code === undefined ? "" : ` (${String(code)})`}${log()}`),
+			(error) =>
+				driver.#end(new ConnectionLost(`${error instanceof Error ? error.message : String(error)}${log()}`)),
+		);
 		const timer = setTimeout(() => driver.#end("the driver did not start in time"), HELLO_MS);
 		try {
 			await driver.#hello.promise;
@@ -193,7 +234,8 @@ export class Driver {
 	/** Asks `request` as `id`; `takeBack` is called when its answer is no longer waited for. */
 	#ask(id: number, request: object, context: Context, takeBack: () => void): Promise<DriverAnswer> {
 		if (context.abortSignal?.aborted === true) return Promise.reject(context.abortSignal.reason);
-		if (this.#over) return Promise.reject(new Error("the driver ended: try again"));
+		if (this.#over instanceof ConnectionLost) return Promise.reject(this.#over);
+		if (this.#over !== undefined) return Promise.reject(new Error("the driver ended: try again"));
 		return new Promise((resolve, reject) => {
 			const settle = (act: () => void) => {
 				clearTimeout(timer);
@@ -220,12 +262,12 @@ export class Driver {
 
 	/** Sends message `kind` of `id`; dropped once it ended. */
 	send(kind: number, id: number, body: Uint8Array): void {
-		if (!this.#over) this.#program?.write(encode(kind, id, body));
+		if (this.#over === undefined) this.#program?.write(encode(kind, id, body));
 	}
 
 	/** Sends whole frame `frame` as it is; dropped once it ended. */
 	forward(frame: Uint8Array): void {
-		if (!this.#over) this.#program?.write(frame);
+		if (this.#over === undefined) this.#program?.write(frame);
 	}
 
 	/** Ends it. */
@@ -265,16 +307,17 @@ export class Driver {
 		return true;
 	}
 
-	#end(why: string): void {
-		if (this.#over) return;
-		this.#over = true;
-		const error = new Error(why);
+	#end(why: string | ConnectionLost): void {
+		if (this.#over !== undefined) return;
+		const error = typeof why === "string" ? new Error(why) : why;
+		this.#over = error;
+		// First: whoever asks again once their request failed gets another driver.
+		this.#ended.resolve();
 		this.#hello.reject(error);
 		for (const waiting of [...this.#waiting.values()]) waiting.reject(error);
-		for (const { onEnd } of this.#streams.values()) onEnd(why);
+		for (const { onEnd } of this.#streams.values()) onEnd(error.message);
 		this.#streams.clear();
 		if (this.#program !== undefined) stop(this.#program);
-		this.#ended.resolve();
 	}
 }
 

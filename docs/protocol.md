@@ -185,7 +185,9 @@ Modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd (Windows: win). The driver releases eve
 everything sharp), u8 zero, u16 width, u16 height the viewer shows now, u32 the kbit/s it may use (0: not known). A viewer
 sends it after each picture and when something in it changes. A driver sends no more pictures ahead of it than the line
 holds and then the newest, follows the line with its bit rate, sends stills in small pieces, and takes a new size with a key
-frame. The drivers take what the line carries from these answers alone.
+frame. The drivers take what the line carries from these answers alone. All streams of a driver together send no more than
+3 MiB a second, with 1 MiB saved up at most, stills only while half of that is left: what may not go is dropped for the
+newest.
 
 ## Windows
 

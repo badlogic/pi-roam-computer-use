@@ -489,7 +489,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 
 	/// Sends the newest picture as video, unless the viewer is behind or has it already.
 	private func encode() {
-		guard let encoder, let (picture, captured) = latest, wantsKey || !changed.isEmpty, line.takesPicture else {
+		guard let encoder, let (picture, captured) = latest, wantsKey || !changed.isEmpty, line.takesPicture,
+			budget.takesPicture
+		else {
 			return
 		}
 		let key = wantsKey
@@ -516,6 +518,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			self?.queue.async {
 				guard let self, self.round == now else { return }
 				self.line.sendsVideo(number, message.count)
+				budget.sends(message.count)
 				output.send(.video, id, message)
 			}
 		}
@@ -536,13 +539,14 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	/// Sends the next place sharp that has been quiet for a moment, as long as the line holds more.
 	private func sharpen() {
 		encode()
-		guard !stopped, changed.isEmpty, line.takesStill, let (picture, captured) = latest else { return }
+		guard !stopped, changed.isEmpty, line.takesStill, budget.takesStill, let (picture, captured) = latest else { return }
 		guard let rectangle = soft.quiet(for: quiet, most: stillPixels) else { return }
 		// What was captured meanwhile comes before the next.
 		queue.async { [weak self] in self?.sharpen() }
 		if let data = png(picture, rectangle) {
 			stillsSent += 1
 			line.sendsStill(stillsSent, data.count)
+			budget.sends(data.count)
 			let header = pictureHeader(
 				stillsSent, captured, width, height, Format.png.rawValue, key: true, [rectangle])
 			output.send(.still, id, header + data)

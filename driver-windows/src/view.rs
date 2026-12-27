@@ -18,7 +18,7 @@ use crate::caret;
 use crate::changes::{Rect, SoftPlaces, joined};
 use crate::encode::{Codec, Encoder, Media};
 use crate::input;
-use crate::line::Line;
+use crate::line::{Budget, Line};
 use crate::pixels::{Pixels, Scaler, to_nv12};
 use crate::pointer;
 use crate::queue::{Area, Grip, Lost, News as Hand, Tell};
@@ -39,6 +39,9 @@ const STILL: i32 = 96_000;
 const POINTER: Duration = Duration::from_millis(150);
 /// The number of PNG in a picture's header.
 const PNG: u8 = 16;
+
+/// What all streams together may still send.
+static BUDGET: Mutex<Budget> = Mutex::new(Budget::new());
 
 /// The streams running, by the id of the request that started each.
 #[derive(Clone, Default)]
@@ -486,7 +489,7 @@ impl<'a> Stream<'a> {
 	fn patience(&self) -> Duration {
 		const LONGEST: Duration = Duration::from_millis(50);
 		if self.captured > 0 && (!self.changed.is_empty() || self.wants_key) && self.line.takes_picture() {
-			// The encoder left one out to keep its bit rate.
+			// The encoder left one out to keep its bit rate, or all streams together sent enough for now.
 			return Duration::from_millis(2);
 		}
 		let next = self
@@ -530,7 +533,7 @@ impl<'a> Stream<'a> {
 	fn encode(&mut self) -> Result<(), Failure> {
 		// Before the first picture there is nothing to show.
 		let nothing = self.captured == 0 || self.changed.is_empty() && !self.wants_key;
-		if nothing || !self.line.takes_picture() {
+		if nothing || !self.line.takes_picture() || !BUDGET.lock().unwrap().takes_picture(Instant::now()) {
 			return Ok(());
 		}
 		let key = std::mem::take(&mut self.wants_key);
@@ -548,6 +551,7 @@ impl<'a> Stream<'a> {
 		let mut body = self.header(self.sent_videos, self.codec as u8, key, &new);
 		body.extend_from_slice(&data);
 		self.line.sends_video(self.sent_videos, body.len(), now);
+		BUDGET.lock().unwrap().sends(body.len(), now);
 		self.output.send(kind::VIDEO, self.id, body);
 		Ok(())
 	}
@@ -556,6 +560,9 @@ impl<'a> Stream<'a> {
 	/// meanwhile comes before the one after it.
 	fn sharpen(&mut self) -> Result<(), Failure> {
 		if !self.changed.is_empty() || self.wants_key || !self.line.takes_still() {
+			return Ok(());
+		}
+		if !BUDGET.lock().unwrap().takes_still(Instant::now()) {
 			return Ok(());
 		}
 		let Some(place) = self.soft.quiet(self.rhythm.quiet(), STILL, Instant::now()) else {
@@ -573,6 +580,7 @@ impl<'a> Stream<'a> {
 		let mut body = self.header(self.sent_stills, PNG, true, &[place]);
 		body.extend_from_slice(&bytes);
 		self.line.sends_still(self.sent_stills, body.len(), Instant::now());
+		BUDGET.lock().unwrap().sends(body.len(), Instant::now());
 		self.output.send(kind::STILL, self.id, body);
 		Ok(())
 	}

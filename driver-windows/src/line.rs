@@ -1,6 +1,6 @@
 //! The line to a viewer, as its answers show it: how long the way there and back takes, how much goes through, and so how
 //! much may be under way. More than the line carries only waits somewhere on it, and everything after it with it. The same
-//! numbers as the Mac's (`driver/line.swift`). It knows nothing of Windows: `rustc --test src/line.rs`.
+//! numbers as the Mac's (`driver/line.swift`). And the most that all viewers together get. It knows nothing of Windows: `rustc --test src/line.rs`.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -14,6 +14,9 @@ struct Item {
 /// What the line carries, in bits a second: where it starts, and between what it moves.
 const START: f64 = 15_000_000.0;
 const SPEEDS: std::ops::RangeInclusive<f64> = 750_000.0..=50_000_000.0;
+
+/// The encoder's bit rate, between what.
+const RATES: std::ops::RangeInclusive<f64> = 600_000.0..=20_000_000.0;
 
 /// How long the shortest way counts: a line may get longer.
 const MEMORY: Duration = Duration::from_secs(5);
@@ -53,7 +56,7 @@ impl Line {
 
 	/// The encoder's bit rate: a little less than the line carries, so that what waits gets through.
 	pub fn rate(&self) -> u32 {
-		(self.carries * 0.8).clamp(600_000.0, 40_000_000.0) as u32
+		(self.carries * 0.8).clamp(*RATES.start(), *RATES.end()) as u32
 	}
 
 	/// Whether another picture may go: as many as the line is long at 60 a second, as long as they are no more than it
@@ -116,6 +119,49 @@ impl Line {
 	}
 }
 
+/// What all views of this driver together may send, whatever their lines carry: a connection may end one that sends too much
+/// for long, and with it everything else that goes over it. A picture that may not go now is not kept: the newest goes once
+/// one may.
+pub struct Budget {
+	/// The bytes that may go now. The last picture may be larger: that is made up for before the next.
+	left: f64,
+	/// When it was looked at last.
+	at: Option<Instant>,
+}
+
+/// The bytes a second, and the most that is saved up while nothing goes.
+const PER_SECOND: f64 = (3 << 20) as f64;
+const SAVED: f64 = (1 << 20) as f64;
+
+impl Budget {
+	pub const fn new() -> Self {
+		Budget { left: SAVED, at: None }
+	}
+
+	fn look(&mut self, now: Instant) -> f64 {
+		let since = self
+			.at
+			.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
+		self.at = Some(self.at.map_or(now, |at| at.max(now)));
+		self.left = (self.left + since * PER_SECOND).min(SAVED);
+		self.left
+	}
+
+	pub fn takes_picture(&mut self, now: Instant) -> bool {
+		self.look(now) > 0.0
+	}
+
+	/// Stills leave half of it for what moves.
+	pub fn takes_still(&mut self, now: Instant) -> bool {
+		self.look(now) > SAVED / 2.0
+	}
+
+	pub fn sends(&mut self, bytes: usize, now: Instant) {
+		self.look(now);
+		self.left -= bytes as f64;
+	}
+}
+
 /// The seconds from `from` to `to`, a millisecond at least.
 fn seconds(from: Instant, to: Instant) -> f64 {
 	to.saturating_duration_since(from).as_secs_f64().max(0.001)
@@ -173,6 +219,50 @@ mod tests {
 		assert!(slow.rate() < 4_000_000, "{}", slow.rate());
 		let (fast, _) = run(MS * 30, 45e6, 60_000);
 		assert!(fast.rate() > 15_000_000, "{}", fast.rate());
+		assert!(fast.rate() <= 20_000_000, "{}", fast.rate());
+	}
+
+	#[test]
+	fn all_views_together_send_no_more_than_the_budget_however_they_are_looked_at() {
+		let start = Instant::now();
+		let mut budget = Budget::new();
+		let (mut sent, picture) = (0, 400_000);
+		// Two views that always have a large picture, over lines that would take all of them.
+		for ms in 0..60_000 {
+			let now = start + MS * ms;
+			for _ in 0..2 {
+				if budget.takes_picture(now) {
+					budget.sends(picture, now);
+					sent += picture;
+				}
+			}
+			let most = SAVED + PER_SECOND * f64::from(ms) / 1000.0 + picture as f64;
+			assert!(sent as f64 <= most, "{sent} after {ms} ms");
+		}
+		// And it is used.
+		assert!(sent as f64 > PER_SECOND * 59.0, "{sent}");
+	}
+
+	#[test]
+	fn a_rest_saves_up_little() {
+		let start = Instant::now();
+		let mut budget = Budget::new();
+		assert!(budget.takes_picture(start));
+		let later = start + Duration::from_secs(3600);
+		budget.sends(SAVED as usize, later);
+		assert!(!budget.takes_picture(later));
+		assert!(budget.takes_picture(later + MS));
+	}
+
+	#[test]
+	fn stills_leave_room_for_what_moves() {
+		let now = Instant::now();
+		let mut budget = Budget::new();
+		while budget.takes_still(now) {
+			budget.sends(100_000, now);
+		}
+		assert!(budget.takes_picture(now));
+		assert!(!budget.takes_still(now + MS));
 	}
 
 	#[test]

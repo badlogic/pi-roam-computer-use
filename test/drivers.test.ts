@@ -12,7 +12,14 @@ import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/pi-ro
 import { type ExecutionEnv, NodeExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import type { MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
 import { DriverFiles } from "../driver-file.ts";
-import { Driver, DriverFailure, type ProgramOutput, refusal } from "../driver-process.ts";
+import {
+	againWhenLost,
+	ConnectionLost,
+	Driver,
+	DriverFailure,
+	type ProgramOutput,
+	refusal,
+} from "../driver-process.ts";
 import { Drivers } from "../drivers.ts";
 import { encode, KIND } from "../protocol.ts";
 import { SaidError } from "../said-error.ts";
@@ -140,7 +147,10 @@ describe("the driver", () => {
 	it("fails what it was asked when it ends, and is started again at the next use", async () => {
 		const host = mac();
 		const driver = await drivers.driver(host, "mac", context);
-		await assert.rejects(driver.ask({ do: "press", app: "Notes", label: "Crash" }, context), /the driver ended/);
+		await assert.rejects(
+			driver.ask({ do: "press", app: "Notes", label: "Crash" }, context),
+			/the driver ended \(3\)/,
+		);
 		const next = await drivers.driver(host, "mac", context);
 		assert.notEqual(next, driver);
 		assert.equal((await next.ask({ do: "status" }, context)).fields.system, "macos");
@@ -157,7 +167,7 @@ describe("the driver", () => {
 		await writeFile(broken, "#!/bin/sh\necho 'no display' >&2\nexit 1\n");
 		await chmod(broken, 0o755);
 		process.env.MAC_CU_DRIVER_MACOS = broken;
-		await assert.rejects(drivers.driver(mac(), "mac", context), /the driver ended: no display/);
+		await assert.rejects(drivers.driver(mac(), "mac", context), /the driver ended \(\d+\): no display/);
 	});
 
 	it("ends when nobody used it for a while, but not while something keeps it", async () => {
@@ -289,6 +299,73 @@ describe("a request nobody waits for any more", () => {
 			],
 		);
 		driver.close();
+	});
+});
+
+describe("a connection that is lost", () => {
+	/** A driver that says hello and nothing more, and how its program ends. */
+	async function started() {
+		const exited = Promise.withResolvers<unknown>();
+		const driver = await Driver.start(async ({ onStdout, onStderr }: ProgramOutput) => {
+			onStdout(encode(KIND.hello, 0, new TextEncoder().encode('{"protocol":2,"version":"silent"}')));
+			onStderr(new TextEncoder().encode("its last words\n"));
+			return { write: () => {}, closeInput: () => {}, kill: () => {}, exited: exited.promise };
+		});
+		return { driver, exited };
+	}
+
+	it("is told from a driver that ended, to whoever asks and whoever watches", async () => {
+		const lost = await started();
+		const heard: string[] = [];
+		const listener = { onFrame: () => {}, onEnd: (why: string) => void heard.push(why) };
+		const view = lost.driver.stream({ do: "view", codecs: ["h264"] }, listener, context);
+		const asked = lost.driver.ask({ do: "apps" }, context);
+		const both = Promise.all([assert.rejects(asked, ConnectionLost), assert.rejects(view.answer, ConnectionLost)]);
+		lost.exited.reject(new Error("The channel closed"));
+		await both;
+		assert.deepEqual(heard, ["the connection to the computer was lost: The channel closed: its last words"]);
+		await assert.rejects(lost.driver.ask({ do: "apps" }, context), ConnectionLost);
+
+		const ended = await started();
+		const again = ended.driver.ask({ do: "apps" }, context);
+		ended.exited.resolve(5);
+		await assert.rejects(again, (error: Error) => {
+			assert.equal(error instanceof ConnectionLost, false);
+			assert.equal(error.message, "the driver ended (5): its last words");
+			return true;
+		});
+	});
+
+	/** Does work for `verb` that fails with `errors`, one after the other, then succeeds: how often it was done. */
+	async function times(verb: Parameters<typeof againWhenLost>[0], ...errors: Error[]) {
+		let count = 0;
+		const work = async () => {
+			count++;
+			const error = errors.shift();
+			if (error !== undefined) throw error;
+			return "done";
+		};
+		const result = await againWhenLost(verb, context, work).catch((error: Error) => error.message);
+		return { count, result };
+	}
+
+	it("has what only reads asked once more, never twice", async () => {
+		const lost = () => new ConnectionLost("gone");
+		for (const verb of ["status", "apps", "tree", "screenshot"] as const) {
+			assert.deepEqual(await times(verb, lost()), { count: 2, result: "done" });
+		}
+		assert.deepEqual(await times("apps", lost(), lost()), { count: 2, result: lost().message });
+		// A command on the computer says it in its own way.
+		assert.equal((await times("apps", Object.assign(new Error("x"), { fields: { lost: true } }))).count, 2);
+		assert.deepEqual(await times("apps", new Error("the driver ended")), { count: 1, result: "the driver ended" });
+	});
+
+	it("never has an action done again, and says that it may have been done", async () => {
+		for (const verb of ["press", "type", "key", "click", "scroll", "close_menu", "permissions"] as const) {
+			const { count, result } = await times(verb, new ConnectionLost("gone"));
+			assert.equal(count, 1);
+			assert.match(result, new RegExp(`lost: gone\\. Whether ${verb} was done is not known`));
+		}
 	});
 });
 

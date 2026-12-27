@@ -171,6 +171,9 @@ It follows your line: as many pictures under way as the line holds, and fewer bi
 encoder and text drawn for it, over a made-up line of 80 ms there and back and 20 Mbit/s, scrolling came with 60 pictures a
 second, half of them within 54 ms; at 8 Mbit/s with 56, within 60 ms. A whole new window takes 0.2 to 0.5 s there.
 
+All views of a computer together send at most 3 MB a second, about 25 Mbit/s: a connection that gets more for long may end, and
+everything else on it with it. Where a large screen changes all the time, fewer pictures come, always the newest.
+
 Measured on an M5 Max, from the change on the screen to the picture's arrival on the same Mac (your network comes on top):
 
 | | Pictures a second | Data | Delay |

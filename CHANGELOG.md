@@ -12,6 +12,10 @@
 
 - A display that sleeps is woken when someone opens its screen, and stays awake while someone watches; it said that Windows
   gives no picture, and trying again did not help. The power settings stay as they are, and agents wake nothing.
+- A large screen that changes a lot no longer sends more than a connection takes for long: that could end it, and the picture and
+  the agents' calls with it. All views of a computer together send at most 3 MB a second.
+- When the connection to a computer is lost, that is what is said, not that the driver ended. What an agent only reads is asked
+  once more by itself; an action is not, and its error says that it may have been done.
 
 ## [0.4.2]
 

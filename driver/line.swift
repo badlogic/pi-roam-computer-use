@@ -30,7 +30,7 @@ struct Line {
 	private var holds: Int { Int(carries / 8 * (min(shortest, 0.4) + Line.waits)) }
 
 	/// The encoder's bit rate: a little less than the line carries, so that what waits gets through.
-	var rate: Int { Int(min(max(carries * 0.8, 600_000), 40_000_000)) }
+	var rate: Int { Int(min(max(carries * 0.8, 600_000), 20_000_000)) }
 
 	/// Whether another picture may go: as many as the line is long at 60 a second, as long as they are no more than it holds.
 	var takesPicture: Bool {
@@ -82,3 +82,47 @@ struct Line {
 		carries = min(max((carries + speed) / 2, Line.speeds.lowerBound), Line.speeds.upperBound)
 	}
 }
+
+/// What all views of this driver together may send, whatever their lines carry: a connection may end one that sends too much
+/// for long, and with it everything else that goes over it. A picture that may not go now is not kept: the newest goes once
+/// one may.
+final class Budget {
+	/// The bytes a second, and the most that is saved up while nothing goes.
+	private static let perSecond = Double(3 << 20)
+	private static let saved = Double(1 << 20)
+
+	private let lock = NSLock()
+	/// The bytes that may go now. The last picture may be larger: that is made up for before the next.
+	private var left = Budget.saved
+	/// When it was looked at last, by a clock nobody sets.
+	private var at = ProcessInfo.processInfo.systemUptime
+
+	private func look() -> Double {
+		let now = ProcessInfo.processInfo.systemUptime
+		left = min(left + (now - at) * Budget.perSecond, Budget.saved)
+		at = now
+		return left
+	}
+
+	var takesPicture: Bool {
+		lock.lock()
+		defer { lock.unlock() }
+		return look() > 0
+	}
+
+	/// Stills leave half of it for what moves.
+	var takesStill: Bool {
+		lock.lock()
+		defer { lock.unlock() }
+		return look() > Budget.saved / 2
+	}
+
+	func sends(_ bytes: Int) {
+		lock.lock()
+		defer { lock.unlock() }
+		_ = look()
+		left -= Double(bytes)
+	}
+}
+
+let budget = Budget()
