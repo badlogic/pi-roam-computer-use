@@ -1,5 +1,6 @@
 //! One capture per display, shared by everyone who watches it: Windows gives a process each display only once. The
-//! capture has a thread of its own, runs while someone watches, and has ended before the last one's end returns.
+//! capture has a thread of its own, runs while someone watches, and has ended before the last one's end returns. The
+//! display stays awake for as long.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
+use crate::awake::{self, Held};
 use crate::capture::{Capture, Missing, displays};
 use crate::changes::{Rect, differing, joined};
 use crate::pixels::Pixels;
@@ -226,26 +228,34 @@ impl Drop for Screen {
 /// Captures display `id` until nobody watches; says on `started` how its start went.
 fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 	let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+	let wanted = || !shared.state.lock().unwrap().stop;
 	let mut capture = match begin(id) {
 		Ok(capture) => {
 			shared.state.lock().unwrap().picture = Pixels::new(capture.shown.width, capture.shown.height);
 			let _ = started.send(Ok(()));
 			Some(capture)
 		}
-		Err(failure) => {
+		Err(mut failure) => {
+			if awake::is_asleep() {
+				failure.message = awake::ASLEEP.to_owned();
+			}
 			let _ = started.send(Err(failure));
 			return;
 		}
 	};
+	// Until this thread ends: with its last watcher, or with the driver.
+	let mut held = Some(Held::new());
 	let mut looked = Instant::now();
 	let mut patience = Patience::default();
 	let mut first = First::new(Instant::now());
-	while !shared.state.lock().unwrap().stop {
+	while wanted() {
 		if looked.elapsed() > LOOK || capture.is_none() {
 			looked = Instant::now();
 			let shown = desktop_shown();
 			if !shown {
-				capture = None;
+				(capture, held) = (None, None);
+			} else if held.is_none() {
+				held = Some(Held::new());
 			}
 			shared.state.lock().unwrap().locked = !shown;
 			shared.changed.notify_all();
@@ -266,9 +276,15 @@ fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 				std::thread::sleep(AGAIN);
 			}
 			None if first.is_over() => {
-				shared.state.lock().unwrap().over = Some("Windows gives no picture of this screen.".to_owned());
-				shared.changed.notify_all();
+				shared.ends("Windows gives no picture of this screen.");
 				return;
+			}
+			// Asked first: it gives no picture as long as it sleeps.
+			None if awake::wake(2, wanted) == awake::Found::Asleep => {
+				if wanted() && desktop_shown() {
+					shared.ends(awake::ASLEEP);
+					return;
+				}
 			}
 			None => match begin(id) {
 				Ok(begun) => {
@@ -278,8 +294,7 @@ fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 					capture = Some(begun);
 				}
 				Err(why) if why.code == "no_display" || patience.is_over(Instant::now()) => {
-					shared.state.lock().unwrap().over = Some(why.message);
-					shared.changed.notify_all();
+					shared.ends(&why.message);
 					return;
 				}
 				Err(_) => std::thread::sleep(AGAIN),
@@ -342,6 +357,12 @@ impl First {
 }
 
 impl Shared {
+	/// The capture is over, and why.
+	fn ends(&self, why: &str) {
+		self.state.lock().unwrap().over = Some(why.to_owned());
+		self.changed.notify_all();
+	}
+
 	/// The picture starts over with a new capture.
 	fn renew(&self, capture: &Capture) {
 		let mut state = self.state.lock().unwrap();

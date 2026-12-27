@@ -118,6 +118,9 @@ until then, and what it sends is dropped. Given back they are gone at once: what
 done yet is dropped. It fails with `not_permitted`, `locked`, or `failed` where the driver can't let go of what is held or
 can't notice the person at the computer.
 
+A display that sleeps gives no picture: `view` wakes it, as the mouse would, and it stays awake until the last stream of it
+ends. No other request does either. Where it can't be woken the stream ends and says so. A locked screen is refused before.
+
 Events: `{ stopped: why, byPerson? }`: the stream is over. `byPerson`: someone at the computer ended it, which ends every
 stream, and nobody asks again by itself. `{ locked: true }`: the screen was locked, and the stream is over but for one thing:
 nothing is captured or sent any more, the control is gone, and it says `{ locked: false }` once the screen is unlocked. The

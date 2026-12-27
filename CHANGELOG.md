@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- A display that sleeps is woken when someone opens its screen, and stays awake while someone watches; it said that Windows
+  gives no picture, and trying again did not help. The power settings stay as they are, and agents wake nothing.
+
 ## [0.4.2]
 
 ### Added

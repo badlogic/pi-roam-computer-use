@@ -137,6 +137,8 @@ picture does nothing.
   afar counts. On a Mac, macOS shows its own sign all the while: stop the sharing in it, and the picture comes back only once
   someone who may use the computer asks for it. A locked screen is neither shown nor controlled. What the driver sees of
   their mouse and keys, and that it keeps none of it, is in [SECURITY.md](SECURITY.md).
+- **A display that sleeps is woken** when you open its screen, and stays awake while someone watches. Your power settings stay
+  as they are, a locked screen stays locked, and agents wake nothing.
 
 ### On a phone
 
@@ -190,7 +192,7 @@ The driver took 5 to 9 % of one processor core meanwhile.
 - **Windows on other desktops** can be read, pressed by element and typed in, but not clicked. A minimized window often
   gives no picture.
 - **A lot of text into an app that takes only keys** goes one character after the other, at most 4,000 at once.
-- **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, sleep, protected
+- **A locked screen**: nothing is read, shown or typed, and it can't be unlocked from here. The login window, a computer that sleeps, protected
   video and password fields that keep other programs' keys out were not tried.
 - No sound, no files. Linux has no driver.
 
@@ -249,7 +251,7 @@ covered windows work in all of them.
   their way ([SECURITY.md](SECURITY.md)).
 
 **Tried on one virtual PC only** (Windows 11, no graphics card, emulated on another processor, so its times say nothing). Not
-tried: a real PC, any graphics card's encoder, a monitor that sleeps, a view that comes back once the screen is unlocked, a display that changes its
+tried: a real PC, any graphics card's encoder, waking a monitor that sleeps, a view that comes back once the screen is unlocked, a display that changes its
 size, several displays, scaling other than 100 %, a touchpad, a touch screen, a left-handed mouse, a keyboard layout other
 than US English, Remote Desktop, Windows 10 (the driver starts from version 2004 on), Windows on ARM.
 

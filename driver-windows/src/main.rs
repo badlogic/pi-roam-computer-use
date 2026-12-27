@@ -9,6 +9,7 @@
 
 mod actions;
 mod apps;
+mod awake;
 mod bridge;
 mod capture;
 mod caret;

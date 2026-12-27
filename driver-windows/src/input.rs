@@ -190,6 +190,34 @@ fn send(events: &[INPUT]) -> bool {
 	took as usize == events.len()
 }
 
+/// Moves the pointer by a pixel and back: the least that counts as somebody at the mouse, which wakes a sleeping display.
+/// Answers whether Windows took it.
+pub fn nudge() -> bool {
+	let mut at = POINT::default();
+	if unsafe { GetCursorPos(&mut at) }.is_err() {
+		return send(&[mouse_step(1), mouse_step(-1)]);
+	}
+	let right = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+	// There is nothing right of the last pixel. Back to the very place: how far a step goes is the mouse's setting.
+	let step = if at.x + 1 < right { 1 } else { -1 };
+	send(&[mouse_step(step), mouse_move(at)])
+}
+
+/// Moves the pointer sideways from where it is.
+fn mouse_step(dx: i32) -> INPUT {
+	INPUT {
+		r#type: INPUT_MOUSE,
+		Anonymous: INPUT_0 {
+			mi: MOUSEINPUT {
+				dx,
+				dwFlags: MOUSEEVENTF_MOVE,
+				dwExtraInfo: person::OWN,
+				..Default::default()
+			},
+		},
+	}
+}
+
 /// Moves the pointer to pixel `at` of the desktop.
 fn mouse_move(at: POINT) -> INPUT {
 	let part = |pixel: i32, start, length| {

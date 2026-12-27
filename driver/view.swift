@@ -113,8 +113,12 @@ func startView(_ id: UInt32, _ request: Request) throws -> Fields {
 	guard let name = asked.first(where: { hasEncoder(codecs[$0]!.type) }), let codec = codecs[name] else {
 		throw Failure("bad_request", "this Mac's hardware encodes none of these codecs: \(asked.joined(separator: ", "))")
 	}
+	// Somebody wants to see it now. What wakes may be locked.
+	let display = request.display.map(CGDirectDisplayID.init) ?? CGMainDisplayID()
+	wake(display)
+	if screenLocked() { throw lockedMeanwhile() }
 	let (filter, area) = try source(request)
-	let view = View(id, filter, area, codec.format, codec.type) { try source(request).0 }
+	let view = View(id, display, filter, area, codec.format, codec.type) { try source(request).0 }
 	_ = setView(id, view)
 	do {
 		try view.start(width: request.width ?? 0, height: request.height ?? 0)
@@ -176,6 +180,9 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private(set) var width = 0
 	private(set) var height = 0
 	private let id: UInt32
+	private let display: CGDirectDisplayID
+	/// While somebody watches.
+	private var keepsAwake: KeepsAwake?
 	private var filter: SCContentFilter
 	/// Finds what is captured anew, for a stream that starts over.
 	private let findAgain: () throws -> SCContentFilter
@@ -207,11 +214,13 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private var beginnings = 0
 
 	fileprivate init(
-		_ id: UInt32, _ filter: SCContentFilter, _ area: CGRect, _ format: Format, _ type: CMVideoCodecType,
+		_ id: UInt32, _ display: CGDirectDisplayID, _ filter: SCContentFilter, _ area: CGRect, _ format: Format,
+		_ type: CMVideoCodecType,
 		findAgain: @escaping () throws -> SCContentFilter
 	) {
 		self.findAgain = findAgain
 		self.id = id
+		self.display = display
 		self.filter = filter
 		self.area = area
 		hands = Hands(over: area)
@@ -257,6 +266,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 	private func capture() throws {
 		let stream = try queue.sync { () -> SCStream? in
 			guard !stopped, !locked else { return nil }
+			if keepsAwake == nil { keepsAwake = KeepsAwake() }
 			let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
 			try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
 			self.stream = stream
@@ -291,6 +301,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 
 	/// Lets go of the capture and of everything seen; on `queue`.
 	private func dropCapture() {
+		keepsAwake = nil
 		stream?.stopCapture { _ in }
 		stream = nil
 		latest = nil
@@ -455,6 +466,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 		}
 		for turn in 1...3 where !isHopeless {
 			do {
+				wake(display)
 				let found = try findAgain()
 				queue.sync {
 					stream?.stopCapture { _ in }
@@ -469,7 +481,7 @@ final class View: NSObject, SCStreamOutput, SCStreamDelegate {
 			} catch { usleep(useconds_t(turn) * 300_000) }
 			if queue.sync(execute: { stopped || locked }) { return }
 		}
-		endViews(["stopped": why])
+		endViews(["stopped": isAsleep(display) ? displayAsleep : why])
 		// macOS answers a new process where it no longer answers this one: the plugin starts one at the next use.
 		usleep(200_000)
 		end()

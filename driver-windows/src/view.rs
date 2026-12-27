@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
 use crate::apps::front_process;
+use crate::awake;
 use crate::capture::{Capture, Display, displays};
 use crate::caret;
 use crate::changes::{Rect, SoftPlaces, joined};
@@ -97,7 +98,11 @@ impl Views {
 		if codecs.is_empty() {
 			return Err(failure("bad_request", "no codec this driver encodes: h264, hevc"));
 		}
-		let there = displays();
+		// Somebody wants to see it now. One that does not wake at once is asked again once no picture comes. What wakes may
+		// be locked.
+		let found = awake::wake(1, || !turn::is_over());
+		need_desktop()?;
+		let there = shown_displays(found);
 		let listed = json!(there.iter().map(described).collect::<Vec<_>>());
 		let wanted = there
 			.iter()
@@ -110,6 +115,7 @@ impl Views {
 					"this display is turned on its side: only straight ones can be seen",
 				));
 			}
+			None if found == awake::Found::Asleep => return Err(failure("failed", awake::ASLEEP)),
 			None => {
 				let gone = failure("no_display", "this computer has no such display now");
 				return Err(gone.with(fields(json!({ "displays": listed }))));
@@ -246,6 +252,18 @@ fn give(grip: &Grip, asked: u32, id: u32) -> Result<bool, Failure> {
 	}
 	let area = place(id).ok_or_else(|| failure("gone", "the display is gone"))?;
 	input::give(grip, asked, area).map_err(|why| failure("failed", format!("{why}: nobody controls it from afar.")))
+}
+
+/// The displays. One that has just woken may take a moment to be there again.
+fn shown_displays(found: awake::Found) -> Vec<Display> {
+	let deadline = Instant::now() + Duration::from_secs(3);
+	loop {
+		let there = displays();
+		if !there.is_empty() || found != awake::Found::Woken || Instant::now() > deadline {
+			return there;
+		}
+		std::thread::sleep(Duration::from_millis(100));
+	}
 }
 
 /// Where display `id` is on the desktop.
