@@ -1,7 +1,8 @@
 // The promise of the background: an action leaves the frontmost app, the keyboard, the order of the windows and the
 // pointer as they were. All are read before and after; a change nobody at the Mac can have made fails the action, loudly.
-// An app in front is refused: someone is using it, and an action under way stops as soon as someone takes the app over,
-// locks the screen or takes the request back (`goOn`, asked before every event and press). A menu takes the keyboard while it is open (`popup.swift`).
+// An app in front is worked on like any other: whoever asks for that shares it with who uses it. An action under way stops
+// as soon as someone locks the screen or takes the request back (`goOn`, asked before every event and press). A menu takes the
+// keyboard while it is open (`popup.swift`).
 import Cocoa
 
 /// What must not change.
@@ -49,25 +50,26 @@ func lockedMeanwhile() -> Failure {
 	Failure("locked", "The screen was locked meanwhile: it stopped where it was, and says nothing of what it saw.")
 }
 
-/// Refuses to go on with an action. It is asked before each event, press and change: an action may take seconds, and a
-/// person may have begun to use the app meanwhile.
+/// Refuses to go on with an action. It is asked before each event, press and change: an action may take seconds, and the
+/// screen may be locked meanwhile.
 func goOn(_ target: Target) throws {
 	if requests.stops { throw stopped() }
 	if screenLocked() { throw lockedMeanwhile() }
 	if isGone(target.app) { throw Failure("gone", "\(target.name) has ended.") }
-	// The keyboard says it sooner than the app in front. An open menu of the app has it too, for as long as it is open.
-	if target.inFront || keyboardOwner() == target.pid && !menuIsOpen(target.pid) {
-		throw Failure("in_use", "Someone is using \(target.name) now: the action stopped where it was.")
-	}
 	if isDragged(target) { throw dragging(target) }
 }
 
 /// For tests: someone drags in every window while this file is there (`COMPUTER_USE_DRAG_FILE`).
 private let dragFile = getenv("COMPUTER_USE_DRAG_FILE").map { String(cString: $0) }
 
-/// Whether someone holds a mouse button over the target's window, at the Mac or from afar: a window behind may be dragged,
-/// or dragged onto, without coming to the front.
+/// Whether an action on `target` may do what the person at this Mac notices, a click that raises a window or a menu that takes
+/// the keyboard: where the caller accepts it, and where the app is in front of them already.
+func mayDisturb(_ request: Request, _ target: Target) -> Bool { request.mayDisturb == true || target.inFront }
+
+/// Whether someone holds a mouse button over the target's window, at the Mac or from afar, though its app is behind: it may be
+/// dragged, or dragged onto, without coming to the front. In an app in front that is no reason to wait.
 private func isDragged(_ target: Target) -> Bool {
+	if target.inFront { return false }
 	if let dragFile, access(dragFile, F_OK) == 0 { return true }
 	let down = [CGMouseButton.left, .right].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
 	return down && windowAt(CGEvent(source: nil)?.location ?? .zero) == target.window.id
@@ -95,10 +97,7 @@ func guarded(_ target: Target, _ request: Request, _ act: () throws -> Fields) t
 	// Before anything is looked at: what the drag did is not the action's.
 	try waitForDrag(target)
 	let before = Surroundings.now()
-	if before.front?.processIdentifier == target.pid {
-		throw Failure(
-			"in_use", "\(target.name) is in front: someone is using it. Nothing was done. Act once another app is in front.")
-	}
+	let wasInFront = before.front?.processIdentifier == target.pid
 	let menuBefore = menuIsOpen(target.pid)
 	let started = Date()
 	let shown = request.see == "changes" ? try snapshot(target) : nil
@@ -112,7 +111,8 @@ func guarded(_ target: Target, _ request: Request, _ act: () throws -> Fields) t
 	fields["surroundings"] = ["before": before.fields, "after": after.fields]
 	let touched = personActed(since: started)
 	if touched { fields["note"] = "A person used this Mac meanwhile: what changed around may be theirs." }
-	if before.raised(target.pid, in: after) { fields["raised"] = true }
+	// An app in front may order its own windows as it likes.
+	if !wasInFront, before.raised(target.pid, in: after) { fields["raised"] = true }
 	try check(before, after, target, request, touched: touched, fields)
 	return try seen(target, request, shown, fields)
 }

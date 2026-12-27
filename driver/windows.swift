@@ -166,7 +166,7 @@ struct Target {
 	let window: Window
 	var pid: pid_t { app.processIdentifier }
 	var name: String { app.localizedName ?? app.bundleIdentifier ?? String(pid) }
-	/// Someone is using this app now.
+	/// Whether the person at this Mac has it in front now.
 	var inFront: Bool { frontApp()?.processIdentifier == pid }
 }
 

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Agents work in the app in front too**, without waiting and without `mayDisturb`; it was refused as someone's. Who tells an
+  agent to go on in an app they have open shares it with the agent. An app behind is worked on as before: nothing of it reaches
+  the app in front.
+
 ### Fixed
 
 - A display that sleeps is woken when someone opens its screen, and stays awake while someone watches; it said that Windows

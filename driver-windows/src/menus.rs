@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::actions::{Pressed, perform};
 use crate::apps::{Target, class};
 use crate::elements::{Element, Reader, menu_windows};
-use crate::guard::go_on;
+use crate::guard::{go_on, is_in_front, may_disturb};
 use crate::keys::{Chord, Modifiers};
 use crate::messages::{ask, key, post};
 use crate::turn;
@@ -38,9 +38,9 @@ pub fn need_none(target: &Target) -> Result<(), Failure> {
 	Ok(())
 }
 
-/// Refuses to open what is known to be a menu without the caller's yes.
-pub fn need_may_disturb(request: &Request, what: &str) -> Result<(), Failure> {
-	if request.may_disturb {
+/// Refuses to open what is known to be a menu of an app behind without the caller's yes.
+pub fn need_may_disturb(request: &Request, target: &Target, what: &str) -> Result<(), Failure> {
+	if may_disturb(request, target) {
 		return Ok(());
 	}
 	let message = format!("{what} opens a menu above the windows of the person at this computer. {ACCEPT}");
@@ -98,7 +98,7 @@ pub fn popup(
 	opener: Option<&Element>,
 	did: &Fields,
 ) -> Result<Fields, Failure> {
-	let result = if request.may_disturb {
+	let result = if may_disturb(request, target) {
 		taken(reader, target, request, opener)
 	} else {
 		let message = format!("This opened a menu above other windows. It was closed again. {ACCEPT}");
@@ -251,19 +251,27 @@ pub fn close(target: &Target, opener: Option<&Element>) -> bool {
 		}
 		for menu in menu_windows(target.app.pid) {
 			let owner = unsafe { GetWindow(menu, GW_OWNER) }.unwrap_or(target.window.handle);
+			let escape = Chord {
+				key: VK_ESCAPE,
+				with: Modifiers::default(),
+			};
 			post(owner, WM_CANCELMODE, 0, 0);
-			// A newer app closes its menus when its window is left. It is in the background already.
+			// A newer app closes its menus when its window is left. One behind is left already; one in front hears so only
+			// where nothing else helped, and at once that it is back.
+			if is_in_front(target) {
+				key(menu, escape);
+				if closed(300) {
+					return true;
+				}
+				post(owner, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+				post(owner, WM_ACTIVATE, WA_ACTIVE as usize, 0);
+				continue;
+			}
 			post(owner, WM_ACTIVATE, WA_INACTIVE as usize, 0);
 			if closed(300) {
 				return true;
 			}
-			key(
-				menu,
-				Chord {
-					key: VK_ESCAPE,
-					with: Modifiers::default(),
-				},
-			);
+			key(menu, escape);
 		}
 		if closed(300) {
 			return true;

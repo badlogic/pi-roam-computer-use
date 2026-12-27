@@ -75,20 +75,21 @@ Every action (`press` to `close_menu`) also takes and answers:
   more); `see: "screenshot"`: `screenshot` as that request answers it, and its bytes.
 - `choose`: the item to take of the menu the action opens (`Green`, `Font > Bold`); answers `chose`.
 - `mayDisturb`: the caller accepts what the person at the computer notices: a click that brings the window above others, a
-  menu that has the keyboard while it is open.
+  menu that has the keyboard while it is open. An app in front needs none.
 - `surroundings: { before, after }`, each `{ front, keyboard, pointer: [x, y], windowOrder: [window, …] }`. `keyboard` is
   the app that gets what is typed; it is not always the one in front.
 - `raised: true` when the window came above others, `keyboardAwayMs`, and `note` when a person used the computer meanwhile.
 
 **The promise.** An action leaves the app in front, the keyboard, the order of the windows and the pointer as they were,
-and fails if it did not. An app in front is refused: someone is using it. A menu in a window of its own is never left open:
-with `choose` its item is taken, without it the items come back as `menu: [{ item, disabled }]` and it is closed. Without
-`mayDisturb` it is not opened, or closed at once if it opens after all. No key is sent that nothing takes.
+and fails if it did not. What it sends goes to the app it names alone. An app in front is worked on like any other: there it
+waits for nobody, and `mayDisturb` counts as given. A menu in a window of its own is never left open: with `choose` its item
+is taken, without it the items come back as `menu: [{ item, disabled }]` and it is closed. Without `mayDisturb` it is not
+opened, or closed at once if it opens after all. No key is sent that nothing takes.
 
-**The person wins.** Before every event, press and change of an action a driver asks again: was the request taken back, is
-the screen locked, does someone use the app now? Then it stops there, what it pressed comes up, a menu it opened closes, and
-the request fails; text says how many characters are `typed`. Text also stops where the focus leaves its field. What a
-request read or saw is not told once the screen is locked, however late.
+**When it stops.** Before every event, press and change of an action a driver asks again: was the request taken back, is
+the screen locked, does someone drag in this window of an app behind? Then it stops there, what it pressed comes up, a menu
+it opened closes, and the request fails; text says how many characters are `typed`. Text also stops where the focus leaves
+its field. What a request read or saw is not told once the screen is locked, however late.
 
 | Failure | Means |
 | --- | --- |
@@ -97,9 +98,8 @@ request read or saw is not told once the screen is locked, however late.
 | `not_permitted` | a permission is missing (`permission`, `holder`) |
 | `no_app`, `no_window`, `no_match`, `gone` | not there (any more) |
 | `ambiguous` | several elements fit (`candidates`) |
-| `in_use` | someone uses the app: nothing was done, or it stopped where it was |
 | `stopped` | the request was taken back |
-| `busy` | someone types at the computer and the action needs a pause, or someone drags in this window; it was not begun, or stopped halfway |
+| `busy` | of an app behind: someone types at the computer and the action needs a pause, or someone drags in this window; it was not begun, or stopped halfway |
 | `may_disturb` | needs `mayDisturb`; nothing was done, or the menu was closed again |
 | `took_keyboard`, `took_focus`, `raised_window`, `moved_pointer` | it was done, and broke the promise |
 | `disabled`, `no_action`, `no_focus`, `not_typed`, `scrolled_out`, `not_on_screen`, `menu_open` | it can't be done like this |

@@ -1,8 +1,7 @@
 //! The promise of the background: an action leaves the window in front, the keyboard, the order of the windows and the
 //! pointer as they were. All are read before and after; a change nobody at the computer can have made fails the action,
-//! loudly. An app in front is refused: someone is using it.
+//! loudly. An app in front is worked on like any other: whoever asks for that shares it with who uses it.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,20 +13,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 	SetForegroundWindow, WindowFromPoint,
 };
 
-use crate::apps::{Target, app, app_process, front_process, number, owner, window_order};
+use crate::apps::{Target, app, app_process, front_process, owner, window_order};
 use crate::elements::{Element, Reader};
+use crate::promise::{self, Broken};
 use crate::wire::{Answer, Failure, Fields, Request, failure, fields};
 use crate::{menus, person, screenshot, system, turn};
 
-/// What must not change.
+/// What must not change (`promise.rs`), and the window in front, to give it back.
 struct Surroundings {
-	front: u32,
-	/// Its window.
+	seen: promise::Surroundings,
 	front_window: HWND,
-	/// Who gets what is typed; nothing where Windows does not tell.
-	keyboard: Option<u32>,
-	pointer: POINT,
-	order: Vec<(HWND, u32)>,
 }
 
 impl Surroundings {
@@ -35,41 +30,39 @@ impl Surroundings {
 		let mut pointer = POINT::default();
 		let _ = unsafe { GetCursorPos(&mut pointer) };
 		Surroundings {
-			front: front_process(),
+			seen: promise::Surroundings {
+				front: front_process(),
+				keyboard: keyboard_owner(),
+				pointer: (pointer.x, pointer.y),
+				order: window_order()
+					.into_iter()
+					.map(|(window, pid)| (window.0 as isize, pid))
+					.collect(),
+			},
 			front_window: unsafe { GetForegroundWindow() },
-			keyboard: keyboard_owner(),
-			pointer,
-			order: window_order(),
 		}
 	}
 
 	fn fields(&self) -> Value {
 		let name = |pid: u32| if pid == 0 { String::new() } else { app(pid).name };
+		let seen = &self.seen;
 		json!({
-			"front": name(self.front),
-			"keyboard": self.keyboard.map_or("unknown".to_owned(), name),
-			"pointer": [self.pointer.x, self.pointer.y],
-			"windowOrder": self.order.iter().take(6).map(|(window, _)| number(*window)).collect::<Vec<_>>(),
+			"front": name(seen.front),
+			"keyboard": seen.keyboard.map_or("unknown".to_owned(), name),
+			"pointer": [seen.pointer.0, seen.pointer.1],
+			"windowOrder": seen.order.iter().take(6).map(|(window, _)| window).collect::<Vec<_>>(),
 		})
 	}
+}
 
-	/// The windows of other apps above the first window of app `pid`.
-	fn above(&self, pid: u32) -> HashSet<isize> {
-		self.order
-			.iter()
-			.take_while(|(_, own)| *own != pid)
-			.map(|(window, _)| window.0 as isize)
-			.collect()
-	}
+/// Whether `target`'s app is in front now.
+pub fn is_in_front(target: &Target) -> bool {
+	front_process() == target.app.pid
+}
 
-	/// Whether app `pid` has a window above one in `later` that was above all of its windows here.
-	fn raised(&self, pid: u32, later: &Surroundings) -> bool {
-		let there: HashSet<isize> = later.order.iter().map(|(window, _)| window.0 as isize).collect();
-		let above = later.above(pid);
-		self.above(pid)
-			.intersection(&there)
-			.any(|window| !above.contains(window))
-	}
+/// Whether an action on `target` may do what the person at the computer notices.
+pub fn may_disturb(request: &Request, target: &Target) -> bool {
+	promise::may_disturb(request.may_disturb, front_process(), target.app.pid)
 }
 
 /// The process that gets what is typed.
@@ -89,16 +82,11 @@ fn keyboard_owner() -> Option<u32> {
 	}
 }
 
-/// Whether an action on `target` may take its next step: it is still wanted, the screen is not locked, no person has
-/// brought the app to the front or put the keyboard into it since, and nobody drags in the window. Asked right before every
-/// single step, by whichever thread takes it.
+/// Whether an action on `target` may take its next step: it is still wanted, the screen is not locked, and nobody drags in a
+/// window of an app behind. Asked right before every single step, by whichever thread takes it.
 pub fn go_on(target: &Target) -> Result<(), Failure> {
 	turn::go_on()?;
 	system::need_desktop()?;
-	let pid = target.app.pid;
-	if front_process() == pid || keyboard_owner() == Some(pid) {
-		return Err(in_use(target, "It was stopped there."));
-	}
 	if is_dragged(target) {
 		Err(dragging(target))
 	} else {
@@ -106,17 +94,18 @@ pub fn go_on(target: &Target) -> Result<(), Failure> {
 	}
 }
 
-/// Whether someone holds a mouse button over the target's window, at the computer or from afar: a window behind may be
-/// dragged onto without coming to the front.
+/// Whether someone holds a mouse button over the target's window, at the computer or from afar, though its app is behind: it
+/// may be dragged onto without coming to the front. In an app in front that is no reason to wait.
 fn is_dragged(target: &Target) -> bool {
-	unsafe {
-		let mut pointer = POINT::default();
-		[VK_LBUTTON, VK_RBUTTON]
-			.into_iter()
-			.any(|button| GetAsyncKeyState(button.0.into()) < 0)
-			&& GetCursorPos(&mut pointer).is_ok()
-			&& GetAncestor(WindowFromPoint(pointer), GA_ROOT) == target.window.handle
-	}
+	!is_in_front(target)
+		&& unsafe {
+			let mut pointer = POINT::default();
+			[VK_LBUTTON, VK_RBUTTON]
+				.into_iter()
+				.any(|button| GetAsyncKeyState(button.0.into()) < 0)
+				&& GetCursorPos(&mut pointer).is_ok()
+				&& GetAncestor(WindowFromPoint(pointer), GA_ROOT) == target.window.handle
+		}
 }
 
 fn dragging(target: &Target) -> Failure {
@@ -135,14 +124,6 @@ fn wait_for_drag(target: &Target) -> Result<(), Failure> {
 		std::thread::sleep(Duration::from_millis(20));
 	}
 	Ok(())
-}
-
-fn in_use(target: &Target, what: &str) -> Failure {
-	let message = format!(
-		"{} is in front: someone is using it. {what} Act once another app is in front.",
-		target.app.name
-	);
-	failure("in_use", message)
 }
 
 /// How long the effects of an action get before the surroundings are read again; longer for what is known to open: a menu
@@ -180,9 +161,6 @@ pub fn guarded(
 	// Before anything is looked at: what the drag did is not the action's.
 	wait_for_drag(target)?;
 	let before = Surroundings::now();
-	if before.front == target.app.pid {
-		return Err(in_use(target, "Nothing was done."));
-	}
 	// One still fading away is no longer open.
 	let menu_before = menus::is_open(target) && !menus::wait_closed(target, CLOSES);
 	let started = Instant::now();
@@ -226,7 +204,8 @@ pub fn guarded(
 		let note = "A person used this computer meanwhile: what changed around may be theirs.";
 		fields.insert("note".into(), json!(note));
 	}
-	if before.raised(target.app.pid, &after) {
+	let pid = target.app.pid;
+	if before.seen.front != pid && before.seen.raised(pid, &after.seen) {
 		fields.insert("raised".into(), json!(true));
 	}
 	check(&before, &after, target, request, touched, &fields)?;
@@ -260,41 +239,33 @@ fn check(
 	touched: bool,
 	fields: &Fields,
 ) -> Result<(), Failure> {
-	let (pid, name) = (target.app.pid, &target.app.name);
-	let broke =
-		|code, what: String| Err(failure(code, format!("The action was done, but {what}")).with(fields.clone()));
-	// Not a person's doing: whoever moves to an app also brings it to the front.
-	if after.keyboard == Some(pid) && before.keyboard != Some(pid) && after.front != pid {
-		return broke(
+	let name = &target.app.name;
+	let accepted = request.may_disturb;
+	let Some(broken) = before.seen.broken(target.app.pid, &after.seen, touched, accepted) else {
+		return Ok(());
+	};
+	let (code, what) = match broken {
+		Broken::TookKeyboard => (
 			"took_keyboard",
 			format!("{name} has the keyboard now: what a person types goes there."),
-		);
-	}
-	if touched {
-		return Ok(());
-	}
-	if before.front != after.front && after.front == pid {
-		let front = app(before.front).name;
+		),
 		// Some apps come to the front for some of what they do, whoever asks: seen for a moment, where the caller accepts that.
-		return match give_back(before) {
-			true if request.may_disturb => Ok(()),
-			true => broke(
-				"took_focus",
-				format!(
+		Broken::TookFocus => match give_back(before) {
+			true if accepted => return Ok(()),
+			true => {
+				let front = app(before.seen.front).name;
+				let what = format!(
 					"{name} came to the front with it for a moment: {front} is in front again. Say mayDisturb: true if that \
 					 is all right."
-				),
-			),
-			false => broke("took_focus", format!("{name} came to the front with it.")),
-		};
-	}
-	if fields.contains_key("raised") && !request.may_disturb {
-		return broke("raised_window", "it brought the window above others.".to_owned());
-	}
-	if before.pointer != after.pointer {
-		return broke("moved_pointer", "the pointer moved with it.".to_owned());
-	}
-	Ok(())
+				);
+				("took_focus", what)
+			}
+			false => ("took_focus", format!("{name} came to the front with it.")),
+		},
+		Broken::Raised => ("raised_window", "it brought the window above others.".to_owned()),
+		Broken::MovedPointer => ("moved_pointer", "the pointer moved with it.".to_owned()),
+	};
+	Err(failure(code, format!("The action was done, but {what}")).with(fields.clone()))
 }
 
 /// Brings the window that was in front there again, which another took; answers whether it is.
@@ -312,7 +283,7 @@ fn give_back(before: &Surroundings) -> bool {
 		}
 	}
 	let deadline = Instant::now() + Duration::from_millis(600);
-	while front_process() != before.front {
+	while front_process() != before.seen.front {
 		if Instant::now() > deadline {
 			return false;
 		}

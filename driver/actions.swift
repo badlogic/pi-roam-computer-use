@@ -29,7 +29,7 @@ func press(_ request: Request) throws -> Answer {
 	}
 	if opensNativeMenu(item, target) || request.contextMenu == true && !isElectron(target.app) {
 		try needMayDisturb(request, target, "\(item.role) \"\(item.label)\"")
-	} else if request.mayDisturb == true {
+	} else if request.mayDisturb == true, !target.inFront {
 		try waitForPause()
 	}
 	return try guarded(target, request) { try perform(action, on: item, target) }
@@ -387,18 +387,18 @@ private func place(_ request: Request, _ target: Target) throws -> (point: CGPoi
 private let blankRoles: Set<String> = ["Window", "Group", "ScrollArea", "WebArea", "Image", "Unknown"]
 
 /// The `click` request: left or right, once or more. An app may bring its window above others for a click, so the caller
-/// has to accept that.
+/// has to accept that of an app behind.
 func click(_ request: Request) throws -> Answer {
-	guard request.mayDisturb == true else {
+	let target = try target(request)
+	guard mayDisturb(request, target) else {
 		throw Failure(
 			"may_disturb",
 			"A click can bring the window above others. Use press, or say mayDisturb: true if that is all right.")
 	}
-	let target = try target(request)
 	try needNoMenu(target)
 	let (point, fields) = try place(request, target)
 	let right = request.button == "right"
-	if right { try waitForPause() }
+	if right, !target.inFront { try waitForPause() }
 	// Where the app names nothing at that place only the picture tells whether the click did anything.
 	let role = (fields["element"] as? Fields)?["role"] as? String
 	let shown = role.map(blankRoles.contains) ?? true ? glance(target) : nil

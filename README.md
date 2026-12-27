@@ -114,9 +114,13 @@ that one app's process. What can't be done quietly is refused until the agent sa
   taken at once, and it is closed: about 0.4 seconds, 0.05 when only its items are read. One that opens unasked is closed
   again. Menus a web page draws itself leave the keyboard alone, and menu bar items are pressed without opening the menu.
 
-An app you have in front is left alone. An action asks again before every key and every press: bring its app to the front,
-lock the screen or stop the agent, and it stops where it is. Something that needs a pause in your typing and gets none is
-refused.
+So you can work in one app while an agent works in another: neither's keys reach the other's app.
+
+**An app you have in front** can be worked in too, as when you tell an agent to go on where you are. It needs no `mayDisturb`
+there and waits for no pause: you share the app with it, and what you both type at once gets mixed.
+
+An action asks again before every key and every press: lock the screen or stop the agent, and it stops where it is. Something
+in an app behind that needs a pause in your typing and gets none is refused.
 
 ## Remote desktop
 
@@ -220,13 +224,13 @@ What works while another window is in front, tried with each of these:
 In all of these the window in front, the keyboard, the pointer and the order of the windows stayed as they were. Pictures of
 covered windows work in all of them.
 
-- **Newer apps (WinUI, UWP) take keys and clicks only in front.** Windows gives them no other way in. The driver says so and
-  sends nothing; press and type with a field named still work.
+- **Newer apps (WinUI, UWP) take no keys and clicks from an agent**, in front or behind: they hear only the computer's own mouse
+  and keyboard. The driver says so and sends nothing; press and type with a field named still work.
 - **A long text into a rich field of a web page** goes letter by letter and may not be done in the 40 seconds a request has:
   give it in parts.
 - **A menu that opens** shows above your windows for a moment, but it doesn't take your keyboard. It needs `mayDisturb` all the
   same, and is always closed again.
-- **All windows of one app count as that app**: with one Notepad in front, the others are left alone too.
+- **All windows of one app count as that app**: with one Notepad in front, the others count as in front too.
 - **Programs run as administrator** can't be read or operated: Windows keeps ordinary programs away from them, and this
   doesn't work around it. On the screen people see them. While one is in front nobody controls the PC from afar, and a click
   on one behind is refused and said so. **The lock screen and Windows' prompts for an administrator's yes** are not even

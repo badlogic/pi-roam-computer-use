@@ -8,8 +8,10 @@ import Cocoa
 /// How a caller accepts it.
 private let accept = "Say mayDisturb: true if that is all right, best with choose: the item to take."
 
-/// Refuses to open what is known to be a native menu without the caller's yes, else waits for a pause in the typing.
+/// Refuses to open what is known to be a native menu without the caller's yes, else waits for a pause in the typing. The
+/// keyboard of an app in front stays in it: there neither is asked for.
 func needMayDisturb(_ request: Request, _ target: Target, _ what: String) throws {
+	if target.inFront { return }
 	guard request.mayDisturb == true else {
 		throw Failure(
 			"may_disturb",
@@ -46,7 +48,7 @@ func waitForMenu(_ target: Target, _ time: TimeInterval) -> Bool {
 func popup(_ target: Target, _ request: Request, _ did: Fields) throws -> Fields {
 	let opened = Date()
 	defer { closeMenus(target) }
-	guard request.mayDisturb == true else {
+	guard mayDisturb(request, target) else {
 		closeMenus(target)
 		throw Failure(
 			"may_disturb",

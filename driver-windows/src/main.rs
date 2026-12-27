@@ -26,6 +26,7 @@ mod messages;
 mod person;
 mod pixels;
 mod pointer;
+mod promise;
 mod queue;
 mod screens;
 mod screenshot;

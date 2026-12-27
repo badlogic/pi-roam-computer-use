@@ -15,7 +15,7 @@ use windows::core::{BSTR, Interface};
 
 use crate::apps::{Frame, Target, class, target};
 use crate::elements::{Element, Reader, TEXT_ROLES, USABLE_ROLES, is_chromium};
-use crate::guard::{Done, go_on, guarded};
+use crate::guard::{Done, go_on, guarded, may_disturb};
 use crate::menus::{self, Wanted, need_may_disturb, need_none};
 use crate::wire::{Answer, Failure, Request, failure, fields};
 use crate::{keys, messages, screenshot, turn};
@@ -42,7 +42,7 @@ pub fn press(reader: &mut Reader, request: &Request) -> Result<Answer, Failure> 
 
 fn press_item(reader: &mut Reader, request: &Request, target: &Target, item: Element) -> Result<Answer, Failure> {
 	if request.context_menu {
-		need_may_disturb(request, &item.words())?;
+		need_may_disturb(request, target, &item.words())?;
 		return guarded(reader, target, request, |reader| {
 			open_context_menu(reader, target, item)
 		});
@@ -51,7 +51,7 @@ fn press_item(reader: &mut Reader, request: &Request, target: &Target, item: Ele
 	let boxed = request.choose.is_some() && menus::is_classic_box(&item);
 	let opens = opens_menu(&item, target) && !boxed;
 	if opens {
-		need_may_disturb(request, &item.words())?;
+		need_may_disturb(request, target, &item.words())?;
 	}
 	guarded(reader, target, request, |reader| {
 		let described = json!(reader.fields(&item, target.app.pid));
@@ -301,8 +301,8 @@ fn open_context_menu(reader: &mut Reader, target: &Target, item: Element) -> Res
 /// Why nothing is sent to an app of Windows' newer kinds.
 fn no_messages(target: &Target) -> Failure {
 	let message = format!(
-		"{} takes clicks and keys only while it is in front: Windows gives its kind of app no other way in. Use press, or \
-		type with a field named.",
+		"{} takes no clicks or keys as messages, in front or behind: its kind of app hears only the computer's own mouse and \
+		keyboard. Use press, or type with a field named.",
 		target.app.name
 	);
 	failure("unsupported", message)
@@ -360,14 +360,14 @@ fn place(reader: &mut Reader, request: &Request, target: &Target) -> Result<((f6
 const BLANK_ROLES: [&str; 4] = ["Window", "Group", "WebArea", "Image"];
 
 /// The `click` request: left or right, once or more. What a click does to its window is the app's choice, so the caller
-/// has to accept that.
+/// has to accept that of an app behind.
 pub fn click(reader: &mut Reader, request: &Request) -> Result<Answer, Failure> {
-	if !request.may_disturb {
+	let target = target(request)?;
+	if !may_disturb(request, &target) {
 		let message =
 			"A click can bring the window above others. Use press, or say mayDisturb: true if that is all right.";
 		return Err(failure("may_disturb", message));
 	}
-	let target = target(request)?;
 	need_none(&target)?;
 	let (at, item) = place(reader, request, &target)?;
 	let point = screen_point(&target, at);

@@ -224,3 +224,94 @@ pub fn text(window: HWND, text: &str, may: May) -> Result<(), Failure> {
 	}
 	Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+	use std::cell::RefCell;
+	use std::sync::atomic::{AtomicBool, Ordering};
+	use std::sync::{Arc, mpsc};
+
+	use windows::Win32::Foundation::LRESULT;
+	use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
+	use windows::core::w;
+
+	use super::*;
+	use crate::keys::chord;
+
+	/// A message of a key, the key, and whether Ctrl was down for the app that read it.
+	type Heard = (u32, usize, bool);
+
+	thread_local! {
+		static TELL: RefCell<Option<mpsc::Sender<Heard>>> = const { RefCell::new(None) };
+	}
+
+	fn has_ctrl() -> bool {
+		unsafe { GetKeyState(VK_CONTROL.0.into()) < 0 }
+	}
+
+	/// Asks a window of these tests whether Ctrl is down for its app.
+	const ASKS_CTRL: u32 = WM_APP + 1;
+
+	unsafe extern "system" fn app(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
+		if message == ASKS_CTRL {
+			return LRESULT(has_ctrl().into());
+		}
+		if (WM_KEYFIRST..=WM_KEYLAST).contains(&message) {
+			TELL.with_borrow(|tell| {
+				let _ = tell.as_ref().unwrap().send((message, first.0, has_ctrl()));
+			});
+			// Slow enough for the others to be asked meanwhile.
+			std::thread::sleep(Duration::from_millis(60));
+		}
+		unsafe { DefWindowProcW(window, message, first, second) }
+	}
+
+	/// An app with one window that has its focus, and what keys it hears. Windows keeps the keys' states by thread, so one on a
+	/// thread of its own is as far from the others as another program.
+	fn start_app() -> (HWND, mpsc::Receiver<Heard>) {
+		let (tell, heard) = mpsc::channel();
+		let (made, window) = mpsc::channel();
+		std::thread::spawn(move || unsafe {
+			TELL.set(Some(tell));
+			let name = w!("computer-use-test-app");
+			RegisterClassW(&WNDCLASSW {
+				lpfnWndProc: Some(app),
+				lpszClassName: name,
+				..Default::default()
+			});
+			let (extra, style) = (WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW);
+			let window = CreateWindowExW(extra, name, None, style, 0, 0, 200, 100, None, None, None, None).unwrap();
+			let _ = made.send(window.0 as isize);
+			let mut message = MSG::default();
+			while GetMessageW(&mut message, None, 0, 0).as_bool() {
+				DispatchMessageW(&message);
+			}
+		});
+		(HWND(window.recv().unwrap() as _), heard)
+	}
+
+	#[test]
+	fn a_shortcut_for_one_app_presses_nothing_for_another() {
+		let ((agents, heard), (persons, others)) = (start_app(), start_app());
+		let done = Arc::new(AtomicBool::new(false));
+		let (own, asked) = (done.clone(), persons.0 as isize);
+		let watch = std::thread::spawn(move || {
+			let (mut times, mut ctrl) = (0, false);
+			while !own.load(Ordering::Relaxed) {
+				ctrl |= ask(HWND(asked as _), ASKS_CTRL, 0, 0) != Some(0);
+				times += 1;
+				std::thread::sleep(Duration::from_millis(1));
+			}
+			(times, ctrl)
+		});
+		key(agents, chord("ctrl+s").unwrap_or_else(|_| panic!("a shortcut")));
+		assert_eq!(ask(agents, ASKS_CTRL, 0, 0), Some(0), "Ctrl came up again");
+		done.store(true, Ordering::Relaxed);
+		let (times, ctrl) = watch.join().unwrap();
+		let heard: Vec<Heard> = heard.try_iter().collect();
+		assert_eq!(heard.first(), Some(&(WM_KEYDOWN, 0x53, true)), "{heard:?}");
+		assert!(times > 10, "asked {times} times");
+		assert!(!ctrl, "Ctrl was down for the other app");
+		assert_eq!(others.try_iter().count(), 0, "the other app heard a key");
+	}
+}
