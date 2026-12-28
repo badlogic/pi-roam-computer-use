@@ -1,8 +1,8 @@
 {
 	"macos": {
-		"version": "driver-v8",
+		"version": "driver-v9",
 		"asset": "computer-use-driver-macos",
-		"sha256": "8e70597437ea1bb03b52688da496ab5bcf56d4d058cb85368ebe99cf5e76b4e4"
+		"sha256": "3b4df21cf2350b9ea9cb243042ed8c7def9d7e69f531adbf5945373dc14f4d0b"
 	},
 	"windows": {
 		"version": "driver-windows-v3",
