@@ -80,6 +80,7 @@ export const messages = computerPlugin.messages({
 		screenLocked: "The screen is locked. Someone at the computer has to unlock it.",
 		stopped: (why: string) => `The picture stopped: ${why}`,
 		again: "Try again",
+		backToMachines: "Back to machine list",
 		notAllowed: "You may no longer see this screen.",
 		gone: "This screen is gone.",
 		noCodecs:
@@ -187,6 +188,7 @@ export const messages = computerPlugin.messages({
 		screenLocked: "Der Bildschirm ist gesperrt. Jemand am Computer muss ihn entsperren.",
 		stopped: (why: string) => `Das Bild hat aufgehört: ${why}`,
 		again: "Nochmal versuchen",
+		backToMachines: "Zur Maschinenliste zurück",
 		notAllowed: "Du darfst diesen Remote-Desktop nicht mehr sehen.",
 		gone: "Diesen Remote-Desktop gibt es nicht mehr.",
 		noCodecs:
