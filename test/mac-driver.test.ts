@@ -27,6 +27,16 @@ CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, 
 usleep(50_000)
 `;
 
+/** A helper with no windows, like a browser's web content process. It never services Accessibility requests. */
+const WINDOWLESS = `import Cocoa
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+app.finishLaunching()
+print("ready")
+fflush(stdout)
+_ = readLine()
+`;
+
 type Said = { readonly kind: number; readonly fields: Record<string, unknown> };
 
 /** One driver, and what it said. */
@@ -155,6 +165,26 @@ describe("the macOS driver", { skip }, () => {
 		const long = await driver.ask({ do: "type", app: "no such app", text: "x".repeat(99_000) });
 		assert.equal(long.fields.code, "no_app");
 		assert.equal((await driver.ask({ do: "ping" })).kind, KIND.answer);
+	});
+
+	it("lists a named windowless helper without waiting for Accessibility", async (t) => {
+		if (!may.accessibility) return t.skip("no Accessibility here");
+		const built = join(folder, "windowless");
+		await writeFile(`${built}.swift`, WINDOWLESS);
+		execFileSync("swiftc", [`${built}.swift`, "-o", built]);
+		const helper = spawn(built);
+		t.after(() => {
+			helper.stdin.end();
+		});
+		await until(() => helper.stdout.read() !== null, "the windowless helper");
+		await start().ask({ do: "ping" });
+		const id = driver.tell({ do: "apps", app: String(helper.pid) });
+		// Even one unanswered Accessibility question takes two seconds.
+		await until(() => driver.said.has(id), "the windowless app", 1500);
+		const { fields } = await driver.answer(id);
+		const apps = fields.apps as { pid: number; windows: unknown[] }[];
+		assert.equal(apps[0]?.pid, helper.pid);
+		assert.deepEqual(apps[0]?.windows, []);
 	});
 
 	it("does not begin what was taken back while it waited", async () => {

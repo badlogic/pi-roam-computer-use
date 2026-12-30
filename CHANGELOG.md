@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- On a Mac, listing apps no longer waits for windowless helpers to answer Accessibility requests. Cancelling the
+  list stops it before it asks the next app.
+
 ## [0.5.1]
 
 ### Fixed
