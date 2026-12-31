@@ -231,7 +231,7 @@ fn run(id: u32, shared: &Shared, started: &mpsc::Sender<Result<(), Failure>>) {
 	let wanted = || !shared.state.lock().unwrap().stop;
 	let mut capture = match begin(id) {
 		Ok(capture) => {
-			shared.state.lock().unwrap().picture = Pixels::new(capture.shown.width, capture.shown.height);
+			shared.state.lock().unwrap().picture = Pixels::new(capture.shown().width, capture.shown().height);
 			let _ = started.send(Ok(()));
 			Some(capture)
 		}
@@ -366,7 +366,7 @@ impl Shared {
 	/// The picture starts over with a new capture.
 	fn renew(&self, capture: &Capture) {
 		let mut state = self.state.lock().unwrap();
-		state.picture = Pixels::new(capture.shown.width, capture.shown.height);
+		state.picture = Pixels::new(capture.shown().width, capture.shown().height);
 		state.news.clear();
 		state.number = 0;
 		state.round += 1;
@@ -379,10 +379,10 @@ impl Shared {
 		}
 		let mut state = self.state.lock().unwrap();
 		for place in &places {
-			state.picture.take(&capture.shown, place);
+			state.picture.take(capture.shown(), place);
 		}
 		state.number += 1;
-		state.at = capture.at;
+		state.at = capture.at();
 		let number = state.number;
 		state.news.push_back((number, places));
 		if state.news.len() > REMEMBERED {
@@ -396,7 +396,7 @@ impl Shared {
 /// Starts capturing display `id`.
 fn begin(id: u32) -> Result<Capture, Failure> {
 	let all = displays();
-	let display = all.iter().find(|display| display.id == id);
+	let display = all.into_iter().find(|display| display.id == id);
 	let display = display.ok_or_else(|| failure("no_display", "the display is gone"))?;
 	Capture::start(display).map_err(|error| {
 		failure(
