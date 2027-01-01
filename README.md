@@ -230,13 +230,14 @@ What works while another window is in front, tried with each of these:
 | Electron (VS Code) | yes | not tried | not tried | not tried | not tried |
 | Explorer | yes, its menus open above other windows | yes, in its search | no | not tried | no |
 | Notepad of Windows 11 | yes, its menus open above other windows | yes | yes, in the text | not tried | no |
-| Calculator (from the Store) | yes | no field there | no | nothing to scroll | no |
+| Calculator (from the Store) | yes | no field there | no; single characters while it is in front | nothing to scroll | no |
 
 In all of these the window in front, the keyboard, the pointer and the order of the windows stayed as they were. Pictures of
 covered windows work in all of them.
 
 - **Newer apps (WinUI, UWP) take no keys and clicks from an agent**, in front or behind: they hear only the computer's own mouse
   and keyboard. The driver says so and sends nothing; press and type with a field named still work.
+  Calculator and its kind hear single characters while they are in front, `=` too, but no Return or Escape.
 - **A long text into a rich field of a web page** goes letter by letter and may not be done in the 40 seconds a request has:
   give it in parts.
 - **Terminals** (Windows Terminal, the console) say what is on their screen. **VS Code** says nothing of its editor's text

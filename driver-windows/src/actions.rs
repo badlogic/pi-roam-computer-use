@@ -703,13 +703,25 @@ pub fn key(reader: &mut Reader, request: &Request) -> Result<Answer, Failure> {
 			return Ok(taken.into());
 		}
 		let window = key_window(reader, &target, named.as_ref())?;
+		let character = keys::character(name);
+		let hears_characters = messages::hears_characters_alone(window);
+		if hears_characters && character.is_none() {
+			let message = format!(
+				"{} hears no {name} from another program, only single characters: nothing was sent. Use press on what does the same there.",
+				target.app.name
+			);
+			return Err(failure("unsupported", message));
+		}
 		// A page may move its focus with a key: the first goes to what was named, the rest where that leads.
 		for _ in 0..count {
 			go_on(&target)?;
 			if !messages::is_in(target.window.handle, window) {
 				return Err(failure("gone", "what took the keys has closed: the rest was not sent"));
 			}
-			messages::key(window, chord);
+			match character.filter(|_| hears_characters) {
+				Some(character) => messages::character(window, character),
+				None => messages::key(window, chord),
+			}
 			std::thread::sleep(Duration::from_millis(12));
 		}
 		std::thread::sleep(Duration::from_millis(60));

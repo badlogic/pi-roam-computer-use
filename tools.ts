@@ -335,7 +335,7 @@ function pressTool(at: ToolsAt) {
 		at,
 		"press",
 		"Presses an element: a button, link, checkbox, tab, row or menu item. Several that fit: refused with the " +
-			"candidates, press one by its ref. menu presses a menu bar item without opening the menu; choose takes an item of " +
+			'candidates, press one by its ref. see: "changes" gives the new values, as a calculator\'s display. menu presses a menu bar item without opening the menu; choose takes an item of ' +
 			`the menu the press opens. A native menu is never left open: without choose its items come back as \`menu\`.`,
 		{
 			...ELEMENT,
@@ -371,7 +371,7 @@ function keyTool(at: ToolsAt) {
 		at,
 		"key",
 		'Presses a key: "return", "escape", "tab", "down", "shift+left", "backspace". A shortcut with cmd (ctrl on Windows) presses its menu ' +
-			"item. Name a field to put the focus into first. A key the app has no use for makes the computer beep: prefer press " +
+			'item. Name a field to put the focus into first. That a key was sent doesn\'t say what it did: see: "changes" does. A key the app has no use for makes the computer beep: prefer press ' +
 			`and type.`,
 		{
 			...ELEMENT,

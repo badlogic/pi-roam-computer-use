@@ -17,6 +17,8 @@
 
 ### Fixed
 
+- On Windows a key that Calculator and its kind can't hear (Return, Escape, arrows) is refused and points to `press`; it was said
+  to be sent and did nothing. A character that needs Shift arrives as itself: `=` came as 0 on a German keyboard.
 - On Windows `valueLength` says how long a text is, no longer 4,096 in Notepad and 10,000 in Edge where it is longer.
 
 ## [0.5.1]
