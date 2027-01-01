@@ -68,7 +68,9 @@ const ELEMENT = {
 const See = opt(
 	described(
 		oneOf("changes", "screenshot"),
-		"What to see of the window afterwards. changes: the elements that came, went or changed, with their values now (needs the tree tool). screenshot: a picture, for what those can't say (needs the screenshot tool).",
+		// A search of the tools shows the first 120 characters.
+		"changes: what came, went or changed afterwards, with its values. screenshot: a picture, for what these can't say. " +
+			"They need the tree and the screenshot tool.",
 	),
 );
 const MayDisturb = opt(
