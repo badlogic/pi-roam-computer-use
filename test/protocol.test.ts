@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { checkValue } from "@earendil-works/pi-roam/v1";
-import { ScreenRequest } from "../own.ts";
+import { AgentComputers, ScreenRequest } from "../own.ts";
 import { Command, Decoder, encode, KIND, type Message, PROTOCOL, SCROLL_MAX } from "../protocol.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
@@ -81,6 +81,13 @@ it("a request takes no number that would crash the driver or keep it from everyo
 	const view = { do: "view", codecs: ["h264"], width: 1, height: 1 };
 	assert.equal(checkValue(ScreenRequest, { ...view, display: 1 }), undefined);
 	for (const display of [-1, 2 ** 32]) assert.notEqual(checkValue(ScreenRequest, { ...view, display }), undefined);
+});
+
+it("the agents' object stays as others copied it: version 1, by its name and fingerprint", () => {
+	// Pixi holds it by these three. What changes its shape, a new field of a command too, is a version 2 made with `evolve`,
+	// and the server goes on serving this one (Pi Roam's recipe "I want to change a contract other plugins use").
+	const { name, version, fingerprint } = AgentComputers;
+	assert.deepEqual([name, version, fingerprint], ["badlogic.mac-cu.agent-computers", 1, "62903c70d89e3f0d"]);
 });
 
 it("the driver's source speaks the plugin's protocol", async () => {

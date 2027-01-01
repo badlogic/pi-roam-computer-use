@@ -85,7 +85,7 @@ Behind code mode, `badlogic__mac_cu__tools__<verb>`, on the machine the conversa
 | --- | --- |
 | `status` | which permissions are missing, whether the screen is locked |
 | `apps` | the running apps and their windows |
-| `tree` | what a window shows: role, label, value, place and states of its elements |
+| `tree` | what a window shows: role, label, value, place and states of its elements; of a long text the part in view; the selected text |
 | `screenshot` | a picture of one window, also while others cover it; never the whole screen |
 | `press` | presses an element, a menu bar item (`menu: "File > Save"`), or takes an item of the menu it opens (`choose`) |
 | `type` | types into a field, or replaces its text |
@@ -95,10 +95,16 @@ Behind code mode, `badlogic__mac_cu__tools__<verb>`, on the machine the conversa
 
 ```js
 const mac = tools.badlogic.mac_cu.tools;
-const { elements } = await mac.tree({ app: "Notes", role: "TextArea" });
-const done = await mac.type({ app: "Notes", role: "TextArea", text: "Call the dentist", see: "screenshot" });
-image(done.screenshot);
+for (const label of ["1", "Add", "2"]) await mac.press({ app: "Calculator", label });
+const { changes } = await mac.press({ app: "Calculator", label: "Equals", see: "changes" });
+return changes.changed; // the display among them: { role: "StaticText", value: "3", … }
 ```
+
+Of a terminal or a long file `tree` gives the beginning as `value`, and what is on the screen as `inView`: no screenshot is
+needed to read it. Where the app doesn't say what is on the screen, the answer says that (`end`, `inViewUnknown`).
+
+An agent is told to read the result of an action as text, as here, and to take a picture only for what text can't say: a
+canvas, an image, how something looks. A line of `tree` is about 30 tokens, a picture of a large window 2,000.
 
 Elements are named by what a person reads on them; no tree is needed first. Several that fit are answered as candidates.
 Every action says who was in front, who had the keyboard, where the pointer was and the order of the windows, before and
@@ -189,6 +195,8 @@ The driver took 5 to 9 % of one processor core meanwhile.
 
 - **Tested on macOS 26.4 on Apple silicon only.** It is built for macOS 14 and newer; the Intel half ran under Rosetta, not
   on an Intel Mac. It uses functions of macOS that Apple does not document, so any macOS update may break parts of it.
+- **Some apps don't say which part of a long text is on the screen**: Ghostty, where the last 2,000 characters come instead,
+  Chrome and Edge of a text area with more than 4,000 characters, and PDFs. There a screenshot is needed.
 - **Shortcuts for the front window** (cmd+S, cmd+B) are disabled by most apps while they are behind. Setting a field's text
   works, saving a document may not.
 - **A window that was never in front** may take no keys, Electron apps' above all. Replacing a field's text works there.
@@ -222,15 +230,18 @@ What works while another window is in front, tried with each of these:
 | Electron (VS Code) | yes | not tried | not tried | not tried | not tried |
 | Explorer | yes, its menus open above other windows | yes, in its search | no | not tried | no |
 | Notepad of Windows 11 | yes, its menus open above other windows | yes | yes, in the text | not tried | no |
-| Calculator (from the Store) | yes | no field there | no | nothing to scroll | no |
+| Calculator (from the Store) | yes | no field there | no; single characters while it is in front | nothing to scroll | no |
 
 In all of these the window in front, the keyboard, the pointer and the order of the windows stayed as they were. Pictures of
 covered windows work in all of them.
 
 - **Newer apps (WinUI, UWP) take no keys and clicks from an agent**, in front or behind: they hear only the computer's own mouse
   and keyboard. The driver says so and sends nothing; press and type with a field named still work.
+  Calculator and its kind hear single characters while they are in front, `=` too, but no Return or Escape.
 - **A long text into a rich field of a web page** goes letter by letter and may not be done in the 40 seconds a request has:
   give it in parts.
+- **Terminals** (Windows Terminal, the console) say what is on their screen. **VS Code** says nothing of its editor's text
+  unless its screen reader mode is on.
 - **A menu that opens** shows above your windows for a moment, but it doesn't take your keyboard. It needs `mayDisturb` all the
   same, and is always closed again.
 - **All windows of one app count as that app**: with one Notepad in front, the others count as in front too.
@@ -294,8 +305,8 @@ On Windows with Rust and Visual Studio's build tools `scripts/build-driver-windo
 The drivers are built on GitHub and downloaded from there, as most computers can't build them. The plugin runs exactly the ones
 `driver.json` names, by version and SHA-256.
 
-1. Raise `driverVersion` in `driver/wire.swift` (`driver-v10`) and commit.
-2. `git tag driver-v10 && git push origin refs/tags/driver-v10`: the Driver workflow builds, checks and publishes it.
+1. Raise `driverVersion` in `driver/wire.swift` (`driver-v11`) and commit.
+2. `git tag driver-v11 && git push origin refs/tags/driver-v11`: the Driver workflow builds, checks and publishes it.
 3. Put the tag and the SHA-256 it shows into `driver.json`, and commit.
 
 For Windows the version is `DRIVER` in `driver-windows/src/wire.rs`, its tags are `driver-windows-v2` and so on.

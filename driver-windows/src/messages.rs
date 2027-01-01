@@ -53,6 +53,12 @@ fn takes_none(class: &str) -> bool {
 	class.contains("InputSite") || class.contains("DesktopChildSiteBridge") || class.starts_with("Windows.UI.")
 }
 
+/// Whether `window` is the inside of a UWP app, as Calculator. In front it hears characters, but
+/// neither Return, Escape and the arrows nor what is held with a key: `=` would arrive there as the 0 it shares a key with.
+pub fn hears_characters_alone(window: HWND) -> bool {
+	class(window) == "Windows.UI.Core.CoreWindow"
+}
+
 /// Whether top-level window `top` is of an app that takes input as messages.
 pub fn takes_any(top: HWND) -> bool {
 	class(top) != "ApplicationFrameWindow" && !child_windows(top).into_iter().any(|child| takes_none(&class(child)))
@@ -214,15 +220,18 @@ pub fn text(window: HWND, text: &str, may: May) -> Result<(), Failure> {
 		match character {
 			'\n' | '\r' => key(window, plain(VK_RETURN)),
 			'\t' => key(window, plain(VK_TAB)),
-			_ => {
-				for unit in character.encode_utf16(&mut [0; 2]) {
-					post(window, WM_CHAR, (*unit).into(), 1);
-				}
-			}
+			_ => self::character(window, character),
 		}
 		std::thread::sleep(Duration::from_millis(2));
 	}
 	Ok(())
+}
+
+/// Sends one character to `window`, whatever the layout.
+pub fn character(window: HWND, character: char) {
+	for unit in character.encode_utf16(&mut [0; 2]) {
+		post(window, WM_CHAR, (*unit).into(), 1);
+	}
 }
 
 #[cfg(test)]

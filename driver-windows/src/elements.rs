@@ -84,6 +84,11 @@ pub const USABLE_ROLES: [&str; 18] = [
 /// Roles a person types in.
 pub const TEXT_ROLES: [&str; 4] = ["TextField", "TextArea", "ComboBox", "SearchField"];
 
+/// The most characters of a label and a value an answer gives: their beginnings. What shows of a longer one is said besides
+/// (`texts.rs`).
+pub const MOST_OF_LABEL: usize = 300;
+pub const MOST_OF_VALUE: usize = 500;
+
 /// An element as one read found it. `frame` is in its window's points.
 #[derive(Clone)]
 pub struct Element {
@@ -99,6 +104,10 @@ pub struct Element {
 	pub offscreen: bool,
 	/// Whether what is in it scrolls up and down.
 	pub scrolls: bool,
+	/// Whether it tells of its text by parts: which is in view, which is selected.
+	pub has_text: bool,
+	/// Whether it is the inside of a terminal.
+	pub is_terminal: bool,
 	/// Part of the frame Windows draws around every window, or of a scroll bar: nothing a reader needs.
 	trim: bool,
 }
@@ -120,7 +129,7 @@ impl Element {
 }
 
 /// The first `most` characters of `text`.
-fn beginning(text: &str, most: usize) -> &str {
+pub fn beginning(text: &str, most: usize) -> &str {
 	text.char_indices().nth(most).map_or(text, |(at, _)| &text[..at])
 }
 
@@ -401,12 +410,12 @@ impl Reader {
 		let name = self.references.of(&item.element, pid);
 		let mut fields = fields(json!({ "ref": name, "role": item.role, "at": item.frame.numbers() }));
 		if !item.label.is_empty() {
-			fields.insert("label".into(), json!(beginning(&item.label, 300)));
+			fields.insert("label".into(), json!(beginning(&item.label, MOST_OF_LABEL)));
 		}
 		if !item.value.is_empty() && item.value != item.label {
-			fields.insert("value".into(), json!(beginning(&item.value, 500)));
+			fields.insert("value".into(), json!(beginning(&item.value, MOST_OF_VALUE)));
 			let length = item.value.chars().count();
-			if length > 500 {
+			if length > MOST_OF_VALUE {
 				fields.insert("valueLength".into(), json!(length));
 			}
 		}
@@ -524,16 +533,24 @@ impl Reader {
 			} else {
 				value
 			};
+			let label = label.unwrap_or_else(|| text(UIA_HelpTextPropertyId));
+			// Windows' own two terminals, and what others call one, as VS Code does.
+			let is_terminal = has_text
+				&& (class == "TermControl"
+					|| crate::apps::class(window.handle) == "ConsoleWindowClass"
+					|| TEXT_ROLES.contains(&role) && label.to_lowercase().contains("terminal"));
 			Element {
 				element: element.clone(),
 				role,
-				label: label.unwrap_or_else(|| text(UIA_HelpTextPropertyId)),
+				label,
 				value,
 				frame: window.points(&element.CachedBoundingRectangle().unwrap_or_default()),
 				states,
 				handle: element.CachedNativeWindowHandle().unwrap_or_default(),
 				offscreen: element.CachedIsOffscreen().is_ok_and(|on| on.as_bool()),
 				scrolls: flag(UIA_ScrollVerticallyScrollablePropertyId),
+				has_text,
+				is_terminal,
 				trim: text(UIA_AutomationIdPropertyId) == "SystemMenuBar",
 			}
 		}
@@ -710,8 +727,7 @@ impl Reader {
 			.filter(|item| holds(&item.label) || holds(&item.value))
 			.collect();
 		let limit = request.limit.unwrap_or(300);
-		let pid = target.app.pid;
-		let rows: Vec<_> = found.iter().take(limit).map(|item| self.fields(item, pid)).collect();
+		let rows = self.text_fields(&found[..found.len().min(limit)], &target);
 		let mut answer = fields(json!({ "app": target.app.name, "window": target.window.fields(), "elements": rows }));
 		if found.len() > limit {
 			answer.insert("more".into(), json!(found.len() - limit));
@@ -868,12 +884,15 @@ pub fn is_chromium(window: HWND) -> bool {
 	class(window).starts_with("Chrome_WidgetWin")
 }
 
+/// How much of a text is read where a field gives no value.
+pub const MOST_OF_TEXT: i32 = 20_000;
+
 /// All text of a field, its beginning where it is long.
 fn whole_text(element: &IUIAutomationElement) -> String {
 	unsafe {
 		let read = || -> windows::core::Result<BSTR> {
 			let text: IUIAutomationTextPattern = element.GetCurrentPatternAs(UIA_TextPatternId)?;
-			text.DocumentRange()?.GetText(20_000)
+			text.DocumentRange()?.GetText(MOST_OF_TEXT)
 		};
 		read().map(|text| String::from_utf16_lossy(&text)).unwrap_or_default()
 	}

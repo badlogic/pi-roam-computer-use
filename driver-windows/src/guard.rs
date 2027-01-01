@@ -346,11 +346,13 @@ fn changes(reader: &mut Reader, target: &Target, before: &[(String, Element)], l
 	];
 	let mut fields = fields(json!({}));
 	for (name, rows) in lists {
-		let first: Vec<_> = rows
-			.iter()
-			.take(MOST_ROWS)
-			.map(|item| reader.fields(item, target.app.pid))
-			.collect();
+		let first = &rows[..rows.len().min(MOST_ROWS)];
+		// What went shows nothing any more.
+		let first: Vec<_> = if name == "went" {
+			first.iter().map(|item| reader.fields(item, target.app.pid)).collect()
+		} else {
+			reader.text_fields(first, target)
+		};
 		fields.insert(name.into(), json!(first));
 		if rows.len() > MOST_ROWS {
 			fields.insert(format!("{name}More"), json!(rows.len() - MOST_ROWS));

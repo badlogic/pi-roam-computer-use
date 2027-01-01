@@ -629,7 +629,7 @@ describe("the macOS driver", { skip }, () => {
 			if (!may.accessibility) return t.skip("no Accessibility here");
 			start();
 			const press = { do: "press", app, role: "TextArea" };
-			assert.equal(((await driver.ask(press)).fields.candidates as unknown[]).length, 3);
+			assert.equal(((await driver.ask(press)).fields.candidates as unknown[]).length, 9);
 			// Locked at some moment of the search: whatever is answered then says nothing of the fields.
 			for (let ms = 0; ms < 30; ms += 3) {
 				const id = driver.tell(press);
@@ -650,6 +650,36 @@ describe("the macOS driver", { skip }, () => {
 				if (fields.code !== "bad_request") assert.deepEqual([fields.code, fields.window], ["locked", undefined]);
 				await rm(locked);
 			}
+			return undefined;
+		});
+
+		it("says of a long text what shows, as the app says it or by where its characters are, and what is selected", async (t) => {
+			if (!may.accessibility) return t.skip("no Accessibility here");
+			start();
+			const texts = (await driver.ask({ do: "tree", app, role: "TextArea" })).fields.elements as Record<
+				string,
+				unknown
+			>[];
+			const of = (label: string) => texts.find((one) => one.label === label)!;
+			const lines = (word: string, from: number, to: number) =>
+				Array.from({ length: to - from + 1 }, (_, at) => word.replace("#", String(from + at))).join("\n");
+			const editor = of("Editor");
+			assert.ok(String(editor.value).startsWith("row 1 of an editor\n") && String(editor.value).length === 500);
+			assert.match(String(editor.inView), /^row 29\d of an editor\n[\s\S]*row 300 of an editor/);
+			assert.ok(Number(editor.inViewFrom) > 5000);
+			assert.equal(editor.selected, "row 300 of an editor");
+			// An app that calls all of it visible is not believed.
+			const line = "line # of a long text";
+			assert.equal(of("Everything").inView, lines(line, 200, 203));
+			assert.equal(of("Everything").inViewFrom, lines(line, 1, 199).length + 1);
+			assert.deepEqual([of("No places").inView, of("No places").inViewUnknown], [undefined, true]);
+			const { end, inView, inViewUnknown } = of("A terminal");
+			assert.deepEqual([end, inView, inViewUnknown], [lines(line, 1, 400).slice(-2000), undefined, undefined]);
+			// One that counts in another text gives the words.
+			assert.equal(of("Another text").inView, "line 390 of a long text");
+			assert.deepEqual(of("Secret").states, ["password"]);
+			for (const field of ["inView", "inViewUnknown", "end", "selected"])
+				assert.equal(of("Secret")[field], undefined);
 			return undefined;
 		});
 

@@ -157,7 +157,7 @@ private func shortcutItem(_ key: String, _ modifiers: Int, in menu: AXUIElement,
 }
 
 /// Roles a person types in.
-private let textRoles: Set<String> = ["TextField", "TextArea", "ComboBox", "SearchField"]
+let textRoles: Set<String> = ["TextField", "TextArea", "ComboBox", "SearchField"]
 
 /// What takes the keys sent to an app: nothing in a window that was never in front.
 private func focused(_ target: Target) -> AXUIElement? {

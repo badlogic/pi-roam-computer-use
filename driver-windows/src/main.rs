@@ -32,6 +32,7 @@ mod screens;
 mod screenshot;
 mod session;
 mod system;
+mod texts;
 mod turn;
 mod view;
 mod wire;

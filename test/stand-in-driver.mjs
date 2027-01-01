@@ -59,6 +59,13 @@ function png() {
 const seen = status();
 const picture = png();
 const shot = { mimeType: "image/png", width: 300, height: 240, pixelsPerPoint: 1 };
+const WINDOW = { window: 7, title: "zsh", at: [0, 0, 800, 600], onScreen: true };
+/** A terminal with every field there is for a long text and a selection, as no driver says them together. */
+const TERMINAL = {
+	...{ ref: "e1", role: "TextArea", at: [0, 0, 800, 600], label: "shell", value: "Last login", valueLength: 9000 },
+	...{ labelLength: 400, inView: "error: it failed", inViewFrom: 8900, inViewLength: 2500, inViewUnknown: true },
+	...{ end: "it failed", selected: "failed", selectedLength: 3000, later: "a field of a newer driver" },
+};
 const surroundings = { front: "Notes", keyboard: "Notes", pointer: [1, 2], windowOrder: [7] };
 
 /** A view recorded from the macOS driver (`screen.fixture`): its video and stills, in the order they came. */
@@ -201,6 +208,8 @@ function answer(id, request) {
 					],
 				}),
 			);
+		case "tree":
+			return send(3, id, json({ app: request.app, window: WINDOW, elements: [TERMINAL] }));
 		case "screenshot":
 			send(5, id, picture);
 			return send(3, id, json(shot));

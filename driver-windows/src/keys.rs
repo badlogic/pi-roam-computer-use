@@ -121,6 +121,12 @@ pub fn chord(text: &str) -> Result<Chord, Failure> {
 	Err(failure("bad_request", message))
 }
 
+/// The character `text` is, where it names a key by what it writes, with nothing held: `5`, `=`.
+pub fn character(text: &str) -> Option<char> {
+	let mut characters = text.chars();
+	characters.next().filter(|_| characters.next().is_none())
+}
+
 /// The keyboard layout of the app in front, and whether Caps Lock is on: what a key writes there.
 pub struct Typing {
 	layout: HKL,
@@ -246,6 +252,15 @@ mod tests {
 	fn the_plus_key_ends_a_chord() {
 		assert!(chord("ctrl++").unwrap().with.ctrl);
 		assert_eq!(chord("+").unwrap().key, chord("ctrl++").unwrap().key);
+	}
+
+	#[test]
+	fn a_key_named_by_what_it_writes_is_a_character() {
+		assert_eq!(
+			[character("="), character("+"), character("Ü")],
+			[Some('='), Some('+'), Some('Ü')]
+		);
+		assert_eq!([character("return"), character("shift+a"), character("")], [None; 3]);
 	}
 
 	#[test]

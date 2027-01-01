@@ -7,6 +7,27 @@
 - On a Mac, listing apps no longer waits for windowless helpers to answer Accessibility requests. Cancelling the
   list stops it before it asks the next app.
 
+## [0.6.0]
+
+### Added
+
+- Agents read what is on the screen of a terminal or a long file without a picture: `tree` gives the part in view of every text
+  longer than its `value` (`inView`), at most 2,000 characters, and says so where the app doesn't tell (`end`,
+  `inViewUnknown`). `value` stays the first 500 characters.
+- Agents read the selected text of a field, a page or a PDF (`selected`). Password fields give neither.
+- On Windows the text of terminals can be read at all: Windows Terminal and the console gave none.
+
+### Changed
+
+- Agents are told to read the result of an action as text (`see: "changes"`, or `tree` with a label or role) and to take a
+  screenshot only for what text can't say. Screenshots stay allowed.
+
+### Fixed
+
+- On Windows a key that Calculator and its kind can't hear (Return, Escape, arrows) is refused and points to `press`; it was said
+  to be sent and did nothing. A character that needs Shift arrives as itself: `=` came as 0 on a German keyboard.
+- On Windows `valueLength` says how long a text is, no longer 4,096 in Notepad and 10,000 in Edge where it is longer.
+
 ## [0.5.1]
 
 ### Fixed
