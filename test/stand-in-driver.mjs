@@ -64,7 +64,7 @@ const WINDOW = { window: 7, title: "zsh", at: [0, 0, 800, 600], onScreen: true }
 const TERMINAL = {
 	...{ ref: "e1", role: "TextArea", at: [0, 0, 800, 600], label: "shell", value: "Last login", valueLength: 9000 },
 	...{ labelLength: 400, inView: "error: it failed", inViewFrom: 8900, inViewLength: 2500, inViewUnknown: true },
-	...{ end: "it failed", selected: "failed", selectedLength: 3000 },
+	...{ end: "it failed", selected: "failed", selectedLength: 3000, later: "a field of a newer driver" },
 };
 const surroundings = { front: "Notes", keyboard: "Notes", pointer: [1, 2], windowOrder: [7] };
 

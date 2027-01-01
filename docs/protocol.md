@@ -89,7 +89,7 @@ whole long text visible is not believed: the driver then asks where its characte
 no window of Chrome's engine that about more than 4,000 characters, as the browser would stand still meanwhile.
 
 Fields are added to answers without another `protocol`: who reads them leaves out what it doesn't know. A new number is for
-what changes or goes.
+what changes or goes. The plugin up to 0.5.1 refused a new field of an element; it runs no driver but the one it names.
 
 Every action (`press` to `close_menu`) also takes and answers:
 

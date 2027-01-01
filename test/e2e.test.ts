@@ -105,6 +105,7 @@ it("gives a script what a long text shows and what is selected, as the driver sa
 		end: "it failed",
 		selected: "failed",
 		selectedLength: 3000,
+		later: "a field of a newer driver",
 	});
 	assert.match((await agent.script(`return await api("badlogic__mac_cu__tools__tree")`)).text, /inViewUnknown/);
 });

@@ -76,23 +76,27 @@ const MayDisturb = opt(
 	),
 );
 
-const Element = obj({
-	ref: str(),
-	role: str(),
-	at: described(arr(num()), "x, y, width, height in the window"),
-	label: opt(str()),
-	value: opt(str()),
-	valueLength: opt(int()),
-	labelLength: opt(int()),
-	inView: opt(described(str(), "Of a long text: the part on the screen")),
-	inViewFrom: opt(int()),
-	inViewLength: opt(int()),
-	inViewUnknown: opt(bool()),
-	end: opt(str()),
-	selected: opt(described(str(), "The text selected in it")),
-	selectedLength: opt(int()),
-	states: opt(arr(str())),
-});
+const Element = obj(
+	{
+		ref: str(),
+		role: str(),
+		at: described(arr(num()), "x, y, width, height in the window"),
+		label: opt(str()),
+		value: opt(str()),
+		valueLength: opt(int()),
+		labelLength: opt(int()),
+		inView: opt(described(str(), "Of a long text: the part on the screen")),
+		inViewFrom: opt(int()),
+		inViewLength: opt(int()),
+		inViewUnknown: opt(bool()),
+		end: opt(str()),
+		selected: opt(described(str(), "The text selected in it")),
+		selectedLength: opt(int()),
+		states: opt(arr(str())),
+	},
+	// A driver newer than this may say more of it.
+	{ open: true },
+);
 
 const AppWindow = obj({ window: int(), title: str(), at: arr(num()), onScreen: bool() });
 
