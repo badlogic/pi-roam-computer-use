@@ -95,13 +95,16 @@ Behind code mode, `badlogic__mac_cu__tools__<verb>`, on the machine the conversa
 
 ```js
 const mac = tools.badlogic.mac_cu.tools;
-const { elements } = await mac.tree({ app: "Notes", role: "TextArea" });
-const done = await mac.type({ app: "Notes", role: "TextArea", text: "Call the dentist", see: "screenshot" });
-image(done.screenshot);
+for (const label of ["1", "Add", "2"]) await mac.press({ app: "Calculator", label });
+const { changes } = await mac.press({ app: "Calculator", label: "Equals", see: "changes" });
+return changes.changed; // the display among them: { role: "StaticText", value: "3", … }
 ```
 
 Of a terminal or a long file `tree` gives the beginning as `value`, and what is on the screen as `inView`: no screenshot is
 needed to read it. Where the app doesn't say what is on the screen, the answer says that (`end`, `inViewUnknown`).
+
+An agent is told to read the result of an action as text, as here, and to take a picture only for what text can't say: a
+canvas, an image, how something looks. A line of `tree` is about 30 tokens, a picture of a large window 2,000.
 
 Elements are named by what a person reads on them; no tree is needed first. Several that fit are answered as candidates.
 Every action says who was in front, who had the keyboard, where the pointer was and the order of the windows, before and

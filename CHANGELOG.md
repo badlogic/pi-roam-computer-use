@@ -10,6 +10,11 @@
 - Agents read the selected text of a field, a page or a PDF (`selected`). Password fields give neither.
 - On Windows the text of terminals can be read at all: Windows Terminal and the console gave none.
 
+### Changed
+
+- Agents are told to read the result of an action as text (`see: "changes"`, or `tree` with a label or role) and to take a
+  screenshot only for what text can't say. Screenshots stay allowed.
+
 ### Fixed
 
 - On Windows `valueLength` says how long a text is, no longer 4,096 in Notepad and 10,000 in Edge where it is longer.
