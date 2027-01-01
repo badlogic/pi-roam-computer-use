@@ -24,7 +24,7 @@ all for ten minutes: a plugin with a use for it sends `ping` every two.
 
 | Kind | From | Body |
 | --- | --- | --- |
-| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v10", system: "macos", pid }` |
+| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v11", system: "macos", pid }` |
 | 2 request | plugin | JSON `{ do, … }`; the plugin chooses the id |
 | 3 answer | driver | JSON, the answer to the request with that id |
 | 4 failure | driver | JSON `{ code, message, … }`, instead of an answer |

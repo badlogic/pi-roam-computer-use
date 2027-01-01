@@ -93,6 +93,8 @@ private func serverWindows() -> [pid_t: [Window]] {
 
 /// The windows of app `pid` that a person can use: those its accessibility names, and any other on screen.
 private func usable(_ windows: [Window], of pid: pid_t) -> [Window] {
+	// Accessibility can only match windows the server found. Windowless helpers may never answer it.
+	guard !windows.isEmpty else { return [] }
 	guard AXIsProcessTrusted() else { return windows.filter(\.onScreen) }
 	let app = application(pid)
 	// Of the windows on other desktops an app lists none, but it still names its main one.
@@ -134,7 +136,8 @@ func apps(_ request: Request) throws -> Fields {
 	let windows = serverWindows()
 	let front = frontApp()?.processIdentifier
 	let named = try request.app.map { [try app(named: $0)] }
-	let rows = (named ?? runningApps()).compactMap { app -> Fields? in
+	let rows = try (named ?? runningApps()).compactMap { app -> Fields? in
+		if requests.stops { throw stopped() }
 		let pid = app.processIdentifier
 		let own = usable(windows[pid] ?? [], of: pid)
 		if named == nil, own.isEmpty, app.activationPolicy != .regular { return nil }
