@@ -24,7 +24,7 @@ all for ten minutes: a plugin with a use for it sends `ping` every two.
 
 | Kind | From | Body |
 | --- | --- | --- |
-| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v9", system: "macos", pid }` |
+| 1 hello | driver, id 0, first and once | JSON `{ protocol: 2, version: "driver-v10", system: "macos", pid }` |
 | 2 request | plugin | JSON `{ do, … }`; the plugin chooses the id |
 | 3 answer | driver | JSON, the answer to the request with that id |
 | 4 failure | driver | JSON `{ code, message, … }`, instead of an answer |
@@ -64,10 +64,32 @@ id) and optionally `window` (its number, or a part of its title; left out: the a
 | `scroll` | `dx?`, `dy?` (down and right positive), an element or `x`, `y`? | `{ did, element? }` |
 | `close_menu` | | `{ did }` |
 
-An element is `{ ref, role, at, label?, value?, valueLength?, states? }`. A `ref` (`e12`) names the same element for as
+An element is `{ ref, role, at, label?, value?, valueLength?, states? }`, its `label` at most 300 characters and its `value`
+at most 500: the beginning, and `valueLength` says how long the whole is where it is longer. A `ref` (`e12`) names the same element for as
 long as it lives. Roles are macOS's without `AX`: `Button`, `CheckBox`, `RadioButton`, `TextField`, `TextArea`,
 `PopUpButton`, `ComboBox`, `MenuItem`, `Link`, `Row`, `Cell`, `StaticText`, `Image`, `Slider`, `Tab`, `Heading`, `Group`,
 `Window`. States: `disabled`, `focused`, `selected`, `expanded`, `collapsed`, `password`.
+
+**Long texts and selections.** The elements of `tree`, and what `came` or `changed` after an action, say more of their texts.
+What is said of an element in another answer does not.
+
+| Field | Says |
+| --- | --- |
+| `inView` | of a text longer than its `value`: the part on the screen, at most 2,000 characters, of a longer part its beginning, in a terminal its end |
+| `inViewFrom` | how many characters of the whole come before it, where that is known |
+| `inViewLength` | how long the part in view is, where it is cut |
+| `end` | in place of `inView`: the last 2,000 characters of a terminal whose app doesn't say what is in view |
+| `inViewUnknown: true` | in place of `inView`: what is in view is not known |
+| `selected`, `selectedLength` | the text selected in it, at most 2,000 characters, and how long it is where it is cut |
+| `labelLength` | on Windows, where a line of text is a label: how long it is where it is cut |
+
+An element outside the window has none of the first five, a password field none at all. A page has what is selected in it
+unless a field of it says so. A terminal on Windows has `inView` and `valueLength` without a `value`. An app that calls a
+whole long text visible is not believed: the driver then asks where its characters are, or says that it isn't known. It asks
+no window of Chrome's engine that about more than 4,000 characters, as the browser would stand still meanwhile.
+
+Fields are added to answers without another `protocol`: who reads them leaves out what it doesn't know. A new number is for
+what changes or goes.
 
 Every action (`press` to `close_menu`) also takes and answers:
 

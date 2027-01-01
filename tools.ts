@@ -83,6 +83,14 @@ const Element = obj({
 	label: opt(str()),
 	value: opt(str()),
 	valueLength: opt(int()),
+	labelLength: opt(int()),
+	inView: opt(described(str(), "Of a long text: the part on the screen")),
+	inViewFrom: opt(int()),
+	inViewLength: opt(int()),
+	inViewUnknown: opt(bool()),
+	end: opt(str()),
+	selected: opt(described(str(), "The text selected in it")),
+	selectedLength: opt(int()),
 	states: opt(arr(str())),
 });
 
@@ -261,7 +269,10 @@ function treeTool(at: ToolsAt) {
 		name: toolName("tree"),
 		description:
 			"Reads what a window shows as elements: role, label, value, place and states. label and role keep only what " +
-			"holds or has them. `more`: how many the limit left out; `scrolledOut`: how many are not in view.",
+			"holds or has them. `more`: how many the limit left out; `scrolledOut`: how many are not in view. Of a long text " +
+			"`value` is only the beginning, of `valueLength` characters; `inView` is the part on the screen, from character " +
+			"`inViewFrom` on. Where the app doesn't say what is on the screen: `end`, a terminal's last part, or " +
+			"`inViewUnknown`; then a screenshot tells.",
 		parameters: obj({
 			...TARGET,
 			label: opt(described(str({ max: 1000 }), "Only elements whose label or value holds this.")),

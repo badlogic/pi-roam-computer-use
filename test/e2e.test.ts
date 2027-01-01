@@ -87,6 +87,28 @@ it("works an app of the session's machine from a script, its pictures image bloc
 	assert.deepEqual([agent.harness.errors, server.errors], [[], []]);
 });
 
+it("gives a script what a long text shows and what is selected, as the driver says it", async () => {
+	await agent.addTools();
+	const answer = await agent.script(`return (await ${TOOLS}tree({ app: "Terminal" })).elements[0]`);
+	assert.equal(answer.isError, false, answer.text);
+	const { ref, role, at, ...said } = returned(answer);
+	assert.deepEqual([ref, role, at], ["e1", "TextArea", [0, 0, 800, 600]]);
+	assert.deepEqual(said, {
+		label: "shell",
+		labelLength: 400,
+		value: "Last login",
+		valueLength: 9000,
+		inView: "error: it failed",
+		inViewFrom: 8900,
+		inViewLength: 2500,
+		inViewUnknown: true,
+		end: "it failed",
+		selected: "failed",
+		selectedLength: 3000,
+	});
+	assert.match((await agent.script(`return await api("badlogic__mac_cu__tools__tree")`)).text, /inViewUnknown/);
+});
+
 it("takes a switched off tool away, and refuses a machine the agents may not work on", async () => {
 	const tools = await agent.addTools();
 	await agent.switchTool(tools, "press", false);

@@ -49,6 +49,9 @@ func actions(_ element: AXUIElement) -> [String] {
 	return AXUIElementCopyActionNames(element, &names) == .success ? names as? [String] ?? [] : []
 }
 
+/// The most characters of a value an answer gives: its beginning. What shows of a longer one is said besides (`texts.swift`).
+let mostOfValue = 500
+
 /// An element as one read found it. `frame` is in its window's points.
 struct Element {
 	let element: AXUIElement
@@ -63,8 +66,8 @@ struct Element {
 		var fields: Fields = ["ref": References.of(element, pid: pid), "role": role, "at": numbers(frame)]
 		if !label.isEmpty { fields["label"] = String(label.prefix(300)) }
 		if !value.isEmpty && value != label {
-			fields["value"] = String(value.prefix(500))
-			if value.count > 500 { fields["valueLength"] = value.count }
+			fields["value"] = String(value.prefix(mostOfValue))
+			if value.count > mostOfValue { fields["valueLength"] = value.count }
 		}
 		if !states.isEmpty { fields["states"] = states }
 		return fields
@@ -262,6 +265,13 @@ private let browsers = [
 	"company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
 ]
 
+/// Whether an app's windows are drawn by Chrome's engine.
+func isChromium(_ app: NSRunningApplication) -> Bool { isBrowser(app) || isElectron(app) }
+
+private func isBrowser(_ app: NSRunningApplication) -> Bool {
+	browsers.contains { app.bundleIdentifier?.hasPrefix($0) == true }
+}
+
 /// Apps asked already, and those to be told again that nobody listens once the driver ends.
 private var asked: Set<pid_t> = []
 private var listening: Set<pid_t> = []
@@ -269,7 +279,7 @@ private var listening: Set<pid_t> = []
 /// Electron apps and Chrome's family build the accessibility tree of their pages only when asked. Asks once per app and
 /// waits until a page is there.
 func openAccessibility(_ target: Target) {
-	let isBrowser = browsers.contains { target.app.bundleIdentifier?.hasPrefix($0) == true }
+	let isBrowser = isBrowser(target.app)
 	guard !asked.contains(target.pid), isBrowser || isElectron(target.app) else { return }
 	asked.insert(target.pid)
 	let app = application(target.pid)
@@ -324,7 +334,7 @@ func tree(_ request: Request) throws -> Fields {
 	let limit = request.limit ?? 300
 	var fields: Fields = [
 		"app": target.name, "window": target.window.fields,
-		"elements": found.prefix(limit).map { $0.fields(pid: target.pid) },
+		"elements": TextReading(target).fields(of: Array(found.prefix(limit))),
 	]
 	if found.count > limit { fields["more"] = found.count - limit }
 	if walk.outside > 0 { fields["scrolledOut"] = walk.outside }

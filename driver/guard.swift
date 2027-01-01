@@ -169,7 +169,7 @@ private func seen(_ target: Target, _ request: Request, _ shown: Snapshot?, _ fi
 	guard request.see != nil else { return Answer(fields) }
 	usleep(useconds_t(settle * 1_000_000))
 	var fields = fields
-	if let shown { fields["changes"] = shown.changes(to: try snapshot(target), pid: target.pid) }
+	if let shown { fields["changes"] = shown.changes(to: try snapshot(target), target) }
 	guard request.see == "screenshot" else { return Answer(fields) }
 	// The action may have closed its window; what it did still counts.
 	do {
@@ -187,7 +187,7 @@ struct Snapshot {
 	fileprivate let rows: [(ref: String, item: Element)]
 
 	/// What differs in `later`: elements that came, went, or say something else; the first of each.
-	func changes(to later: Snapshot, pid: pid_t) -> Fields {
+	func changes(to later: Snapshot, _ target: Target) -> Fields {
 		let old = Dictionary(rows.map { ($0.ref, $0.item) }) { first, _ in first }
 		let new = Set(later.rows.map(\.ref))
 		let came = later.rows.filter { old[$0.ref] == nil }
@@ -198,7 +198,9 @@ struct Snapshot {
 		}
 		var fields: Fields = [:]
 		for (name, rows) in [("came", came), ("went", went), ("changed", changed)] {
-			fields[name] = rows.prefix(25).map { $0.item.fields(pid: pid) }
+			let items = rows.prefix(25).map(\.item)
+			// What went shows nothing any more.
+			fields[name] = name == "went" ? items.map { $0.fields(pid: target.pid) } : TextReading(target).fields(of: items)
 			if rows.count > 25 { fields["\(name)More"] = rows.count - 25 }
 		}
 		return fields

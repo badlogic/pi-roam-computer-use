@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Agents read what is on the screen of a terminal or a long file without a picture: `tree` gives the part in view of every text
+  longer than its `value` (`inView`), at most 2,000 characters, and says so where the app doesn't tell (`end`,
+  `inViewUnknown`). `value` stays the first 500 characters.
+- Agents read the selected text of a field, a page or a PDF (`selected`). Password fields give neither.
+- On Windows the text of terminals can be read at all: Windows Terminal and the console gave none.
+
+### Fixed
+
+- On Windows `valueLength` says how long a text is, no longer 4,096 in Notepad and 10,000 in Edge where it is longer.
+
 ## [0.5.1]
 
 ### Fixed
