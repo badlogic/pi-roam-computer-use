@@ -45,6 +45,14 @@ const HoldTold = plugin(computerPlugin.name).pageSlot<boolean>("hold-told", {
 	initial: false,
 	stored: { version: 1, schema: bool() },
 });
+
+/** How the computer chooses a video encoder, remembered on this device. */
+const Encoding = oneOf("auto", "hardware", "software");
+type Encoding = Static<typeof Encoding>;
+const EncodingChoice = plugin(computerPlugin.name).pageSlot<Encoding>("encoding", {
+	initial: "auto",
+	stored: { version: 1, schema: Encoding },
+});
 const HINT_MS = 7000;
 
 /** What a person is told of what was left out. */
@@ -95,6 +103,9 @@ export function OpenScreen({
 	const [state, setState] = useState<ScreenState>(OPENING);
 	const [keys, setKeys] = useState(0);
 	const [touch, setTouch] = usePageSlot(Touch);
+	const [encoding, setEncoding] = usePageSlot(EncodingChoice);
+	const encodingNow = useRef(encoding);
+	encodingNow.current = encoding;
 	/** What it showed last, while another tab was in front. */
 	const last = useRef<HTMLCanvasElement>(null);
 	const ask = useEffectEvent(attach);
@@ -135,12 +146,16 @@ export function OpenScreen({
 			() => kept(),
 			first(),
 			(at, shape) => stage.current?.moved(at, shape),
+			() => encodingNow.current,
 		);
 		session.current = opened;
 		opened.start();
 		return () => opened.stop();
 	}, []);
 	useEffect(() => session.current?.setFront(isFront), [isFront]);
+	useEffect(() => {
+		session.current?.setEncoding(encoding);
+	}, [encoding]);
 	const isShowing = useRef(display);
 	useEffect(() => {
 		if (isShowing.current === display) return;
@@ -241,6 +256,8 @@ export function OpenScreen({
 					<ScreenSheet
 						isFitted={() => stage.current?.isFitted() === true}
 						isTrackpad={touch === "trackpad"}
+						encoding={encoding}
+						onEncoding={setEncoding}
 						mayUse={mayUse}
 						onClose={onClose}
 						onDisplay={onDisplay}
